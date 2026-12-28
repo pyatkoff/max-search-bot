@@ -87,11 +87,9 @@ foreach($fixture as $path=>$data){
 }
 $readyReader=($combined?$fixture['services/HotelOfferFeed.php']:$other['services/HotelOfferFeed.php']).'/* READY source */';
 $contract=str_replace('bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',hash('sha256',$readyReader),$contract);
-$readyRenderer=$fixture['services/HotelOfferFeed.php']."\n/* ready */\n";
+$readyRenderer=$readyReader;
 $excludedRenderer=$fixture['services/HotelOfferFeed.php']."\n/* excluded */\n";
-$contract=str_replace(['bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91',
-    'f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e'],
-    [hash('sha256',$readyRenderer),hash('sha256',$excludedRenderer)],$contract);
+$contract=str_replace('f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e',hash('sha256',$excludedRenderer),$contract);
 $source=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $start=strpos($source,'function hook_read(');
 $end=strpos($source,'function hook_journal(');
