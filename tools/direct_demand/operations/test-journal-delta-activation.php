@@ -6,7 +6,7 @@ function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}
 function hook_measure(array &$out,string $stage,callable $fn):mixed{return $fn();}
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');$start=strpos($driver,'function hook_append(');$end=strpos($driver,'function hook_get(',$start);eval(substr($driver,$start,$end-$start));
 $old='ecec61ce2ebdb6dec34e2e77de0f1cd6dd2556ff8b66f56df23b9e103d3e383c';$new=hash_file('sha256',$argv[1]);
-jdNeed($new==='c5f1d1a957ff3b092e9e100262989d55e28cf5995bb53d114867e99333643665');
+jdNeed($new==='e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92');
 $ready=substr($driver,strpos($driver,'function hook_ready_cli('),strpos($driver,"if(in_array(\$argv[1]",strpos($driver,'function hook_ready_cli('))-strpos($driver,'function hook_ready_cli('));
 jdNeed(substr_count($driver,'MonitorJournalWriter::enableCompact($lock);')===1&&str_contains($ready,'MonitorJournalWriter::enableCompact($lock);')&&str_contains($ready,"\$out['channel_delivery']['telegram']['held']??=[];"));
 $d=sys_get_temp_dir().'/compact-revert-'.bin2hex(random_bytes(6));jdNeed(mkdir($d,0700));$path=$d.'/journal.jsonl';
@@ -17,6 +17,9 @@ function transition($h,string $path,string $from,string $to):array{
  jdNeed(monitor_hook_prepared_history($h,$path,$to)===$history&&hash_file('sha256',$path)===$bytes&&fstat($h)['ino']===$ino);return [$history,$depth];
 }
 try{
+ $start=strpos($driver,'function hook_ready_compact_enabled(');$stop=strpos($driver,'function hook_ready_cli(',$start);$helper=$d.'/flag-helper.php';file_put_contents($helper,"<?php\n".substr($driver,$start,$stop-$start));require $helper;
+ $flag=$d.'/flag';jdNeed(!hook_ready_compact_enabled($flag));file_put_contents($flag,"PRICE_READY_COMPACT_CHECKPOINTS_V1\n");chmod($flag,0644);jdNeed(!hook_ready_compact_enabled($flag));chmod($flag,0600);jdNeed(hook_ready_compact_enabled($flag));
+ $alias=$d.'/alias';symlink($flag,$alias);jdNeed(!hook_ready_compact_enabled($alias));unlink($alias);file_put_contents($flag,'changed');jdNeed(!hook_ready_compact_enabled($flag));unlink($flag);jdNeed(!hook_ready_compact_enabled($flag));
  $s=['schema'=>1,'ready_cycle'=>['state'=>'completed'],'telegram_pending'=>[],'telegram_verify'=>[],'telegram_ads'=>['pending'=>[]],'holds'=>[1=>['reason'=>'fence']],'data'=>str_repeat('x',1000000)];
  $raw=jdRaw($s);jdNeed(file_put_contents($path,$raw)===strlen($raw)&&chmod($path,0600));$h=fopen($path,'r+b');jdNeed(is_resource($h)&&flock($h,LOCK_EX));
  jdNeed(monitor_hook_prepare_history($h,$path,$old)==='prepared');[$original,$depth]=transition($h,$path,$old,$new);jdNeed($depth===0);
