@@ -528,7 +528,7 @@ final class TelegramDelivery
                         && is_array($last) && $previous[$tv]===$last
                         && !isset($prior[$tv]) && !isset($ads['pending'][$tv]) && !isset($ads['held'][$tv])
                         && isset($pinnedReady[$tv]['minimum'])
-                        && (!isset($state['holds'][$tv]) || ($independent && $own===$last
+                        && (!isset($state['holds'][$tv]) || ((!$independent || $own===$last)
                             && TelegramDeliveryRoutes::maxOnlyMatches($s,$state,$maxOnly[$tv],$pinnedReady[$tv]['minimum'])))
                         && !isset($state['telegram_withdrawal'][$tv])
                         && in_array($last['state']??null,['verified','confirmed'],true)
@@ -621,7 +621,7 @@ final class TelegramDelivery
                     if($readyOrder!==null){
                         tg279Need($readyOrder['receipt']===$receipt && $readyOrder['revision']===$check['revision']
                             && !isset($ads['pending'][$tv]) && !isset($ads['held'][$tv])
-                            && (!isset($state['holds'][$tv]) || ($independent && $own===$last
+                            && (!isset($state['holds'][$tv]) || ((!$independent || $own===$last)
                                 && TelegramDeliveryRoutes::maxOnlyMatches($s,$state,$maxOnly[$tv],$pinnedReady[$tv]['minimum'])))
                             && $ads['confirmed'][$tv]===$last && $readyOrder['prior']===tg279Hash($last),'ad_replacement_moved');
                         $same=$row;$same['public_html']=TelegramDeliveryStore::page($s);$same['generatedAt']=$check['generatedAt'];
