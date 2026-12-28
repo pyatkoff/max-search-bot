@@ -1,0 +1,40 @@
+name: APP PR2318 ordinary read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr2318-owner47-5d205cdd]
+    paths: ['.github/workflows/pr2318-native-admission.yml']
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@v4
+        with:
+          ref: 1069ee4a2d08d54ed5b2b8f2c8b07bbd053a9c46
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/2318")
+          jq -e '(.state == "open") and (.draft == false) and (.head.sha == "1069ee4a2d08d54ed5b2b8f2c8b07bbd053a9c46") and (.base.sha == "5d205cdd932288005c9db90d68ebcbc29d1e19e1") and (.changed_files == 4)' <<< "$pr" >/dev/null
+          for id in 52396411764 52396411885 52396411789; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            jq -e '(.head_sha == "1069ee4a2d08d54ed5b2b8f2c8b07bbd053a9c46") and (.status == "completed") and (.conclusion == "success")' <<< "$result" >/dev/null
+          done
+          slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .body=="PR2311: установлено, выпуск свободен") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 2318 '1069ee4a2d08d54ed5b2b8f2c8b07bbd053a9c46' '5d205cdd932288005c9db90d68ebcbc29d1e19e1'
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" \
+            | jq -e --arg updated "$updated" 'select(.id==6930365076 and .user.id==226193297 and .body=="PR2311: установлено, выпуск свободен" and .updated_at==$updated) | {id,owner_id:.user.id,body,updated_at}'
