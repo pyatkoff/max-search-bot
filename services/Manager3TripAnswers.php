@@ -96,6 +96,8 @@ final class Manager3TripAnswers
                     || !empty($meta['is_deleted']) || !empty($meta['is_spam']) || isset($meta['edited_at'])
                     || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
                     || !empty($meta['linked_message']) || ($meta['project_key'] ?? 'anytour')!=='anytour') continue;
+                if (!isset($out[$id]) && isset($item['question'])
+                    && ($item['question']['id']!==(int)$message['id'] || $item['question']['at']!==$message['at'])) break;
                 $out[$id] ??= ['last'=>$message['at'],'count'=>0];
                 ++$out[$id]['count'];
             }

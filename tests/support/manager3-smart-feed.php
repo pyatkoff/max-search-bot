@@ -263,6 +263,33 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $audit===[] && $read()===[] && $projections[400]['base_rub']===11900 && $projections[402]['base_rub']===11900
         && !empty($projections[401]['priced']) && ($projections[401]['fit']??'unknown')==='unknown'
         && !isset($projections[403]['priced']) && !isset($projections[404]['priced']));
+    $navTime=$now-$day-300;
+    $nav=['type'=>'callback','is_bot'=>true];
+    $pdo->mutate("UPDATE conversations SET channel='max' WHERE id=401;
+        UPDATE customer_channels SET channel='max' WHERE id=401;
+        UPDATE messages SET channel='max' WHERE conversation_id=401;
+        INSERT INTO messages VALUES(40099,401,'inbound','customer','Кнопка','".$utc($navTime)."','max',"
+        .$pdo->quote($stamp($navTime,$nav)).",'guest401','navigate')");
+    $projections=[];
+    $audit=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('MAX can value a complete quote after a button and a real question without permitting contact',
+        $audit===[] && $read()===[] && !empty($projections[401]['priced']) && $projections[401]['base_rub']===11900);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($package)." WHERE id=40101");
+    $projections=[];
+    $audit=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    preparedReplyCheck('Historical MAX navigation also blocks a routed review for the manager and supervisor',
+        $audit===[] && $read()===[] && $projections[401]['base_rub']===16100);
+    foreach ([['Кнопка',['type'=>'message','is_bot'=>true]],['Кнопка',$nav+['is_deleted'=>true]],['Не пишите мне',$nav]] as [$body,$meta]) {
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($body).",metadata_json=".$pdo->quote($stamp($navTime,$meta))." WHERE id=40099");
+        $projections=[];
+        Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+        preparedReplyCheck('A bot message, deleted button or refusal cannot authorize a price',empty($projections[401]['priced']));
+    }
+    $pdo->mutate("DELETE FROM messages WHERE id=40099;
+        UPDATE conversations SET channel='telegram' WHERE id=401;
+        UPDATE customer_channels SET channel='telegram' WHERE id=401;
+        UPDATE messages SET channel='telegram' WHERE conversation_id=401;
+        UPDATE messages SET text=".$pdo->quote($short)." WHERE id=40101");
     $boundaryFor=static fn(int $id)=>$pdo->quote($stamp($now-$day,[ManagerReplyQueueService::SEND_BOUNDARY=>
         ['version'=>1,'customer_message_id'=>$id,'request_event_id'=>0]]));
     $pdo->mutate("UPDATE messages SET metadata_json=".$boundaryFor(40000)." WHERE id=40101");

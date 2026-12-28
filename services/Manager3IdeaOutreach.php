@@ -73,6 +73,15 @@ final class Manager3IdeaOutreach
                 }
                 foreach ($state as $id=>$item) {
                     if (!$item || !$item['last_touch'] || !$item['customer']) continue;
+                    if (!empty($item['contact_blocked'])) {
+                        // A historical navigation event remains a hard stop
+                        // for every reminder, including reprice and seasonal.
+                        if (isset($item['package_rub'],$item['options'])) {
+                            $out[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true])
+                                + ['estimate_only'=>true,'contact_blocked'=>true];
+                        }
+                        continue;
+                    }
                     unset($item['customer'], $item['previous'], $item['after_decline']);
                     $out[$id] = $item;
                 }
@@ -242,7 +251,13 @@ final class Manager3IdeaOutreach
         $item['previous'] = $at;
         if ((int)$row['mid'] === (int)$row['overflow_id'] && $at >= $now - 366*86400) return false;
         $meta = json_decode($row['metadata_json'],true,32);
-        if (!empty($meta['is_deleted']) || !empty($meta['is_bot']) || isset($meta['edited_at'])
+        // In MAX a historical button may name the bot that posted it.
+        // Never attribute the click to a person. Require a later human
+        // message and all the usual checks on the final manager delivery.
+        $navigation=$forecast && $row['channel']==='max' && $row['sender_type']==='customer'
+            && $row['direction']==='inbound' && $row['mid']<$row['latest_message_id']
+            && ($meta['type'] ?? null)==='callback' && ($meta['is_bot'] ?? null)===true;
+        if (!empty($meta['is_deleted']) || (!empty($meta['is_bot']) && !$navigation) || isset($meta['edited_at'])
             || ($meta['project_key'] ?? 'anytour') !== 'anytour') return false;
         $text = $row['body'];
         if (!is_string($text) || preg_match('//u',$text)!==1) return false;
@@ -293,6 +308,12 @@ final class Manager3IdeaOutreach
         if ($row['direction'] !== 'inbound' || self::declined($text)) return false;
         // A prior purchase is not a request to stop service communication about a confirmed trip.
         if (!$sold && preg_match('/\bуже\s+(?:купил|взял|забронировал|оформил)/iu',$text)) return false;
+        if ($navigation) {
+            if (!empty($meta['is_spam']) || preg_match('/\b(?:не\s*актуально|не поедем|передумал\pL*|не интересует|отбой)\b/iu',$text)) return false;
+            $item['contact_blocked']=true;
+            $item['customer']=false;
+            return true;
+        }
         if (($meta['type'] ?? 'message') !== 'message') return true;
         if (preg_match('/\b(?:не\s*актуально|не поедем|передумал\pL*|не интересует|отбой)\b/iu',$text)) {
             $item['after_decline']=true;
@@ -303,6 +324,8 @@ final class Manager3IdeaOutreach
 
         if (!empty($meta['linked_message']) || !empty($meta['forwarded']) || !empty($meta['forward_origin'])
             || !empty($meta['attachments']) || trim($text)==='') return true;
+        if (!empty($item['contact_blocked']) && (!empty($meta['is_spam']) || !empty($meta['is_forwarded'])
+            || str_starts_with(ltrim($text),'/'))) return false;
         $item['customer'] = true;
         // A quotation, reported experience, denial or tentative alternative cannot create intent.
         if (preg_match('/[«»"“”]|https?:|(?:\b(?:не|нет|если|или|либо|вместо|раньше|(?:в|из)\s+рб|возможно|реклам\p{L}*|публикаци\p{L}*'
