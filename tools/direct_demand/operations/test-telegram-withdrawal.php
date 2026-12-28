@@ -25,6 +25,7 @@ $button=file_get_contents(__DIR__.'/../../../services/ChannelPostButtonTransport
 $pieces=part($editor,'function monitorEditorTelegram(','function readMax(')
     .part($editor,'function photoSignature(','const TV1582_MAX_RECORD')
     .part($editor,'function priceObservationMetadata(','// END MONITOR_PRICE_LINK_V1')
+    .part($editor,'function monitorEditorRetainedRestore(',"try {\n    if(PHP_SAPI")
     .part($driver,'function hook_attempt_photo(','function hook_attempt_compare(')
     .'final class ChannelPostButtonTransport {'.part($button,'public static function buttonUrl(','private function identity(').'}'
     .'final class TelegramDeliveryStore extends LocalStore {'
@@ -182,6 +183,51 @@ function hook_attempt_post_readback($registry,$platform,$plan,$record,$version=n
     if($version===$pub['version_id'] && $sha===$plan['target'] && $pub['snapshot']['metadata']['monitor_price_record_id']===$record)return 'target';
     return 'other';
 }
+// Execute the child editor's real acceptance and baseline checks after the
+// in-memory publisher has withdrawn and verified the version. Each simulated
+// process gets isolated approval constants, as in test-monitor-price-observed-prior.
+function retainedGuard(array $constants,array $r,array $p,array $monitorPrice):void {
+    global $editor,$retainedCases;
+    $tv=$r['tourvisor_hotel_id'];$platform='telegram';$monitorMode=$telegramDelivery=true;
+    $r=array_replace($r,$r['channel_texts']['telegram']);
+    $guard=part($editor,'$acceptVersion=static function(','            $p=$registry->publication($id);need(');
+    $kind=isset($r['legacy_proof'])?'legacy':'caption';
+    $baseline=part($editor,"if(!defined('APPROVED_TG_RETAINED_RESTORE') && (\$p['snapshot']['metadata']['monitor_price_record_id']",
+        "            }\n".($kind==='legacy'?'            if($captionProofs!==null)':"            \$key=\$platform.':'.\$r['key'];"));
+    if($kind==='caption')$baseline=substr($baseline,strrpos($baseline,"if(!defined('APPROVED_TG_RETAINED_RESTORE')"));
+    check(str_contains($baseline,'monitor_price_'.$kind.'_initial_caption_matches(')
+        && !preg_match('/curl_|proc_open|fopen|networkRequest|registry->|file_put_contents/',$guard.$baseline),'editor guard');
+    $pins=['APPROVED_MANIFEST_SHA256','APPROVED_PRICE_TELEGRAM_MANIFEST','APPROVED_TG_RETAINED_RESTORE','APPROVED_TG_OBSERVED_PRIOR'];
+    $changed=$p;$changed['snapshot']['text'].='!';
+    $other=$p;$other['snapshot']['metadata']['source_event_id']='withdraw-v1:999:100:'.sha('other');
+    $same=$p;$same['snapshot']['metadata']['source_event_id']='withdraw-v1:'.$tv.':'.($p['version_id']-1).':'.$monitorPrice['record_id'];
+    $drift=$p;$drift['version_id']++;
+    $live=$p;$live['snapshot']['metadata']['monitor_price_record_id']=sha('active');
+    $reassigned=$p;$reassigned['publication_id']++;
+    foreach(['missing','wrong','mixed','receipt','manifest','matched','manual','event','same','version','active','reassigned'] as $test){
+        $aliases=array_map(fn($k)=>$k.'_'.$tv.'_'.$test,$pins);
+        $receiptExisted=$test==='receipt';
+        $current=match($test){'manual'=>$changed,'event'=>$other,'same'=>$same,'version'=>$drift,'active'=>$live,'reassigned'=>$reassigned,default=>$p};
+        $approval=$constants[$pins[2]];
+        if($current!==$p&&$test!=='version')
+            $approval=tg279Hash([$constants[$pins[0]],$tv,$current['publication_id'],$current['version_id'],$current['snapshot']]);
+        define($aliases[0],$constants[$pins[0]]);
+        define($aliases[1],$test==='manifest'?sha('bad'):$constants[$pins[1]]);
+        if($test!=='missing')define($aliases[2],$test==='wrong'?sha('bad'):$approval);
+        if($test==='mixed')define($aliases[3],$constants[$pins[0]]);
+        eval(str_replace($pins,$aliases,$guard));
+        $ok=$acceptVersion($current,$platform,$r['new_text']);
+        if($ok){
+            try{eval(str_replace($pins,$aliases,$baseline));}
+            catch(RuntimeException $failure){$ok=false;}
+        }
+        check($ok===($test==='matched'),'retained editor '.$tv.' '.$test);
+        if($test==='matched'){
+            check(!$acceptVersion($p,'max',$r['new_text'])&&!$acceptVersion($p,'telegram',$r['new_text'].'!'),'scope');
+            $retainedCases[]=$tv;
+        }
+    }
+}
 function hook_child($code,$constants):array{
     global $history,$pub,$row,$tv;
     $raw=base64_decode($constants['MANIFEST_BASE64'],true);
@@ -192,6 +238,8 @@ function hook_child($code,$constants):array{
         && $texts['telegram']['expected_post_url']===$pub['snapshot']['post_url']
         && sha($raw)===$constants['APPROVED_PRICE_TELEGRAM_MANIFEST'],'restore scope');
     $min=monitor_price_observation($input['monitor_snapshot'],$tv,time());
+    if(isset($row['legacy_proof'])||isset($row['caption_proof']))retainedGuard($constants,$input['rows'][0],$pub,$min);
+    else check(!isset($constants['APPROVED_TG_RETAINED_RESTORE']),'unexpected retained grant');
     $plan=editorPlan($row,$min,$pub);
     check($texts['telegram']['new_text']===$plan['text'],'non-canonical');
     $key='telegram:'.$row['key'];
@@ -220,6 +268,10 @@ function initialize(string $issue):void{
         'bot_key'=>'anyru_bot','start_payload'=>'p_'.str_repeat('t',24),'channel'=>['bot_url'=>'https://t.me/anyru_bot'],
         'source_key'=>'tg_anytour_msk','external_message_id'=>basename($row['posts']['telegram']),
         'version_id'=>100,'publication_id'=>$tv+5000];
+    if(isset($row['legacy_proof'])||isset($row['caption_proof'])){
+        $ctx=($row['legacy_proof']??$row['caption_proof'])['contexts']['telegram'];
+        $pub['publication_id']=$ctx['publication_id'];$pub['version_id']=$ctx['baseline_version_id']??$ctx['version_id'];
+    }
     $old=snapshot($tv,time()-($fault==='young'?100:145000),350000);
     $prior=monitor_price_observation($old,$tv,monitor_price_time($old['generatedAt']));
     $plan=editorPlan($row,$prior,$pub);$pub['version_id']++;
@@ -406,7 +458,8 @@ foreach(['templates','feed_binding','posts','key']as $key){
     try{$route->invoke(null,$swapped);}catch(RuntimeException $e){$denied=$e->getMessage()==='tg279_withdraw_route';}
     check($denied,'row change permitted '.$key);++$negative;
 }
-$trial=[342,2948,22940,37165,2984,7898,12170,22836,42509,118713,110,124,165,1579,469,386,67910,66198];
+$retainedCases=[];
+$trial=[342,2948,22940,37165,2984,7898,12170,22836,42509,118713,110,124,165,1579,469,498,1971,1981,386,67910,68323,66198];
 $trial=array_merge($trial,array_keys(PRICE_TG_ORIGINALS),[1582,68661]);
 if(in_array('--all',$argv,true))$trial=array_keys($active);
 foreach($trial as $tv){
@@ -600,5 +653,8 @@ foreach([630,1582,68661,2591,66860] as $tv){
         ++$negative;
     }
 }
+sort($retainedCases);
+check(array_values(array_unique($retainedCases))===[469,498,1971,1981,67910,68323],'retained editor coverage');
+echo "RETAINED_EDITOR=".count($retainedCases)."\n";
 echo "PUBLIC_ROUTES=".count($public)." ADDITIONAL=".count($extra)." HISTORICAL_CONDITIONAL=5\n";
 echo "PRIMARY_SCOPE=".count($active)." NORMALIZED=$normalized WITHDRAW_RESTORE=$positive REJECT=$negative OUTBOUND=0\n";

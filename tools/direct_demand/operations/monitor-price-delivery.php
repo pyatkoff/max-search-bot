@@ -750,6 +750,9 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
         'APPROVED_PRICE_TELEGRAM_MANIFEST'=>$hash,'MANIFEST_BASE64'=>base64_encode($raw),
         'APPROVED_PRICE_PREFLIGHT_RETRY_UNTIL'=>$until];
     if($observedPrior!==null)$constants['APPROVED_TG_OBSERVED_PRIOR']=$hash;
+    // Only the just-verified blank version may replace a retained initial caption.
+    if($restoring && (isset($row['legacy_proof'])||isset($row['caption_proof'])))
+        $constants['APPROVED_TG_RETAINED_RESTORE']=tg279Hash([$hash,$tv,$p['publication_id'],$p['version_id'],$p['snapshot']]);
     if($pace!==null)$constants['APPROVED_PRICE_PARENT_PACING']=$hash;
     delivery_edit_once($tv,$registry,$state,$lock,$out,$until,static function()use($constants,$pace){
         // Only a successful child can supply timing credit. Failures (including

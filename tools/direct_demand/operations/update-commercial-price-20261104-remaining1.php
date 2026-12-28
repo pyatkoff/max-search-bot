@@ -237,6 +237,35 @@ function captionSource(array $row):array {
     }finally{flock($stream,LOCK_UN);fclose($stream);}
 }
 
+/* A verified withdrawal has its own version and source event. It can never
+ * match the initial import version. Pin the six exact original blank captions
+ * (including meal normalization), as well as the parent's live snapshot. */
+function monitorEditorRetainedRestore(array $p,string $target,array $price,string $manifest,string $approval):bool {
+    $tv=$price['tourvisor_hotel_id']??null;
+    $pin=match($tv){
+        469=>[103,'12',3226,'29380349604764bfbca33cdc41f631ddad5e2e4062932d4f899c6cc5c661a3e8'],
+        498=>[137,'34',3230,'f6ac2a7c8b812c1707a72fd07c9af4b1467e53d1e640b918ded9a385e8a520e8'],
+        1971=>[106,'15',3278,'3c38ef228c1df4dc8dd930b8131533e154679fdb1a8c807616b93916fea7c7cf'],
+        1981=>[119,'25',3280,'19963b26bfd724c356959d0bc8ddb3d02c2720318a9fdc14d5709a6dc3ad4c35'],
+        67910=>[101,'10',3358,'8a82f0fa6011957cf25a888a54f495f1a68eb98c79c1c6cf79b5cc497c47524c'],
+        68323=>[105,'14',3360,'923492fcb8e886b40349d6357d366c2ce0d252c282d907f8843fd23cc8deec11'],
+        default=>null,
+    };
+    if($pin===null)return false;
+    [$pub,$mid,$initial,$blank]=$pin;
+    $v=$p['version_id']??null;$s=$p['snapshot']??[];$meta=$s['metadata']??[];
+    return ($p['publication_id']??null)===$pub && ($p['external_message_id']??null)===$mid
+        && ($p['state']??null)==='sent' && ($p['platform']??null)==='telegram'
+        && ($p['channel_id']??null)==='-1002262666616' && ($s['post_url']??null)==='https://t.me/any_toour/'.$mid
+        && is_int($v) && is_array($meta) && ($meta['observation_kind']??null)==='authorized_admin_content_edit'
+        && !array_intersect_key($meta,array_flip(['monitor_price_record_id','monitor_price_basis','monitor_price_observed_at_relative']))
+        && preg_match('/^withdraw-v1:'.$tv.':([1-9][0-9]*):([a-f0-9]{64})$/D',$meta['source_event_id']??'',$m)===1
+        && (int)$m[1]>$initial && (int)$m[1]<$v && $m[2]!==$price['record_id']
+        && is_string($s['text']??null) && hash('sha256',$s['text'])===$blank
+        && preg_replace('/\n\n💰 От [^\n]+(?:\n[^\n]+){5}/u','',$target,-1,$n)===$s['text'] && $n===1
+        && hash('sha256',json_encode([$manifest,$tv,$pub,$v,$s],JSON_THROW_ON_ERROR))===$approval;
+}
+
 try {
     if(PHP_SAPI!=='cli'||trim((string)shell_exec('git rev-parse HEAD'))!==EXPECTED_INSTALLED_SHA)throw new RuntimeException('installed_source_changed');
     $payload=json_decode(base64_decode(MANIFEST_BASE64,true),true,64,JSON_THROW_ON_ERROR);
@@ -378,6 +407,12 @@ try {
             }
             $id=(int)($proof['publication_id']??0);$mid=(string)($proof['message_id']??'');
             $acceptVersion=static function(array $p,string $platform,string $target)use($monitorMode,$monitorPrice,$telegramDelivery,$receiptExisted):bool{
+                if(defined('APPROVED_TG_RETAINED_RESTORE')){
+                    return $monitorMode && $telegramDelivery && $platform==='telegram' && !$receiptExisted
+                        && !defined('APPROVED_TG_OBSERVED_PRIOR') && defined('APPROVED_PRICE_TELEGRAM_MANIFEST')
+                        && APPROVED_PRICE_TELEGRAM_MANIFEST===APPROVED_MANIFEST_SHA256
+                        && monitorEditorRetainedRestore($p,$target,$monitorPrice,APPROVED_MANIFEST_SHA256,APPROVED_TG_RETAINED_RESTORE);
+                }
                 if(!defined('APPROVED_TG_OBSERVED_PRIOR'))return $p['state']==='sent';
                 return $monitorMode && $telegramDelivery && $platform==='telegram' && !$receiptExisted
                     && defined('APPROVED_PRICE_TELEGRAM_MANIFEST') && APPROVED_PRICE_TELEGRAM_MANIFEST===APPROVED_MANIFEST_SHA256
@@ -388,12 +423,12 @@ try {
             $p=$registry->publication($id);need(is_array($p)&&$p['project_key']==='anytour'&&$p['platform']===$platform&&$p['bot_key']===$t['bot']&&$p['channel_id']===$t['channel']&&$p['external_message_id']===$mid&&$p['source_key']===$t['source']&&$acceptVersion($p,$platform,$r['new_text']),'existing_publication_identity_changed');
             if($legacyProofs!==null){
                 need(monitor_price_legacy_publication_matches($p,$r,$platform,ChannelPostButtonTransport::buttonUrl($p)),'existing_publication_identity_changed');
-                if(($p['snapshot']['metadata']['monitor_price_record_id']??null)===null)
+                if(!defined('APPROVED_TG_RETAINED_RESTORE') && ($p['snapshot']['metadata']['monitor_price_record_id']??null)===null)
                     need(monitor_price_legacy_initial_caption_matches($p,$r,$platform),'monitor_publication_version_changed');
             }
             if($captionProofs!==null){
                 need(monitor_price_caption_publication_matches($p,$r,$platform,ChannelPostButtonTransport::buttonUrl($p),$proof),'existing_publication_identity_changed');
-                if(($p['snapshot']['metadata']['monitor_price_record_id']??null)===null)
+                if(!defined('APPROVED_TG_RETAINED_RESTORE') && ($p['snapshot']['metadata']['monitor_price_record_id']??null)===null)
                     need(monitor_price_caption_initial_caption_matches($p,$r,$platform),'monitor_publication_version_changed');
             }
             $key=$platform.':'.$r['key'];$done=$state['posts'][$key]??null;
@@ -436,7 +471,7 @@ try {
         if(!$adoptMax){
             if(isset($state['posts'][$key])){$out['posts'][]=$state['posts'][$key]['receipt'];continue;}
         }
-        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===($adoptMax?19357:$plan['old_version_id'])&&(!defined('APPROVED_TG_OBSERVED_PRIOR')?$p['state']==='sent':$acceptVersion($p,$platform,$plan['text']))&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
+        $platform=$plan['platform'];$t=$targets[$platform];$p=$registry->publication($plan['publication_id']);$c=$channels[$platform];need(is_array($p)&&(int)$p['version_id']===($adoptMax?19357:$plan['old_version_id'])&&(!defined('APPROVED_TG_OBSERVED_PRIOR')&&!defined('APPROVED_TG_RETAINED_RESTORE')?$p['state']==='sent':$acceptVersion($p,$platform,$plan['text']))&&(int)$p['channel']['config_version']===2&&$p['channel']['button_text']===$payload['button_text']&&hash_equals((string)$p['start_payload'],(string)$plan['token']),'target_changed_before_edit');
         if($monitorMode){
             if($tv1582Recovery)tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time());
             else monitor_price_observation($payload['monitor_snapshot'],APPROVED_UPDATE_TOURVISOR_ID,time());
