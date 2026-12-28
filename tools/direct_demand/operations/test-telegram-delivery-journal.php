@@ -43,7 +43,7 @@ if($expiryTest){
     }
     storeJournal('telegram-218.json',$changed);
     storeJournal('telegram-copy.php',str_replace(hash('sha256',$copy),hash('sha256',$changed),srcJournal('telegram-copy.php')));
-    foreach(json_decode($manifest,true,8,JSON_THROW_ON_ERROR) as $entry)if(in_array($entry[0],[143,109849,42539],true))
+    foreach(json_decode($manifest,true,8,JSON_THROW_ON_ERROR) as $entry)if(in_array($entry[0],[143,229,42539],true))
         $local=str_replace(array_slice($entry,7,2),array_slice($expiryPins($entry[0]),1),$local);
 }
 foreach(json_decode($manifest,true,8,JSON_THROW_ON_ERROR) as [$tv,$cid,$mid,$group,$pub,$version,$text]){
@@ -421,7 +421,7 @@ function hook_route_feeds(&$feeds,$until,&$proofs):void{
 }
 define('PRICE_TG_ADS_ENABLED',true);
 $handle=fopen('php://memory','r+b');
-$ids=[143,106,109849];
+$ids=[143,106,229];
 $localState=['schema'=>1,'telegram_ads'=>['scope'=>TelegramDeliveryRoutes::digest(),'pending'=>[],'confirmed'=>[],
     'held'=>[],'previous'=>[],'baseline'=>[],'waiting'=>[]]];
 $epoch=time();
@@ -653,7 +653,7 @@ expectJournal(!FixtureAd::$calls,'invalid predecessor');
 $case=$localState;
 $case['telegram_ads']['pending'][143]=['tv'=>143];
 $case['telegram_ads']['held'][106]='manual';
-$case['holds'][109849]=['reason'=>'unresolved'];
+$case['holds'][229]=['reason'=>'unresolved'];
 $cycle($case,2,'empty');
 expectJournal(!FixtureAd::$calls,'holds and unknown writes');
 $case=$localState;
