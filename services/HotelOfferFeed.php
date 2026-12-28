@@ -8,6 +8,12 @@ final class HotelOfferFeed
     private const SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=all';
     private const TELEGRAM_SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=telegram';
     private const LIMIT = 4000000;
+    // TVID => [missing @anytour copy, existing @any_toour original].
+    // Only the public projections change. Keep the sealed templates and editing grants intact.
+    public const TELEGRAM_ORIGINALS = [
+        132 => [1793, 78], 2493 => [1797, 661], 4181 => [1798, 555],
+        43676 => [1800, 642], 70048 => [1795, 523], 73974 => [1801, 207],
+    ];
     // Sorted newline-terminated list of tab-separated offer IDs and decoded tracking URLs.
     private const ROUTES_SHA256 = '8632379137d0f13cd7c8273e818d2c08fd08a82414a1275fabcd34c58a977543';
     private const IDS_SHA256 = '5b84ee86e689d780af568b99b3ae4caa88af9f5346b37498c68d351b2adabae4';
@@ -272,6 +278,14 @@ final class HotelOfferFeed
         $output = preg_replace_callback('~<offer id="((?:max|tg)_([1-9]\d*))">.*?</offer>~s', static function (array $match) use (&$routes, $prices) {
             [$block, $key, $id] = $match;
             self::ensure(isset($routes[$key], $prices[$id]), 'target');
+            if (str_starts_with($key, 'tg_') && isset(self::TELEGRAM_ORIGINALS[$id])) {
+                [$copy, $original] = self::TELEGRAM_ORIGINALS[$id];
+                $before = 'https://t.me/anytour/' . $copy;
+                self::ensure($routes[$key] === $before, 'telegram_copy');
+                $block = str_replace('<url>' . $before . '</url>',
+                    '<url>https://t.me/any_toour/' . $original . '</url>', $block, $changed);
+                self::ensure($changed === 1, 'telegram_original');
+            }
             unset($routes[$key]);
             if (in_array((int)$id, self::OWNER_EXCLUDED, true)) return '';
             if (in_array($key, self::TELEGRAM_PRICE_HOLDS, true)) return self::replace($block, '', '');

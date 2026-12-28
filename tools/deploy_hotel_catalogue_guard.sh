@@ -90,6 +90,7 @@ deploy_hotel_feed_guard() (
   # Reviewed same Telegram/MAX route set, switched only to the READY source.
   local ready="${telegram%$'\n'*}"$'\n100644 blob 69e4718544ae88d4cd983dfdf1c3a18dceda4da1\tservices/HotelOfferFeed.php'
   local excluded="${telegram%$'\n'*}"$'\n100644 blob 79af9d83d01873f7d25c3cdb95dc6f0f1fa2931d\tservices/HotelOfferFeed.php'
+  local originals="${telegram%$'\n'*}"$'\n100644 blob 334c8c1e9d208a2ad818ee2b3485531bd9e23dbf\tservices/HotelOfferFeed.php'
   before="$(git ls-tree -r --full-tree HEAD -- feed "$service")" || return 1
   after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service")" || return 1
   [[ -n "$before$after" ]] || return 0
@@ -98,6 +99,7 @@ deploy_hotel_feed_guard() (
     "$active:$telegram"|"$telegram:$telegram"|"$telegram:$active") ;;
     "$telegram:$ready"|"$ready:$ready"|"$ready:$telegram") ;;
     "$ready:$excluded"|"$excluded:$excluded"|"$excluded:$ready") ;;
+    "$excluded:$originals"|"$originals:$originals"|"$originals:$excluded") ;;
     *) return 1 ;;
   esac
   [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
@@ -113,7 +115,7 @@ deploy_hotel_feed_guard() (
   done
   if [[ "$before" != "$after" ]]; then
     local -a exports=(feed/hotel-posts-{max,all}.xml)
-    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" ]]; then
+    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" || "$before" == "$originals" || "$after" == "$originals" ]]; then
       exports+=(feed/hotel-posts-telegram.xml)
     fi
     for path in "${exports[@]}"; do
