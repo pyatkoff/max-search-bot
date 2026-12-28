@@ -524,7 +524,12 @@ final class TelegramDelivery
                     // with an equal/earlier observation. Only a terminal verified
                     // prior, not an unresolved/held/withdrawn operation, qualifies.
                     $readyOrder=null;
-                    if($readyMode && !$recover && !$withdraw && !$restore
+                    // Preserve the reviewed same-second path and its existing
+                    // two-feed/public preflight contract for the two scoped routes.
+                    $scopedTie=$readyMode && in_array($tv,[1429,28581],true)
+                        && ($last['state']??null)==='verified'
+                        && ($last['observed_at']??null)===($pinnedReady[$tv]['minimum']['observed_at']??null);
+                    if(!$scopedTie && $readyMode && !$recover && !$withdraw && !$restore
                         && is_array($last) && $previous[$tv]===$last
                         && !isset($prior[$tv]) && !isset($ads['pending'][$tv]) && !isset($ads['held'][$tv])
                         && isset($pinnedReady[$tv]['minimum'])
@@ -550,8 +555,7 @@ final class TelegramDelivery
                         $args[1]['ready_decision_order']=$readyOrder;
                         $tie=['prior'=>$readyOrder['prior'],'record'=>$readyOrder['record'],'epoch'=>$receipt['source_epoch']];
                     }
-                    if($readyOrder===null && $readyMode && in_array($tv,[1429,28581],true) && ($last['state']??null)==='verified'
-                        && ($last['observed_at']??null)===($pinnedReady[$tv]['minimum']['observed_at']??null)){
+                    if($scopedTie){
                         tg279Need(!isset($prior[$tv]) && (!array_key_exists($tv,$state['holds']??[])
                                 || TelegramDeliveryRoutes::maxOnlyMatches($s,$state,$maxOnly[$tv]??[],$pinnedReady[$tv]['minimum']))
                             && !isset($state['telegram_withdrawal'][$tv]) && $previous[$tv]===$last

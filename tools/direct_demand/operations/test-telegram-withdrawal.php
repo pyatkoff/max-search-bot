@@ -406,7 +406,7 @@ $direct=array_diff_key($byId,monitor_price_owner_excluded(),$ads);
 $scope=new ReflectionMethod(TelegramWithdrawal::class,'scope');
 $route=new ReflectionMethod(TelegramWithdrawal::class,'route');
 $empty=new ReflectionMethod(TelegramWithdrawal::class,'emptyText');
-check(count($direct)===708,'independent primary scope');
+check(count($direct)===689,'independent primary scope');
 if(!defined('PRICE_TG_ORIGINALS')){
     check($scope->invoke(null,$roster)===$direct,'copy appeared before renderer transition');
     // Simulated reviewed transition covering unavailable, XML and moved copies.
@@ -423,14 +423,14 @@ if(!defined('PRICE_TG_ORIGINALS')){
     ]);
 }
 $active=$direct+array_intersect_key($byId,PRICE_TG_ORIGINALS);
-check(count($active)===708+count(PRICE_TG_ORIGINALS)
+check(count($active)===689+count(PRICE_TG_ORIGINALS)
     && $scope->invoke(null,array_reverse($roster))===array_intersect_key(array_reverse($byId,true),$active),
     'restored scope changed on FIFO rotation');
 $public=array_diff_key(TelegramDeliveryRoutes::publicMap(),monitor_price_owner_excluded(),array_flip(TelegramPriceRoster::CONFLICTS));
 $extra=[];
 foreach($ads as $id=>$item)if(isset($public[$id])&&TelegramDeliveryRoutes::blankAllowed($item,
         ['telegram_ads'=>['scope'=>TelegramDeliveryRoutes::digest(),'baseline'=>[$id=>sha('pin')]]]))$extra[$id]=$item;
-check(count($public)===1343 && count($active)===734 && count($extra)===609
+check(count($public)===1297 && count($active)===715 && count($extra)===582
     && !array_intersect_key($extra,$active) && array_keys(array_diff_key($public,$active,$extra))===[],
     'complete disjoint active coverage');
 $normalized=0;
@@ -459,7 +459,15 @@ foreach(['templates','feed_binding','posts','key']as $key){
     check($denied,'row change permitted '.$key);++$negative;
 }
 $retainedCases=[];
-$trial=[342,2948,22940,37165,2984,7898,12170,22836,42509,118713,110,124,165,1579,469,498,1971,1981,386,67910,68323,66198];
+// Owner exclusions are retained in the archive but cannot trigger a withdrawal or restoration.
+foreach([342,2948,37165,2984,7898,12170,42509,118713] as $tv){
+    $row=$byId[$tv];initialize('');addMaxHold();
+    $savedHold=$state['holds'];
+    for($i=1;$i<=5;++$i){cycle($i);endCycle();}
+    check(!$calls&&empty($state['telegram_withdrawal'])&&$state['holds']===$savedHold,'excluded archive edited '.$tv);
+    ++$negative;
+}
+$trial=[22940,22836,110,124,165,1579,469,498,1971,1981,386,67910,68323,66198];
 $trial=array_merge($trial,array_keys(PRICE_TG_ORIGINALS),[1582,68661]);
 if(in_array('--all',$argv,true))$trial=array_keys($active);
 foreach($trial as $tv){
@@ -481,8 +489,8 @@ foreach($trial as $tv){
         if($tv===132)$history[array_key_first($history)]['feed_binding']=monitor_hook_apply_telegram_redirect($row)['feed_binding'];
     }
     $savedAds=$state['telegram_ads'];
-    $guarded=in_array($tv,[342,22940,37165,2948],true);
-    if($tv===2948)$state['telegram_confirmed'][$tv]['at']=gmdate('c',time()-129650);
+    $guarded=in_array($tv,[22940,22836],true);
+    if($tv===22836)$state['telegram_confirmed'][$tv]['at']=gmdate('c',time()-129650);
     if($guarded)$held=addMaxHold();
     if(!$historical&&($guarded?$tv===22940:$positive<8))unset($state['telegram_confirmed'][$tv]);
     $savedHold=$state['holds']??[];
@@ -604,7 +612,7 @@ foreach(['timeout','photo','registration','limit'] as $issue){
 }
 foreach(['scope','reason','recent','completed','complete','mixed','telegram','rebound','receipt','delivery',
     'feed','changed','missing','replaced','removed','appeared','preflight'] as $issue){
-    $tv=$issue==='scope'?2948:342;
+    $tv=$issue==='scope'?22836:22940;
     $row=array_column($roster,null,'tourvisor_hotel_id')[$tv];
     initialize('');
     if($issue!=='appeared')$held=addMaxHold($issue);
