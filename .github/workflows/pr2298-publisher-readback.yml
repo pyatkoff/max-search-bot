@@ -1,0 +1,23 @@
+name: APP PR2298 exact publisher acquisition readback
+on:
+  push:
+    branches: [ops/admit-pr2298-max190-44928556]
+    paths: ['.github/workflows/pr2298-publisher-readback.yml']
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '2d65db65fab8d3d111da19a853b4e27ec36edcd5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read exact acquired canonical record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/pyatkoff/max-search-bot/commits/main --jq .sha)" = '44928556f86b52fb98c3e5b87d677e28eb662cb8'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -e 'select(.id==6930365076 and .user.id==226193297 and .body=="PR2298: выпуск занят")|{id,owner_id:.user.id,body,updated_at}'
