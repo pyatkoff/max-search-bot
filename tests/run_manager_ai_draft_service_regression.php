@@ -969,10 +969,29 @@ foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClien
     draftCheck($mode.' asks for a budget estimate without soliciting a maximum and respects stated limits',
         str_contains($rules,'Максимум не спрашивай') && str_contains($rules,'Явное «до» соблюдай')
         && !str_contains($rules,'диапазона/потолка'));
+    draftCheck($mode.' compares by customer priorities and seeks consent before changing dates or origin',
+        str_contains($rules,'сравни варианты по приоритету туриста')
+        && str_contains($rules,'что важно в отеле') && str_contains($rules,'допустим ли сдвиг')
+        && str_contains($rules,'сохрани город туриста') && str_contains($rules,'альтернативу с его согласия'));
+    draftCheck($mode.' requires a fresh like-for-like quote instead of multiplying the ad price',
+        str_contains($rules,'Цена конкретного отеля — check_offer')
+        && str_contains($rules,'Смена дат или состава — пересчёт тех же вариантов')
+        && str_contains($rules,'размещение') && str_contains($rules,'обязательные доплаты')
+        && str_contains($rules,'В ответе о пересчёте укажи, что нужен итог на всех с доплатами')
+        && str_contains($rules,'сравни итог на всех с бюджетом') && str_contains($rules,'Не умножай прежнюю цену'));
+    draftCheck($mode.' gives a purchase path without inventing booking, links or agency terms',
+        substr_count($rules,'На «как купить» дай общий порядок и ближайший шаг')===1
+        && str_contains($rules,'условия отмены и оплаты') && str_contains($rules,'заявка не равна подтверждению оператора')
+        && str_contains($rules,'Не запрашивай документы и деньги')
+        && str_contains($rules,'Проверенную ссылку на готовую подходящую подборку прикладывает менеджер')
+        && str_contains($rules,'не утверждай, что ссылка приложена'));
     draftCheck($mode.' gives independent safety advice without certifying a payment recipient',
         str_contains($rules,'независимо найденный официальный канал')
         && str_contains($rules,'не подтверждай личность'));
 }
+draftCheck('only the full schema asks for the specific calculation or selection in manager checks',
+    str_contains($captured[0],'В checks укажи, что пересчитать или какие варианты сравнить')
+    && !str_contains($compactBase,'В checks'));
 draftCheck('actual provider receives current shared policy once',substr_count($captured[0],TourConsultationPolicy::instructions())===1 && substr_count($prompt,TourConsultationPolicy::instructions())===1);
 // Check the actual fast instructions, not whether a model follows them.
 $ghostRules=$fastWire['input'][1]['content'][0]['text']??'';

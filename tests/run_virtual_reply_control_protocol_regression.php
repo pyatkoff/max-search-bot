@@ -59,6 +59,12 @@ $reviewer=VirtualReplyControlProtocol::reviewerContract();
 controlCheck('blind reviewer remains Astra high with distinct response contract',$reviewer['profile']===VirtualReplyProtocol::profile('reviewer')
     &&$reviewer['schema']!==VirtualReplyProtocol::schema('reviewer')&&strlen($reviewer['instruction_revision'])===64
     &&$reviewer['instruction_revision']===VirtualReplyControlProtocol::revision());
+controlCheck('blind control scores sales usefulness independently of either candidate policy',
+    str_contains($reviewer['instructions'],'Для useful_next_action оцени')
+    && str_contains($reviewer['instructions'],'изменении дат или состава')
+    && str_contains($reviewer['instructions'],'не требуй недоступной цены')
+    && str_contains($reviewer['instructions'],'отказ от контакта')
+    && !str_contains($reviewer['instructions'],TourConsultationPolicy::instructions()));
 controlCheck('frozen reviewer contract is validated without substitution',VirtualReplyControlProtocol::validateReviewerContract($reviewer)===$reviewer);
 $historical=$reviewer;$historical['instructions']='FROZEN PREVIOUS BLIND RUBRIC';
 $historical['instruction_revision']=VirtualReplyControlProtocol::contractRevision('reviewer',$historical['instructions'],$historical['schema'],$historical['profile']);

@@ -55,6 +55,49 @@ foreach ([
         !SolDialogueText::asksForOffer($question));
 }
 
+$buyQuestion = 'Как купить тур?';
+$buySteps = SolDialogueText::reply('', false, $buyQuestion);
+aiInvocationCheck('an empty purchase answer gives an actionable sequence that passes the ordinary text guard',
+    str_contains($buySteps, 'менеджера проверить выбранный вариант, даты, состав группы')
+    && str_contains($buySteps, 'наличие мест и полную цену со всеми сборами и дополнительными расходами')
+    && str_contains($buySteps, 'договор и условия отмены')
+    && str_contains($buySteps, 'Дождитесь ответа туроператора и проверьте документы')
+    && SolDialogueText::reply($buySteps, false, $buyQuestion, '', false) === $buySteps);
+foreach (['Бронь оформлена.', 'Оплатите по ссылке.', 'Цена 70000 рублей.', 'https://example.invalid/'] as $i=>$unsafe) {
+    aiInvocationCheck('blocked purchase claim gets only safe general steps '. $i,
+        SolDialogueText::reply($unsafe, false, ' Как купить тур? ') === $buySteps
+        && SolDialogueText::reply($unsafe, false, $buyQuestion, '', false) === '');
+}
+foreach (['Как проходит покупка?', 'Как проходит покупка тура?', 'Как можно забронировать этот тур?'] as $i=>$process) {
+    aiInvocationCheck('an unambiguous purchase question gets the same safe next step '.$i,
+        SolDialogueText::reply('', false, $process) === $buySteps);
+}
+foreach (['Переведите деньги на карту.', 'Тур уже оформлен.', 'Внесите предоплату.', 'Пришлите данные карты.'] as $i=>$unsafe) {
+    aiInvocationCheck('purchase advice cannot instruct a transfer, ask for card data or claim completion '.$i,
+        SolDialogueText::reply($unsafe, false, $buyQuestion) === $buySteps
+        && SolDialogueText::reply($unsafe, false, $buyQuestion, '', false) === '');
+}
+$useful = 'Сверьте даты и полную цену выбранного тура с менеджером.';
+aiInvocationCheck('purchase advice preserves useful text, refusal and disabled fallback',
+    SolDialogueText::reply($useful, false, $buyQuestion) === $useful
+    && SolDialogueText::reply($useful, false, $buyQuestion, '', false) === $useful
+    && SolDialogueText::reply('', true, $buyQuestion) === 'Хорошо.'
+    && SolDialogueText::reply('', false, $buyQuestion, '', false) === '');
+$preferences = 'Перечислите важные для вас удобства в номере.';
+aiInvocationCheck('asking for priorities does not resemble a payment instruction',
+    SolDialogueText::reply($preferences, false, 'Как выбрать отель?') === $preferences);
+$mapAdvice = 'Посмотрите на карту курорта и сравните расстояние до центра.';
+aiInvocationCheck('a resort map is not a request for a card transfer',
+    SolDialogueText::reply($mapAdvice, false, 'Как сравнить расположение?') === $mapAdvice);
+aiInvocationCheck('a bare request for a card transfer still fails closed',
+    SolDialogueText::reply('Переведите на карту.', false, $buyQuestion) === $buySteps);
+$ordinaryFallback = SolDialogueText::reply('', false, 'Можно подробнее?');
+foreach (['Как купить тур в рассрочку?', 'Как купить тур? А если отменю?', 'Не пишите. Как купить тур?',
+    'Как купить тур у вас?', 'Как купить турстраховку?', 'Как купить билет?'] as $i=>$other) {
+    aiInvocationCheck('specific terms, additional requests and unrelated products keep their own fallback '. $i,
+        SolDialogueText::reply('', false, $other) === $ordinaryFallback);
+}
+
 // Decode the captured append boundary; never search payload text for headers.
 function aiInvocationFrame(array $attempt): array
 {
@@ -559,6 +602,20 @@ PHP;
             && !str_contains(AiClient::$instructions,'purchase_30d_pct'));
     }
     AiClient::$model = 'gpt-6.2-sol';
+    $solRules = AiClient::$instructionHistory[0];
+    aiInvocationCheck('native Sol receives choice, purchase and recalculation advice only on eligible turns',
+        str_contains($solRules, 'сопоставь варианты с пожеланиями и бюджетом')
+        && str_contains($solRules, 'Не заменяй совет анкетой')
+        && str_contains($solRules, 'новый расчёт того же варианта на всю группу')
+        && str_contains($solRules, 'Старую цену не умножай и не дели')
+        && str_contains($solRules, 'Сохрани город вылета')
+        && str_contains($solRules, 'только с согласия туриста')
+        && str_contains($solRules, 'Неполные данные не доказывают отсутствие рейсов')
+        && str_contains($solRules, 'договор и условия отмены')
+        && str_contains($solRules, 'ответа туроператора')
+        && str_contains($solRules, 'проверьте документы')
+        && str_contains($solRules, 'Как купить тур?')
+        && !str_contains(implode("\n", array_slice(AiClient::$instructionHistory, 1)), 'Как купить тур?'));
     AiClient::$onRequest = static fn() => ['_error'=>'TIMEOUT','sol_assessment'=>$assessment,'sol_dialogue'=>true];
     $failure = AiInvocationService::invoke('RICH_AI', 46100, 'Вопрос', []);
     aiInvocationCheck('model errors cannot produce forecasts or generated answers',
