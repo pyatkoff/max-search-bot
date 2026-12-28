@@ -169,6 +169,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
         $previous='262ff7bb335dfda6c11d97798c071e87cd64e5667252094bd99c48348c01142e';
     } elseif ($offset===962473 && hash('sha256',substr($source,0,$offset))==='524d0300ba22c958348b933791c3c44514f7b9417e2ff58a585ae009294bdcdb') {
         $previous='5fb0e2006aace883125f23b53592cab6a0375a60acf9fff33db325c1e852c778';
+    } elseif ($offset===963091 && hash('sha256',substr($source,0,$offset))==='06d33a1f17203416a0ebde844b5ba84274bda03c64fe9efe3bf17dbed9d0e8ac') {
+        // Only the canonical READY renderer gate changed; exact inverse prefix matches c602.
+        $previous='c602a92508bf1ffc21b85be1a7720edeb2aa555f64d236d3a1859b6e627cedba';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
