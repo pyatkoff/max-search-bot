@@ -347,7 +347,7 @@ final class FixtureAd{
 }
 final class TelegramPriceCaption{
     public static function allows(array $body):bool{
-        return !FixtureAd::$deny && $body['chat_id']==='-1001845835645' && in_array($body['message_id'],[1194,928,1125,270],true);
+        return !FixtureAd::$deny && $body['chat_id']==='-1001845835645' && in_array($body['message_id'],[1136,928,1125,270],true);
     }
 }
 final class ChannelPostRegistryService {
