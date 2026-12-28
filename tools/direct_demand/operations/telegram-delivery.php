@@ -231,6 +231,8 @@ final class TelegramDelivery
         28581=>[270,3679,'4fe2897a687af3722213a1cdd0e6b6824054359a3a0294916e485ed650e3243c'],
         91404=>[913,3689,'fd998122dcd28060c302d0b3bce8e7d1d8c4a736fc6e5f8bdfbe67b4683d0be6'],
         102203=>[1315,4646,'e9d467d62addae85cb91b9fc2477c65ebfa8eb16b586544616c9b480aedcca7f'],
+        3405=>[1760,74,'4dbed91ed747be304f6a6cfd322023e4729f7a9aa76a1b1cfb220e7a0d700fb9'],
+        118475=>[1780,447,'4dbed91ed747be304f6a6cfd322023e4729f7a9aa76a1b1cfb220e7a0d700fb9'],
     ];
 
     /** Read-only candidates. The original intent remains pending until a distinct,
@@ -278,6 +280,11 @@ final class TelegramDelivery
             && is_int($plan['version_id']) && $plan['version_id']>0
             && preg_match('/^[0-9a-f]{64}$/D',$plan['record_id'])===1
             && tg279Epoch($plan['observed_at'])<=intdiv($intent['at'],1000),'rejection_plan');
+        // These two old failures were tied to unpriced editorial versions. Do not
+        // admit a different historical delivery under the same batch receipt.
+        $exact=[3405=>[14216,'20d523151948f14baa0b54ee9c8fb471d22f1ec981a583a9e7830785678f41da'],
+            118475=>[14215,'57faeb16af51e94f9fc740beee0f95073394dbc4bf190a6d918c69841af93729']];
+        if(isset($exact[$tv]))tg279Need([$plan['version_id'],$plan['record_id']]===$exact[$tv],'rejection_exact_old_plan');
         return $plan;
     }
 

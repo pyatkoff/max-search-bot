@@ -163,10 +163,26 @@ function tg259NativeEvent(array $row,array $meta):bool
     $receipt=json_decode($row['receipt_json']??'{}',true,32,JSON_THROW_ON_ERROR);
     $v=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
     $edit=$v['raw_body']['edit_date']??null;
+    // The native update of @anytour/1746 won registration, then the
+    // observed-button confirmation replaced its receipt (not its snapshot).
+    // Only the exact immutable version/receipt from that known race is
+    // equivalent to the original event receipt. All other event and
+    // observedVersion checks still apply; this never admits an edit.
+    $registered2932=(int)($row['publication_id']??0)===4395
+        && (int)($row['version_id']??0)===46104
+        && (int)($row['post_channel_id']??0)===6
+        && (string)($row['external_message_id']??'')==='1746'
+        && (string)($row['channel_id']??'')==='-1001845835645'
+        && hash('sha256',$row['snapshot_json'])==='94094b95667424d7a6ff2d02e7e270cba83d47a2d2c87671513e60eba3af6adf'
+        && hash('sha256',$row['receipt_json']??'')==='dcf4c3c8adad448cedcdedd1f0c5605d4e8cb0efcf287018089d2fb61fc7ecce'
+        && ($v['metadata']??null)===$meta
+        && !array_key_exists('event_id',$receipt)
+        && ($receipt['verified']??false)===true && ($receipt['write_attempts']??null)===0
+        && ($receipt['content_preserved']??false)===true && ($receipt['button_verified']??false)===true;
     return ($meta['source_sequence_scope']??null)==='telegram_update_id'
         && preg_match('/\A[0-9]{1,20}\z/D',(string)($meta['source_sequence']??''))===1
         && preg_match('/\A[a-f0-9]{64}\z/D',$meta['source_event_id']??'')===1
-        && ($receipt['event_id']??null)===$meta['source_event_id']
+        && (($receipt['event_id']??null)===$meta['source_event_id'] || $registered2932)
         && ($receipt['verified']??false)===true && empty($receipt['reconciled'])
         && ($meta['capability']??null)==='supported' && !isset($meta['observation_kind'])
         && is_int($edit) && $edit>0 && ($meta['source_revision_ms']??null)===(string)($edit*1000);
