@@ -40,33 +40,44 @@ class V2EarlyActionHandler
         return null;
     }
 
-    public static function handleManagerOfferReply($chatId, array $message): bool
+    public static function handleDirectManagerRequest($chatId, array $message, int $status): bool
     {
         $text = trim((string)($message['text'] ?? ''));
-        if (!preg_match('/\A(?:позвать|позовите|позови)(?:[,\h]+пожалуйста)?[.!]*\z/iu', $text)
+        // back_check shows the summary or asks for one flight to preview.
+        // Only a whole call instruction can interrupt either without a model.
+        $call = preg_match('/\A(?:по|пере)?звон(?:ить|ите)(?:[,\h]+пожалуйста,?)?\h+'
+            .'(с|после)\h+((?:[01]?[0-9]|2[0-3]):[0-5][0-9])[.!]*\z/iu', $text, $window)
+            && ($status === (int)MaxSearchApi::$statusCheck
+                || ($status === (int)MaxSearchApi::$statusAi && PendingMonthStore::requiresClarification($chatId)));
+        if ((!$call && !preg_match('/\A(?:позвать|позовите|позови)(?:[,\h]+пожалуйста)?[.!]*\z/iu', $text))
             || !V2FeatureGate::enabled('manager_request')
             || !in_array($message['_platform'] ?? '', ['max','telegram'], true)) return false;
 
         $input = ConversationRecorder::solInputId($chatId);
         if ($input === null) return false;
-        $prompt = ConversationRecorder::precedingManagerOffer($chatId, $input, $message['message_id']);
-        if (!$prompt) return false;
-        if ($prompt['period_button_hash'] !== null) {
-            // Period keyboards carry the invitation on the button, outside the text.
-            if (!is_string($prompt['period_button_hash'])) return false;
-            $period = PendingMonthStore::get($chatId)['departure_choice'] ?? [];
-            if (($period['kind'] ?? '') !== 'undecided') return false;
-            $key = SourceHandlingService::dateChoiceKey($chatId, $period);
-            if ($key === '' || !hash_equals(hash('sha256',$key),$prompt['period_button_hash'])) return false;
-        }
+        if (!$call && !self::hasCurrentManagerOffer($chatId, $input, $message['message_id'])) return false;
         $state = TripStateService::fromLegacyAiContext((array)MaxSearchApi::getAiSearchContext($chatId),
             [MaxSearchApi::class,'getCityByName'], [MaxSearchApi::class,'getCountryByName']);
         if (ConversationRecorder::solTurnCurrent($chatId, $input)) {
-            V2ActionExecutor::executePromoted($chatId, $text, $message, ['new_state'=>$state], RulesEngine::MANAGER);
+            $preference = $call ? (preg_match('/^с$/iu', $window[1]) ? 'с ' : 'после ').$window[2] : null;
+            V2ActionExecutor::executePromoted($chatId, $text, $message, ['new_state'=>$state], RulesEngine::MANAGER, $preference);
         }
         // Ownership may have changed, or delivery failed after queuing.
         // Never follow this turn with a second reply from the field collector.
         return true;
+    }
+
+    private static function hasCurrentManagerOffer($chatId, string $input, string $messageId): bool
+    {
+        $prompt = ConversationRecorder::precedingManagerOffer($chatId, $input, $messageId);
+        if (!$prompt) return false;
+        if ($prompt['period_button_hash'] === null) return true;
+        // Period keyboards carry the invitation on the button, outside the text.
+        if (!is_string($prompt['period_button_hash'])) return false;
+        $period = PendingMonthStore::get($chatId)['departure_choice'] ?? [];
+        if (($period['kind'] ?? '') !== 'undecided') return false;
+        $key = SourceHandlingService::dateChoiceKey($chatId, $period);
+        return $key !== '' && hash_equals(hash('sha256',$key),$prompt['period_button_hash']);
     }
 
     public static function isExplicitManagerRequest(string $text): bool

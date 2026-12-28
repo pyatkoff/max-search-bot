@@ -41,7 +41,7 @@ class ManagerHandoffDispatchService
         return ManagerRequestService::sourceEntryMessageText(ManagerAvailabilityService::withinWorkingHours($now));
     }
 
-    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false, ?int $now = null, bool $sourceEntry = false): array
+    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false, ?int $now = null, bool $sourceEntry = false, ?string $callWindow = null): array
     {
         $platform = strtolower(trim($platform));
         $conversation = ConversationControlService::statusByChat($platform, $chatId);
@@ -83,6 +83,9 @@ class ManagerHandoffDispatchService
             }
             if ($sourceEntry) {
                 $text = ManagerRequestService::sourceEntryMessageText($withinWorkingHours);
+            } elseif ($callWindow !== null && preg_match('/\A(?:с|после) (?:[01]?[0-9]|2[0-3]):[0-5][0-9]\z/u', $callWindow)) {
+                // Acknowledge the preference on the first successful queue transition only.
+                $text .= "\nВремя для звонка: ".$callWindow.".";
             }
             $messenger=IntegrationRegistry::messenger();
             $proof=class_exists(ManagerAutomaticDraftDispatch::class,false)

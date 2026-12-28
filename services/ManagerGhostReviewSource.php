@@ -57,6 +57,9 @@ final class ManagerGhostReviewSource
         if($available!==count($ids))return null;
 
         $draft=ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($proposal['draft']);
+        $maskedDraft=$draft===null;
+        if($display||$maskedDraft)require_once __DIR__.'/ManagerGhostReviewDisplay.php';
+        if($maskedDraft)$draft=ManagerGhostReviewDisplay::maskedHotelDraft($proposal['draft'],$context);
         // A click is evidence of a choice, not proof it was applied. The audit
         // normally drops callbacks. Keep their place here without showing tokens.
         foreach($context['messages'] as $index=>$message){
@@ -75,7 +78,7 @@ final class ManagerGhostReviewSource
         if($draft===null||trim($draft)===''||!in_array('customer',array_column($safe['messages'],'role'),true))return null;
         $post=$safe['origin_post']===null?'':trim(implode("\n",array_unique(array_values($safe['origin_post']))));
         $origin=$context['origin_posts']['current']??[];
-        $incomplete=$safe['history_incomplete']||$safe['media_unread']||$context['selections_link_unread']
+        $incomplete=$maskedDraft||$safe['history_incomplete']||$safe['media_unread']||$context['selections_link_unread']
             ||$evidence['coverage']!=='text_only'||!empty($origin['unavailable'])||!empty($origin['text_truncated'])
             ||!empty($origin['media_unread'])||!empty($context['selection_snapshots'])
             ||str_contains($post,'[фрагмент скрыт]')||in_array('[фрагмент скрыт]',array_column($safe['messages'],'text'),true);
@@ -90,8 +93,7 @@ final class ManagerGhostReviewSource
         // Keep v1 bound to the exact original packet and proposal. A change to
         // the display of that same evidence must not detach earlier ratings.
         if($display){
-            require_once __DIR__.'/ManagerGhostReviewDisplay.php';
-            $rendered=ManagerGhostReviewDisplay::format($view,$evidence['context'],$evidence['coverage']);
+            $rendered=ManagerGhostReviewDisplay::format($view,$evidence['context'],$evidence['coverage'],$maskedDraft);
             if($rendered['messages']!==$view['messages']||$rendered['post']!==$view['post'])$rendered['restored']=true;
             $view=$rendered;
         }

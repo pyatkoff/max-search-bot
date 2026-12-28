@@ -13,7 +13,7 @@ class ManagerAction
         return ['action'=>'MANAGER','summary'=>(string)($destinationPlan['summary'] ?? ''),'destination_plan'=>$destinationPlan];
     }
 
-    public static function execute($chatId, array $tripState, array $userContext = [], string $name = '', bool $fromTours = false): bool
+    public static function execute($chatId, array $tripState, array $userContext = [], string $name = '', bool $fromTours = false, ?string $callWindow = null): bool
     {
         $plan = self::plan($tripState, $userContext);
         MaxSearchApi::funnelLog($chatId, 'manager_request', ['source'=>'ai_v2_action']);
@@ -21,7 +21,7 @@ class ManagerAction
         DiagnosticLogger::log('dialogue_v2_live','manager_summary',['summary'=>$plan['summary'],'destination_provider'=>$plan['destination_plan']['provider'] ?? null],$chatId);
 
         $platform = strtolower(trim((string)($userContext['platform'] ?? ProjectConfig::get('messenger.provider', 'max'))));
-        $handoff = ManagerHandoffDispatchService::dispatch($chatId, $platform, $name, $fromTours);
+        $handoff = ManagerHandoffDispatchService::dispatch($chatId, $platform, $name, $fromTours, callWindow: $callWindow);
         $eventType = !empty($handoff['queue_waiting']) ? 'manager_request' : 'manager_request_deferred';
 
         ConversationRecorder::eventByChat($platform,$chatId,$eventType,[

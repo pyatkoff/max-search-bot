@@ -119,7 +119,7 @@ final class Manager3IdeaReminders
     private static function package(array $row,array $contact): array
     {
         return ['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
-            'options'=>$contact['options'] ?? []];
+            'options'=>$contact['options'] ?? [],'estimate_only'=>!empty($contact['estimate_only'])];
     }
 
     private static function review(array $row,array $contact): array
@@ -151,7 +151,7 @@ final class Manager3IdeaReminders
             if ($estimates!==null && isset($contact['package_rub'])) {
                 $estimates[$id]=self::package($eligible[$id],$contact);
             }
-            if ($work[$id]['task_id']!==null || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
+            if (!empty($contact['estimate_only']) || $work[$id]['task_id']!==null || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
             $out[$id]=self::review($eligible[$id],$contact);
         }
         return $out;

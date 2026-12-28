@@ -15,7 +15,11 @@ final class Manager3FeedHealth
     {
         if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
             || ProjectConfig::projectId()!=='anytour') throw new LogicException('invalid_audit_context');
-        $start=microtime(true);
+        return self::attempt($pdo,$firstReplyIds,microtime(true),true);
+    }
+
+    private static function attempt(PDO $pdo,?array $firstReplyIds,float $start,bool $retry): array
+    {
         $now=time();
         ProjectAccessService::initializeReadOnly();
         $actor=(int)$pdo->query("SELECT m.id FROM managers m JOIN manager_projects mp ON mp.manager_id=m.id
@@ -126,6 +130,19 @@ final class Manager3FeedHealth
             $batches[]=$keys;
         };
         $first=Manager3IdeaFeed::page($pdo,$actor,'admin',gmdate('Y-m-d H:i:s',$now),1,$meta,$observe);
+        // A live handoff can join between the independent inventory and
+        // the page scan. Prove that the open set actually changed before
+        // repeating the entire audit once, inside the original time limit.
+        // Never patch the denominator to match a broken projection.
+        if ($retry && microtime(true)-$start<self::SECONDS/2
+            && (array_diff_key($seen,$inventory) || array_diff_key($inventory,$seen))) {
+            $ids=$pdo->query("SELECT c.id FROM conversations c WHERE $open LIMIT ".(self::LIMIT+1));
+            $after=array_fill_keys($ids->fetchAll(PDO::FETCH_COLUMN),true);
+            if (count($after)>self::LIMIT) throw new RuntimeException('audit_limit');
+            if (!array_diff_key($after,$seen) && !array_diff_key($seen,$after)) {
+                return self::attempt($pdo,$firstReplyIds,$start,false);
+            }
+        }
         // Replay the exact paging algorithm over the same read. No second DB
         // scan per page, no chance for a change of rank between two requests.
         $shown=[];

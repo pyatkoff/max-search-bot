@@ -117,6 +117,27 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $sample->execute([$job(4),$t*1000-3860,8192,null,0,4001,4000]);
     $sample->execute([$job(5),$t*1000,300,0,1,1,1]);
     $sample->execute([$job(7),$t*1000,300,0,0,1,1]);
+    // A decision may have no retained packet. Report only recorded routing facts.
+    $cases=$service->inventory(1,$connection,['cursor'=>'qh.prepared.start']);
+    $refs=array_column($cases['records'],'record_ref','record_id');
+    $answer=static fn(int $i)=>$service->context(1,$connection,['dialogue_ref'=>$refs[$job($i)]]);
+    $evidence=static fn(int $i)=>$answer($i)['generation_evidence']??null;
+    $check(($evidence(3)['result_kind']??null)==='sol'&&$evidence(5)['result_kind']==='fallback'
+        &&$evidence(6)['result_kind']==='local'&&$evidence(6)['requested_tier']==='none'
+        &&$evidence(7)===null&&$evidence(8)===null&&!isset($answer(3)['review_source_available']),
+        'prepared_mode_is_job_specific_and_never_guessed_from_automatic_prefix');
+    $decision=$answer(11);
+    $check($decision['generation_evidence']===['result_kind'=>'no_draft','requested_tier'=>'fast','fallback_attempted'=>null]
+        &&$service->context(1,$connection,['dialogue_ref'=>$decision['input_ref']])['availability']==='not_captured_or_no_longer_retained',
+        'missing_input_does_not_invent_a_provider_or_hide_a_recorded_decision');
+    foreach([0,1] as $attempted){
+        $sample->execute([$job(11),$t*1000,300,0,$attempted,1,1]);
+        $withMetric=$answer(11);
+        $check($withMetric['generation_evidence']['fallback_attempted']===(bool)$attempted
+            &&$withMetric['content']['projection_sha256']===$decision['content']['projection_sha256'],
+            'recorded_no_draft_fallback_flag_leaves_projection_unchanged_'.$attempted);
+        $pdo->prepare('DELETE FROM manager_ghost_sol_metrics WHERE job_id=?')->execute([$job(11)]);
+    }
     $sol=$read('sol_week_cursor');
     $observed=$sol['by_requested_tier']['fast'];
     $regular=$sol['by_requested_tier']['default'];
