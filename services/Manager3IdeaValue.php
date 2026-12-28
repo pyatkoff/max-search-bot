@@ -531,7 +531,16 @@ final class Manager3IdeaValue
             // last human evidence points elsewhere. For historical callbacks
             // the bot flag can describe the message containing the button.
             // Never infer who clicked. Ignore the event as a buying signal.
-            if ($cover && !$hasSignal && !$item['excluded']
+            // An unanswered question may be followed by navigation and then
+            // a system notice. The pending queue retains the question clock
+            // without granting a current input, a saved probability or price.
+            $interrupted=$cover && $hasSignal && $item['last_role']==='system'
+                && !isset($input['input_id']) && !isset($input['sol']) && !isset($input['idea_preview'])
+                && is_int($hint['id'] ?? null) && $hint['id']>0 && $hint['id']<(int)$item['input_id']
+                && (int)$item['input_id']<(int)$item['latest_message_id']
+                && is_int($hint['at'] ?? null) && $hint['at']===($input['input_at'] ?? null)
+                && $hint['at']>=$now-self::ACTIVITY_WINDOW && $hint['at']<=$at;
+            if ($cover && (!$hasSignal || $interrupted) && !$item['excluded']
                 && !isset($item['reply_at']) && !isset($item['review']) && !isset($item['activity'])
                 && isset($item['profile_id'],$item['package_journal'],$item['input_id'])
                 && $at>0 && $at<=$now && $item['last_channel']===$item['channel']) {
@@ -539,10 +548,12 @@ final class Manager3IdeaValue
                 $origin=json_decode($item['input_meta'] ?? '',true,32);
                 $last=json_decode($item['reply_meta'] ?? '',true,32);
                 $control=in_array($origin['type'] ?? null,['callback','start','bot_started'],true) || $item['restart'];
-                if ($control && $active!==null && $active>=$at && $active<=$now && $active>=$now-self::ACTIVITY_WINDOW
+                if ($control && (!$interrupted || ($origin['type'] ?? null)==='callback')
+                    && $active!==null && $active>=$at && $active<=$now && $active>=$now-self::ACTIVITY_WINDOW
                     && is_array($origin) && is_array($last) && empty($origin['is_deleted']) && empty($origin['is_spam'])
                     && !isset($origin['edited_at']) && empty($last['is_deleted']) && !isset($last['edited_at'])
                     && ($origin['project_key'] ?? 'anytour')==='anytour' && ($last['project_key'] ?? 'anytour')==='anytour') {
+                    if ($interrupted) $item['question']=['id'=>$hint['id'],'at'=>$hint['at']];
                     $item['history_only']=true;
                     $item['metadata_only']=true;
                     $item['context']=null;

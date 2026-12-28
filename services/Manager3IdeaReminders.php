@@ -45,7 +45,7 @@ final class Manager3IdeaReminders
                 && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
                 $estimates[$id]=self::package($row,$contacts[$id]);
             }
-            if ($work[$id]['task_id']!==null || $contacts[$id]['last_touch']>$now-self::DAY) continue;
+            if (!empty($contacts[$id]['contact_blocked']) || $work[$id]['task_id']!==null || $contacts[$id]['last_touch']>$now-self::DAY) continue;
             $entry = self::choose($row, $contacts[$id], $bookings[$id] ?? [], $offers[$id] ?? null, $today, $now);
             if ($entry !== null) $out[$id] = $entry;
         }
