@@ -682,6 +682,7 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     $bothReady['services/HotelOfferFeed.php']='bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b653bfb91';
     $bothExcluded=$bothReady;$bothExcluded['services/HotelOfferFeed.php']='f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e';
     $bothOriginals=$bothExcluded;$bothOriginals['services/HotelOfferFeed.php']='e97b0c7ba3542c6813f5cd19002ea76932c168083262a5d3fcbed1023289c0d3';
+    $bothFiltered=$bothOriginals;$bothFiltered['services/HotelOfferFeed.php']='0e7935fbd36040df9195c6ad95350539a8ed4650f7ab927180922cdab5af1b4e';
     $deployed=[];
     foreach(array_keys($max) as $file){
         $path=$root.'/'.$file;
@@ -690,18 +691,24 @@ function monitor_price_live_mode(bool $requireReady=false):string {
             &&filesize($path)<262144,'hook_public_feed_readback_pending');
         $deployed[$file]=hash_file('sha256',$path);
     }
-    monitor_price_require($deployed===$max||$deployed===$both||$deployed===$bothReady||$deployed===$bothExcluded||$deployed===$bothOriginals,'hook_public_feed_readback_pending');
+    $originals=$deployed===$bothOriginals||$deployed===$bothFiltered;
+    monitor_price_require($deployed===$max||$deployed===$both||$deployed===$bothReady||$deployed===$bothExcluded||$originals,'hook_public_feed_readback_pending');
     // READY writers share the same complete-release whitelist. Do not duplicate renderer digests in callers.
-    monitor_price_require(!$requireReady||$deployed===$bothReady||$deployed===$bothExcluded||$deployed===$bothOriginals,'hook_ready_public_renderer_required');
+    monitor_price_require(!$requireReady||$deployed===$bothReady||$deployed===$bothExcluded||$originals,'hook_ready_public_renderer_required');
     // Bind this process to the exact renderer before queue selection, including activity reads.
-    if($deployed===$bothOriginals){
+    if($originals){
         $reader=$root.'/services/HotelOfferFeed.php';
         require_once $reader;
         monitor_price_require((new \ReflectionClass(HotelOfferFeed::class))->getFileName()===$reader
             && defined(HotelOfferFeed::class.'::TELEGRAM_ORIGINALS'),'hook_public_feed_readback_pending');
-        if(!defined('PRICE_TG_ORIGINALS'))define('PRICE_TG_ORIGINALS',HotelOfferFeed::TELEGRAM_ORIGINALS);
+        if(!defined('PRICE_TG_ORIGINALS')){
+            monitor_price_require(!defined('PRICE_TG_HIDE_CONFLICTS'),'hook_public_feed_readback_pending');
+            define('PRICE_TG_ORIGINALS',HotelOfferFeed::TELEGRAM_ORIGINALS);
+            if($deployed===$bothFiltered)define('PRICE_TG_HIDE_CONFLICTS',true);
+        }
         monitor_price_require(PRICE_TG_ORIGINALS===HotelOfferFeed::TELEGRAM_ORIGINALS,'hook_public_feed_readback_pending');
     }else monitor_price_require(!defined('PRICE_TG_ORIGINALS'),'hook_public_feed_readback_pending');
+    monitor_price_require(defined('PRICE_TG_HIDE_CONFLICTS')===($deployed===$bothFiltered),'hook_public_feed_readback_pending');
     return $deployed===$max?'max':'both';
 }
 function monitor_price_live_max():bool {

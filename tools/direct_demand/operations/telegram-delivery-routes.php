@@ -79,6 +79,17 @@ final class TelegramDeliveryRoutes
         tg279Need(count($x)===756 && !array_intersect_key($x,array_flip(TelegramPriceRoster::CONFLICTS)),'telegram_overlap');
         return $x;
     }
+    /** Match the exact public ID set for this renderer. Keep the sealed catalogue and grants intact. */
+    private static function completeProjection(array $map,array $rows):bool
+    {
+        $active=array_diff_key($map,monitor_price_owner_excluded());
+        if(defined('PRICE_TG_HIDE_CONFLICTS')){
+            $active=array_diff_key($active,array_flip(TelegramPriceRoster::CONFLICTS));
+            if(count($active)!==1343)return false;
+        }elseif(count($rows)===count($map)&&!array_diff_key($map,$rows))return true;
+        return count($rows)===count($active)&&!array_diff_key($active,$rows);
+    }
+
     /** The driver has already verified the full body and header against the live renderer. */
     public static function projection(string $raw,string $revision):array
     {
@@ -109,8 +120,7 @@ final class TelegramDeliveryRoutes
             $out[$tv]=compact('id','url','revision','price','block');
         }
         ksort($out,SORT_NUMERIC);
-        $active=array_diff_key($map,monitor_price_owner_excluded());
-        tg279Need((count($out)===count($map)&&!array_diff_key($map,$out))||(count($out)===count($active)&&!array_diff_key($active,$out)),'telegram_incomplete');
+        tg279Need(self::completeProjection($map,$out),'telegram_incomplete');
         return $out;
     }
 
@@ -292,9 +302,8 @@ final class TelegramDeliveryRoutes
     public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
     {
         $items=array_column($snapshot['items'],'tourvisorHotelId');
-        $map=self::publicMap();$active=array_diff_key($map,monitor_price_owner_excluded());
-        $validProjection=(count($telegram)===count($map)&&!array_diff_key($map,$telegram))||(count($telegram)===count($active)&&!array_diff_key($active,$telegram));
-        tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && $validProjection
+        $map=self::publicMap();
+        tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && self::completeProjection($map,$telegram)
             && $telegram===$all && !array_diff_key($map,array_flip($items)),'telegram_catalogue');
         $scope=self::additional();
         $fresh=$held=$pending=$done=$empty=$unchanged=$unread=[];

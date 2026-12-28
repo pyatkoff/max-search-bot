@@ -191,3 +191,42 @@ $pending=$old;$pending['pending'][132]=['at'=>1];
 $queue=TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$pending,[],$now);
 routesTest(in_array(132,$queue['pending'],true) && !in_array(132,$queue['held'],true));
 echo "Six originals accepted in both public projections. Grants, prior intents and local map preserved.\n";
+
+// Only five of the eight mismatched IDs were still public. Keep their legitimate destinations.
+$paused=[228,516,877,1554,1654];
+$pauseXml=static function(array $ids)use($nextXml):string{
+    return preg_replace_callback('~<offer id="tg_([1-9][0-9]*)">.*?</offer>~s',
+        static fn($m)=>in_array((int)$m[1],$ids,true)?'':$m[0],$nextXml);
+};
+$cleanXml=$pauseXml($paused);
+routesDeny(fn()=>TelegramDeliveryRoutes::projection($cleanXml,$rev));
+$beforePause=TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$pending,[],$now);
+define('PRICE_TG_HIDE_CONFLICTS',true);
+$cleanFeed=TelegramDeliveryRoutes::projection($cleanXml,$rev);
+routesTest(count($cleanFeed)===1343 && $cleanFeed===array_diff_key($nextFeed,array_flip($paused))
+    && !array_intersect_key($cleanFeed,array_flip(TelegramPriceRoster::CONFLICTS))
+    && count(array_unique(array_column($cleanFeed,'url')))===1343);
+routesTest(TelegramDeliveryRoutes::reconcile($snap,$cleanFeed,$cleanFeed,$pending,[],$now)===$beforePause
+    && TelegramDeliveryRoutes::all()===$previous && TelegramDeliveryRoutes::publicMap()===$publicMap
+    && $grant==='PRICE_NATIVE_TELEGRAM '.TelegramDeliveryRoutes::digest());
+routesDeny(fn()=>TelegramDeliveryRoutes::projection($nextXml,$rev));
+routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$paused,$first]),$rev));
+routesDeny(fn()=>TelegramDeliveryRoutes::reconcile($snap,$cleanFeed,$nextFeed,$pending,[],$now));
+routesDeny(fn()=>TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$pending,[],$now));
+$fullFeed=$nextFeed+$feed;
+routesDeny(fn()=>TelegramDeliveryRoutes::reconcile($snap,$fullFeed,$fullFeed,$pending,[],$now));
+foreach($paused as $tv){
+    $wrong=array_diff($paused,[$tv]);
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml($wrong),$rev));
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$wrong,$first]),$rev));
+    $swap=$cleanFeed;unset($swap[$first]);$swap[$tv]=$nextFeed[$tv];
+    routesDeny(fn()=>TelegramDeliveryRoutes::reconcile($snap,$swap,$swap,$pending,[],$now));
+}
+echo "Exact 1343 Telegram rows accepted, five conflicts removed, grants and queues unchanged.\n";
+
+// Downstream copy tests use both observations with this same public release.
+$feed=$cleanFeed;
+$nextXml2=preg_replace_callback('~<offer id="tg_([1-9][0-9]*)">.*?</offer>~s',
+    static fn($m)=>isset($cleanFeed[$m[1]])?str_replace($previous[$m[1]],$publicMap[$m[1]],$m[0]):'',$xml2);
+$updated=TelegramDeliveryRoutes::projection($nextXml2,$rev);
+routesTest($feed[$first]['price']===31500.25 && $updated[$first]['price']===21500.25);
