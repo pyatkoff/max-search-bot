@@ -8,11 +8,18 @@ final class HotelOfferFeed
     private const SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=all';
     private const TELEGRAM_SOURCE = 'https://anytoour.ru/data/hotel-offers-ready-v2-read.php?ids=telegram';
     private const LIMIT = 4000000;
-    // TVID => [missing @anytour copy, existing @any_toour original].
+    // TVID => [unavailable or blocked @anytour copy, existing @any_toour original].
     // Only the public projections change. Keep the sealed templates and editing grants intact.
     public const TELEGRAM_ORIGINALS = [
         132 => [1793, 78], 2493 => [1797, 661], 4181 => [1798, 555],
         43676 => [1800, 642], 70048 => [1795, 523], 73974 => [1801, 207],
+        236 => [1074, 1110], 240 => [501, 22], 358 => [328, 65],
+        393 => [1083, 85], 497 => [1057, 597], 1260 => [288, 548],
+        1273 => [1098, 355], 1589 => [1089, 1106], 2458 => [1272, 686],
+        2522 => [1120, 1049], 2794 => [768, 1056], 3405 => [1760, 158],
+        17595 => [862, 455], 26844 => [799, 1048], 43689 => [884, 878],
+        61760 => [1714, 373], 64918 => [1020, 1046], 70030 => [982, 517],
+        73082 => [588, 1025], 118475 => [1780, 194],
     ];
     // Pause only these Telegram offers until each has a verified destination of its own.
     public const TELEGRAM_PAUSED = ['tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654'];

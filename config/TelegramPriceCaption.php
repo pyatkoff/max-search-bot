@@ -31,7 +31,9 @@ final class TelegramPriceCaption
         if (!is_string($url) || hash('sha256',$url) !== $destination
             || $body['reply_markup'] !== ['inline_keyboard'=>[[['text'=>'✈️ Рассчитать на мои даты','url'=>$url]]]]) return false;
         $parts = explode("\n\n💰 ", $body['caption']);
-        if (count($parts) !== 2 || hash('sha256',$parts[0]) !== $editorial || !self::validPrice($parts[1])) return false;
+        // The only unpriced form is the complete, byte-exact pinned editorial.
+        // Partial price lines, a changed suffix or a changed keyboard still fail.
+        if (!self::matchesEditorial($parts, $editorial)) return false;
         $canonical = [];
         foreach ($body['caption_entities'] as $entity) {
             if (!is_array($entity)) return false;
@@ -48,6 +50,12 @@ final class TelegramPriceCaption
         }
         return !$canonical ? $markup === null : $markup === hash('sha256',
             json_encode($canonical,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    }
+
+    private static function matchesEditorial(array $parts, string $editorial): bool
+    {
+        return $parts[0] !== '' && hash('sha256', $parts[0]) === $editorial
+            && (count($parts) === 1 || (count($parts) === 2 && self::validPrice($parts[1])));
     }
 
     public static function validPrice(string $block): bool
