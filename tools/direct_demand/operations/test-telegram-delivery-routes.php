@@ -165,7 +165,7 @@ require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
 
 // Simulate the single approved renderer transition. The templates and grants never move.
 $previous=TelegramDeliveryRoutes::all();
-$recovered=[132=>[1793,78],2493=>[1797,661],4181=>[1798,555],43676=>[1800,642],70048=>[1795,523],73974=>[1801,207]];
+$recovered=[132=>[1793,78],236=>[1074,1110],240=>[501,22],358=>[328,65],393=>[1083,85],497=>[1057,597],1260=>[288,548],1273=>[1098,355],1589=>[1089,1106],2458=>[1272,686],2493=>[1797,661],2522=>[1120,1049],2794=>[768,1056],3405=>[1760,158],4181=>[1798,555],17595=>[862,455],26844=>[799,1048],43676=>[1800,642],43689=>[884,878],61760=>[1714,373],64918=>[1020,1046],70030=>[982,517],70048=>[1795,523],73082=>[588,1025],73974=>[1801,207],118475=>[1780,194]];
 $nextXml=$filteredXml;
 foreach($recovered as $tv=>[$missing,$source]){
     $before='https://t.me/anytour/'.$missing;$after='https://t.me/any_toour/'.$source;
@@ -190,7 +190,7 @@ foreach($recovered as $tv=>[$missing,$source]){
 $pending=$old;$pending['pending'][132]=['at'=>1];
 $queue=TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$pending,[],$now);
 routesTest(in_array(132,$queue['pending'],true) && !in_array(132,$queue['held'],true));
-echo "Six originals accepted in both public projections. Grants, prior intents and local map preserved.\n";
+echo "26 originals accepted in both public projections. Grants, prior intents and local map preserved.\n";
 
 // Only five of the eight mismatched IDs were still public. Keep their legitimate destinations.
 $paused=[228,516,877,1554,1654];

@@ -108,3 +108,35 @@ foreach([null,0,999] as $id){$post['snapshot']['metadata']['hotel_catalog_id']=$
 $post['snapshot']['metadata']['hotel_catalog_id']=$tv;
 $test([],true);
 echo "Observed route fixtures passed ($checks)\n";
+
+// Independently exercise every original across both frozen templates and
+// public projections. Never inspect a copy registry to authorize an original.
+$originals=[132=>[1793,78],236=>[1074,1110],240=>[501,22],358=>[328,65],393=>[1083,85],497=>[1057,597],1260=>[288,548],1273=>[1098,355],1589=>[1089,1106],2458=>[1272,686],2493=>[1797,661],2522=>[1120,1049],2794=>[768,1056],3405=>[1760,158],4181=>[1798,555],17595=>[862,455],26844=>[799,1048],43676=>[1800,642],43689=>[884,878],61760=>[1714,373],64918=>[1020,1046],70030=>[982,517],70048=>[1795,523],73082=>[588,1025],73974=>[1801,207],118475=>[1780,194]];
+define('PRICE_TG_ORIGINALS',$originals);
+$xmlRows=[];
+foreach(json_decode(file_get_contents(__DIR__.'/monitor-price-hotel-xml-evidence.json'),true,32,JSON_THROW_ON_ERROR)['rows'] as $x)$xmlRows[$x['tvid']]=$x;
+define('HOOK_HOTEL_XML_B64',base64_encode(json_encode($xmlRows,JSON_THROW_ON_ERROR)));
+foreach($originals as $tv=>[$copy,$original]){
+    $native='https://t.me/any_toour/'.$original;$target='https://t.me/anytour/'.$copy;
+    $posts=['telegram'=>$native,'max'=>'https://max.ru/channel_anytour/fixture'];
+    $row=['tourvisor_hotel_id'=>$tv,'posts'=>$posts,'feed_binding'=>[
+        'tourvisor_hotel_id'=>$tv,'posts'=>$posts,'destinations'=>$posts,'offer_ids'=>['telegram'=>'tg_'.$tv,'max'=>'max_'.$tv]]];
+    $feeds=[];
+    foreach(['telegram','max'] as $channel)foreach(['local','public'] as $side){
+        $value=$channel==='telegram'&&$side==='local'?$target:$posts[$channel];
+        $id=$row['feed_binding']['offer_ids'][$channel];
+        $feeds[$side]['hotel-posts-'.$channel.'.xml'][$id]=$feeds[$side]['hotel-posts-all.xml'][$id]=$value;
+    }
+    $unused=static fn()=>throw new LogicException('copy lookup');
+    $accepted=hook_route_row($row,$feeds,$unused);
+    hook_need($accepted['posts']===$posts && $accepted['feed_binding']['destinations']['telegram']===$target,'wrong original');
+    foreach(['public','local'] as $side)foreach(['telegram','all'] as $kind){
+        $bad=$feeds;
+        $bad[$side]['hotel-posts-'.$kind.'.xml']['tg_'.$tv]=$side==='public'?$target:$native;
+        try{hook_route_row($row,$bad,$unused);throw new LogicException('crossed destination');}
+        catch(HookRouteMismatch $expected){}
+        catch(RuntimeException $e){hook_need($tv===2458&&$side==='local'&&$kind==='telegram'
+            && $e->getMessage()==='hook_route_binding_invalid_stop','unexpected rejection');}
+    }
+}
+echo "26 original destinations confirmed, 104 cross-route mismatches refused\n";

@@ -65,9 +65,15 @@ final class TelegramDeliveryStore
 
     public static function originalCaption(array $s,array $plan):array
     {
+        tg279Need(self::originalEditor($s) && $plan['publication_id']===$s['publication'],'original_caption');
+        return self::allowedCaption($s,$plan);
+    }
+
+    public static function allowedCaption(array $s,array $plan):array
+    {
         $body=['chat_id'=>self::CHANNELS[6][1],'message_id'=>$s['mid'],'caption'=>$plan['caption'],
             'caption_entities'=>$plan['caption_entities'],'reply_markup'=>$plan['reply_markup']];
-        tg279Need(self::originalEditor($s) && $plan['publication_id']===$s['publication']
+        tg279Need($s['cid']===6 && class_exists(TelegramPriceCaption::class)
             && TelegramPriceCaption::allows($body),'original_caption');
         return $body;
     }
@@ -185,6 +191,21 @@ SQL);
         tg279Need(is_int($s['mid']) && $s['mid']>0 && $s['url']==='https://t.me/'.$name.'/'.$s['mid'],'telegram_public_route');
         hook_load_telegram_reader();
         return PromotedHotelPriceWriter::publicBytes('https://t.me/s/'.$name.'/'.$s['mid'],2600000);
+    }
+
+    /** A missing response does not imply a failed edit. Reject even a dangling
+     * symlink, a historic revision or an inaccessible parent directory. */
+    public static function missing42539(array $intent):bool
+    {
+        $revision=self::ROOT.'/promoted-hotel-price-revisions-v1';
+        clearstatcache(true);
+        foreach([self::ROOT,$revision] as $dir){
+            if(realpath($dir)!==$dir || !is_dir($dir) || !is_readable($dir) || !is_executable($dir))return false;
+        }
+        foreach([self::ROOT.'/price-telegram-'.tg279Hash($intent).'.json',$revision.'/4801.json'] as $path){
+            if(is_link($path) || file_exists($path))return false;
+        }
+        return true;
     }
 
     /** Create an immutable evidence file only for a provider response that can be read back. */
@@ -411,12 +432,27 @@ SQL);
         unset($meta['source_sequence'],$meta['source_sequence_scope']);
         $meta['observation_kind']='authorized_admin_content_edit';
         $meta['source_revision_ms']=(string)($message['edit_date']*1000);
-        if($s['cid']===6){
+        if(($plan['kind']??null)==='additional_withdraw_v1'){
+            tg279Need((TelegramDeliveryRoutes::additional()[$s['tv']]??null)===$s && !isset($s['hold'])
+                && TelegramDeliveryRoutes::adRoute($s['tv'],$s['url']) && !isset($plan['record_id'])
+                && ($s['cid']===6 || ($old['metadata']['monitor_price_record_id']??null)===$plan['previous'])
+                && $plan['before']===hash('sha256',$old['text'])
+                && str_starts_with($old['text'],$plan['caption']."\n\n💰 ")
+                && hash('sha256',$plan['caption'])===($s['base']??$s['text'])
+                && $plan['source_event_id']==='withdraw-ad-v1:'.$s['tv'].':'.$plan['version_id'].':'.$plan['previous'],
+                'ad_withdraw_registration');
+            if($s['cid']===6 && ($old['metadata']['source_sequence_scope']??null)==='telegram_update_id')
+                $meta['hotel_catalog_id']??=$s['tv'];
+            unset($meta['monitor_price_record_id'],$meta['monitor_price_basis'],$meta['monitor_price_observed_at_relative'],
+                $meta['promoted_price_observed_at'],$meta['price_checked_epoch_utc'],$meta['price_quote_response_sha256']);
+            $meta['source_event_id']=$plan['source_event_id'];
+        }elseif($s['cid']===6){
             if(($old['metadata']['source_sequence_scope']??null)==='telegram_update_id')$meta['hotel_catalog_id']??=$s['tv'];
             $meta['source_event_id']='promoted-price:'.$plan['publication_id'].':'.$at;
             $meta['promoted_price_observed_at']=gmdate(DATE_ATOM,intdiv(tg279Epoch($plan['observed_at']),60)*60);
         }elseif(($plan['kind']??null)==='primary_withdraw_v1'){
-            tg279Need($s['cid']===10 && !isset(TelegramDeliveryRoutes::additional()[$s['tv']])
+            tg279Need($s['cid']===10 && (!isset(TelegramDeliveryRoutes::additional()[$s['tv']])
+                || TelegramWithdrawal::restoredOriginal($s['tv'],$s['url']))
                 && TelegramDeliveryRoutes::adRoute($s['tv'],$s['url'])
                 && $plan['caption_entities']===[] && !isset($plan['record_id'])
                 && $plan['previous']===($old['metadata']['monitor_price_record_id']??null)

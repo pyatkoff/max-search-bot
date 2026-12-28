@@ -51,6 +51,7 @@ final class TelegramDeliveryJournal
         $observed=$s['cid']===6 && is_array($meta) && tg259ObservedPrior($row,$meta,$r);
         if(($snap['post_url']??null)!==$s['url'] || (!$observed && ($meta['observation_kind']??null)!=='authorized_admin_content_edit')
             || !is_string($snap['text']??null))return false;
+        if(($r['state']??null)==='withdrawn')return tgAdBlank($s,$row,$r);
         $parts=explode("\n\n💰 ",$snap['text']);
         if(count($parts)!==2 || hash('sha256',$parts[0])!==($s['base']??$s['text'])
             || (array_key_exists('terms_sha256',$r) && $r['terms_sha256']!==hash('sha256','💰 '.$parts[1])))return false;

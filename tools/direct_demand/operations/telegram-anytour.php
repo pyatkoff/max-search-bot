@@ -215,7 +215,14 @@ function tgAnyTourCurrent(array $spec, array $row, ?array $prior, bool $copy): a
     $base=$text;
     $legacy=$copy && $prior!==null && !array_key_exists('record_id',$prior);
     if ($copy) tg218Baseline($s,$seen,$markup,$prior===null || $legacy);
-    if ($prior!==null) {
+    if (($prior['state']??null)==='withdrawn') {
+        tg259Need(tgAdBlank($s,$row,$prior) && $prior['source_hash']===$sourceHash && !$legacy,'withdrawn_version');
+        if(isset($prior['observed_event'])){
+            $v['metadata']['hotel_catalog_id']??=$tv;
+            $row['snapshot_json']=json_encode($v,JSON_THROW_ON_ERROR);
+        }
+        $s['version']=$ver;
+    } elseif ($prior!==null) {
         $observed=tg259ObservedPrior($row,$meta,$prior);
         tg259Need(($prior['state']??null)==='verified' && ($prior['new_version']??null)===$ver
             && is_int($prior['at']??null) && $prior['at']>0 && $ver>($s['version']??0)
@@ -278,7 +285,16 @@ function tgAnyTourPlan(array $spec, array $row, array $offer, ?array $prior, boo
         tg259Need($current['legacy_observed'] < intdiv(tg279Epoch($price['observed_at']),60)*60,'not_newer');
     } elseif ($prior!==null) {
         tg259Need($prior['record_id']!==$price['record_id'],'already_confirmed');
-        tg259Need(tg279Epoch($prior['observed_at']) < tg279Epoch($price['observed_at']),'not_newer');
+        $before=tg279Epoch($prior['observed_at']);$after=tg279Epoch($price['observed_at']);
+        // Only the two reviewed copy routes can replace a different minimum from
+        // the same second. The writer rechecks this READY selection before intent.
+        $tie=$row['ready_same_second']??null;
+        tg259Need($before<$after || ($before===$after && $copy && in_array($tv,[1429,28581],true)
+            && $prior['state']==='verified' && is_array($tie)
+            && ($tie['prior']??null)===tg279Hash($prior) && ($tie['record']??null)===$price['record_id']
+            && is_int($tie['epoch']??null) && $tie['epoch']>intdiv($prior['at'],1000)
+            && $tie['epoch']<=$row['now'] && $before<=intdiv($prior['at'],1000)
+            && hash('sha256',$price['block'])!==($prior['terms_sha256']??null)),'not_newer');
     }
     // The checked prior must be the exact terminal suffix. No generic search or replacement.
     $caption=$current['base']."\n\n".$price['block'];

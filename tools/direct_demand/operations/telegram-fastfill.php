@@ -268,6 +268,33 @@ function tg279Source(array $spec, array $row, string $photo): string
         $row['receipt_json'],hash('sha256',$row['start_payload']),$photo]);
 }
 
+/** A registered withdrawal is a distinct, exact blank version. Keep the old
+ * record identity only to prevent reusing it as a new observation. */
+function tgAdBlank(array $s,array $row,array $r):bool
+{
+    $snapshot=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+    $meta=$snapshot['metadata']??[];
+    $id=$s['tv'];$v=(int)$row['version_id'];$pub=(int)$row['publication_id'];
+    $hash=static fn($x)=>is_string($x)&&preg_match('/^[a-f0-9]{64}$/D',$x)===1;
+    return ($r['state']??null)==='withdrawn' && ($r['platform']??null)==='telegram'
+        && ($r['tv']??null)===$id && ($r['mid']??null)===$s['mid'] && ($r['url']??null)===$s['url']
+        && ($r['publication_id']??null)===$pub && ($r['new_version']??null)===$v
+        && is_int($r['version']??null) && $r['version']>0 && $r['version']<$v
+        && is_int($r['at']??null) && $r['at']>0 && $hash($r['record_id']??null)
+        && is_string($r['observed_at']??null) && tg279Epoch($r['observed_at'])+129600<=intdiv($r['at'],1000)
+        && $hash($r['plan_hash']??null) && $hash($r['previous_proof']??null) && $hash($r['pair_hash']??null)
+        && ($r['blank_snapshot']??null)===tg279Hash([$row['snapshot_json'],$row['receipt_json']])
+        && ($snapshot['post_url']??null)===$s['url'] && is_string($snapshot['text']??null)
+        && hash('sha256',$snapshot['text'])===($s['base']??$s['text'])
+        && ($r['next_hash']??null)===hash('sha256',$snapshot['text'])
+        && !isset($meta['monitor_price_record_id']) && !isset($meta['monitor_price_basis'])
+        && !isset($meta['monitor_price_observed_at_relative']) && !isset($meta['promoted_price_observed_at'])
+        && (isset($r['observed_event'])
+            ? $s['cid']===6 && tg259ObservedPrior($row,$meta,$r)
+            : ($meta['observation_kind']??null)==='authorized_admin_content_edit'
+              && ($meta['source_event_id']??null)==='withdraw-ad-v1:'.$id.':'.$r['version'].':'.$r['record_id']);
+}
+
 /**
  * Verify the visible version, exact markup and current context. Only an independently
  * confirmed journal entry permits removal of its exact old suffix before tg279Read.
@@ -295,7 +322,10 @@ function tg279Current(array $spec, array $row, ?array $prior=null): array
         $spec['text']=TG279_CURRENT_TEXT[$tv];
         $spec['version']=$version;
     }
-    if ($prior!==null) {
+    if (($prior['state']??null)==='withdrawn') {
+        tg279Need(tgAdBlank($spec,$row,$prior) && $prior['source_hash']===$sourceHash,'withdrawn_version');
+        $spec['version']=$version;
+    } elseif ($prior!==null) {
         tg279Need(($prior['state']??null)==='confirmed' && ($prior['source_hash']??null)===$sourceHash
             && ($prior['version_id']??null)===$version && ($prior['publication_id']??null)===$spec['publication']
             && ($prior['tv']??null)===$tv && ($prior['mid']??null)===$mid
