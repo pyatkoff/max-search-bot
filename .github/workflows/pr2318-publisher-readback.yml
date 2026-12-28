@@ -1,0 +1,23 @@
+name: APP PR2318 exact publisher acquisition readback
+on:
+  push:
+    branches: [ops/admit-pr2318-owner47-5d205cdd]
+    paths: ['.github/workflows/pr2318-publisher-readback.yml']
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'c3cb8d59550dce7d2c8c1e2cb634a20c5f4a8944'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Read exact acquired canonical record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/pyatkoff/max-search-bot/commits/main --jq .sha)" = '5d205cdd932288005c9db90d68ebcbc29d1e19e1'
+          gh api repos/pyatkoff/max-search-bot/issues/comments/6930365076 | jq -e 'select(.id==6930365076 and .user.id==226193297 and .body=="PR2318: выпуск занят")|{id,owner_id:.user.id,body,updated_at}'
