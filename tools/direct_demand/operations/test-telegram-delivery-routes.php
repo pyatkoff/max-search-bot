@@ -163,3 +163,31 @@ require_once __DIR__.'/monitor-price-vitrine-adapter-v2.php';
     echo "READY ad price matched both feeds without extending expiry; 15 negative cases refused\n";
 })($r2,$date,$now);
 
+// Simulate the single approved renderer transition. The templates and grants never move.
+$previous=TelegramDeliveryRoutes::all();
+$recovered=[132=>[1793,78],2493=>[1797,661],4181=>[1798,555],43676=>[1800,642],70048=>[1795,523],73974=>[1801,207]];
+$nextXml=$filteredXml;
+foreach($recovered as $tv=>[$missing,$source]){
+    $before='https://t.me/anytour/'.$missing;$after='https://t.me/any_toour/'.$source;
+    routesTest($previous[$tv]===$before && !TelegramDeliveryRoutes::adRoute($tv,$after));
+    $nextXml=str_replace('<url>'.$before.'</url>','<url>'.$after.'</url>',$nextXml,$count);
+    routesTest($count===1);
+}
+routesDeny(fn()=>TelegramDeliveryRoutes::projection($nextXml,$rev));
+define('PRICE_TG_ORIGINALS',$recovered);
+$publicMap=TelegramDeliveryRoutes::publicMap();
+routesTest(array_keys(array_diff_assoc($publicMap,$previous))===array_keys($recovered)
+    && TelegramDeliveryRoutes::all()===$previous && $grant==='PRICE_NATIVE_TELEGRAM '.TelegramDeliveryRoutes::digest());
+$nextFeed=TelegramDeliveryRoutes::projection($nextXml,$rev);
+routesDeny(fn()=>TelegramDeliveryRoutes::projection($filteredXml,$rev));
+routesDeny(fn()=>TelegramDeliveryRoutes::projection(str_replace('/any_toour/78</url>','/any_toour/661</url>',$nextXml),$rev));
+$queue=TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$old,[],$now);
+foreach($recovered as $tv=>[$missing,$source]){
+    routesTest(TelegramDeliveryRoutes::adRoute($tv,'https://t.me/any_toour/'.$source)
+        && !TelegramDeliveryRoutes::adRoute($tv,$previous[$tv]) && in_array($tv,$queue['held'],true)
+        && !in_array($tv,$queue['waiting'],true) && !isset($queue['fresh'][$tv]));
+}
+$pending=$old;$pending['pending'][132]=['at'=>1];
+$queue=TelegramDeliveryRoutes::reconcile($snap,$nextFeed,$nextFeed,$pending,[],$now);
+routesTest(in_array(132,$queue['pending'],true) && !in_array(132,$queue['held'],true));
+echo "Six originals accepted in both public projections. Grants, prior intents and local map preserved.\n";

@@ -44,10 +44,25 @@ final class TelegramDeliveryRoutes
         tg279Need(count($list)===1589 && count($destinations)===1581 && array_diff_key($scope,$list)===[],'telegram_catalogue');
         return $map=$list;
     }
+    /** The sealed map remains the only source of template addresses and write grants. */
+    public static function publicMap():array
+    {
+        if(!defined('PRICE_TG_ORIGINALS'))return self::all();
+        static $map=null;
+        if($map!==null)return $map;
+        $next=self::all();
+        foreach(PRICE_TG_ORIGINALS as $tv=>[$copy,$original]){
+            $url='https://t.me/any_toour/'.$original;
+            tg279Need(($next[$tv]??null)==='https://t.me/anytour/'.$copy && !in_array($url,$next,true)
+                && !in_array($tv,TelegramPriceRoster::CONFLICTS,true),'telegram_original');
+            $next[$tv]=$url;
+        }
+        return $map=$next;
+    }
     /** Traffic and confirmations belong to the exact public ad destination. */
     public static function adRoute(int $tv,string $url):bool
     {
-        return !in_array($tv,TelegramPriceRoster::CONFLICTS,true) && (self::all()[$tv]??null)===$url;
+        return !in_array($tv,TelegramPriceRoster::CONFLICTS,true) && (self::publicMap()[$tv]??null)===$url;
     }
     public static function primaryActivity(array $activity,array $roster):array
     {
@@ -71,7 +86,7 @@ final class TelegramDeliveryRoutes
             && !preg_match('~<!\s*(?:DOCTYPE|ENTITY)\b~i',$raw),'telegram_document');
         $doc=new DOMDocument();
         tg279Need($doc->loadXML($raw,LIBXML_NONET|LIBXML_NOERROR|LIBXML_NOWARNING) && !$doc->doctype,'telegram_document');
-        $out=[];$map=self::all();
+        $out=[];$map=self::publicMap();
         foreach($doc->getElementsByTagName('offer') as $o){
             $id=$o->getAttribute('id');
             if(str_starts_with($id,'max_'))continue;
@@ -205,7 +220,7 @@ final class TelegramDeliveryRoutes
     public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
     {
         $items=array_column($snapshot['items'],'tourvisorHotelId');
-        $map=self::all();$active=array_diff_key($map,monitor_price_owner_excluded());
+        $map=self::publicMap();$active=array_diff_key($map,monitor_price_owner_excluded());
         $validProjection=(count($telegram)===count($map)&&!array_diff_key($map,$telegram))||(count($telegram)===count($active)&&!array_diff_key($active,$telegram));
         tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && $validProjection
             && $telegram===$all && !array_diff_key($map,array_flip($items)),'telegram_catalogue');
@@ -218,6 +233,8 @@ final class TelegramDeliveryRoutes
         foreach($scope as $tv=>$s){
             if(isset(monitor_price_owner_excluded()[$tv]))continue;
             if(isset($ads['pending'][$tv])){$pending[]=$tv;continue;}
+            // Old pending intents remain verifiable, but only the original's own queue may edit it.
+            if($s['url']!==$map[$tv]){$held[]=$tv;continue;}
             if(isset($s['hold'])||array_key_exists($tv,$ads['held'])||isset($state['tv'.$tv.'_hold'])
                 || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
                 || (array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv]))){$held[]=$tv;continue;}

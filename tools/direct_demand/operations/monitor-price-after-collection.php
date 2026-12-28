@@ -756,10 +756,17 @@ function hook_route_row(array $row,array $feeds,callable $publication):array {
     $target=monitor_hook_transferred_telegram_target($tv);
     if(monitor_hook_telegram_redirect($tv)!==null){
         $url=$feeds['local']['hotel-posts-telegram.xml']['tg_'.$tv]??null;
-        // Legacy redirects may still use the original destination, but all four copies must agree.
+        // The local binding always describes the unchanged template.
         if($target!==null||$url!==$row['feed_binding']['destinations']['telegram']){
             $row=monitor_hook_apply_telegram_redirect($row);
         }
+    }
+    $restored=defined('PRICE_TG_ORIGINALS') && isset(PRICE_TG_ORIGINALS[$tv]);
+    if($restored){
+        [$copy,$original]=PRICE_TG_ORIGINALS[$tv];
+        hook_need($target!==null && $target[0]==='https://t.me/any_toour/'.$original
+            && $target[1]==='https://t.me/anytour/'.$copy && $row['posts']['telegram']===$target[0]
+            && $row['feed_binding']['destinations']['telegram']===$target[1],'hook_route_binding_invalid_stop');
     }
     $binding=$row['feed_binding'];
     hook_need(($binding['tourvisor_hotel_id']??null)===$tv,'hook_route_binding_invalid_stop');
@@ -769,11 +776,13 @@ function hook_route_row(array $row,array $feeds,callable $publication):array {
             && ($binding['posts'][$platform]??null)===$row['posts'][$platform],'hook_route_binding_invalid_stop');
         foreach(['public','local'] as $copy){
             foreach(['hotel-posts-'.$platform.'.xml','hotel-posts-all.xml'] as $file){
-                hook_route_check($platform,$copy.'/'.$file,$binding['destinations'][$platform],$feeds[$copy][$file][$id]??null);
+                $expected=$restored && $platform==='telegram' && $copy==='public'
+                    ? $row['posts']['telegram'] : $binding['destinations'][$platform];
+                hook_route_check($platform,$copy.'/'.$file,$expected,$feeds[$copy][$file][$id]??null);
             }
         }
     }
-    if($target!==null){
+    if($target!==null && !$restored){
         $post=$publication($target[2]);
         if(is_array($post))hook_route_check('telegram','transferred_registry',$target[1],$post['snapshot']['post_url']??null);
         monitor_hook_check_transferred_telegram_target($post,$tv,$target);
@@ -835,7 +844,8 @@ function hook_route_provider(array $row,array $context,?int $deadline):void {
         hook_route_check($platform,'provider',$expected,hook_route_provider_url($platform,$context[$platform]));
     }
     $target=$row['feed_binding']['destinations']['telegram'];
-    if($target!==$row['posts']['telegram']){
+    if($target!==$row['posts']['telegram']
+        && !(defined('PRICE_TG_ORIGINALS') && isset(PRICE_TG_ORIGINALS[$row['tourvisor_hotel_id']]))){
         hook_need($deadline===null||time()+15<$deadline,'hook_route_deadline');
         $post=['external_message_id'=>basename($target),'snapshot'=>['post_url'=>$target]];
         hook_route_check('telegram','provider_destination',$target,hook_route_provider_url('telegram',$post));
@@ -1871,8 +1881,6 @@ function hook_ready_cli(array $argv):void {
             return array_intersect_key($entries,array_fill_keys(array_column($rows,'tourvisor_hotel_id'),true));
         };
         hook_deliver_channels($roster,$today,$policy,$state,$lock,$installed,$receipt,$permit,$out,$calculated,$entries);
-        // Explicit empty producer counters; an omitted unknown remains unknown in the observer.
-        $out['channel_delivery']['telegram']['held']??=[];
         $state=price_ready_pass_finish($state,$receipt,!empty($out['bounded_pass_stopped']),time());
         hook_append($lock,$state);$out['ready_cycle']=$state['ready_cycle'];
         $out['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];

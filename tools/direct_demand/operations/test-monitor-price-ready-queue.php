@@ -19,7 +19,10 @@ function hash_file($algorithm,$path):string{return str_repeat('a',64);}
 function monitor_price_live_mode():string{return 'both';}
 function monitor_price_live_max():bool{return true;}
 function hook_route_feeds(array &$feeds,int $until,?array &$evidence=null):array{$feeds=['fixture'=>true];$evidence=['fixture'=>true];return $feeds;}
-function delivery_live_catalogue($evidence,$receipt,&$out,$cutoff):array{return ['fixture'=>true];}
+function delivery_live_catalogue($evidence,$receipt,&$out,$cutoff):array{
+    if(!empty($GLOBALS['fixture_missing_xml']))throw new RuntimeException('fixture_unavailable');
+    return ['fixture'=>true];
+}
 function delivery_route_reader(int $cutoff,?array $feeds=[],array $ads=[]):Closure{return static fn($row)=>$row;}
 function delivery_hotel_xml_scope():array{return [];}
 function delivery_live_match($id,$row,$offer,$liveOffers,$liveFeeds,$state,&$out,$cutoff):void{
@@ -63,6 +66,80 @@ check($visited===$expected&&$state['telegram_pending'][$ids[0]]===$pending
     &&$out['scanned_pairs']===3&&count($out['channel_delivery']['xml']['confirmed'])===3
     &&$out['channel_delivery']['max']['post_writes']===0,'READY queue did not isolate prior route');
 check(count($GLOBALS['ready_appends'])===1,'unexpected append');
+// An idle, completed queue must explicitly report its zero counts. The
+// consumer cannot infer those counts from absent fields in a partial run.
+check($out['channel_delivery']['telegram']===['existing'=>[],'unchanged_terms'=>[],'held'=>[]],
+    'missing empty primary counters');
+check(!isset($out['telegram_ads']),'disabled ad channel reported results');
+final class ConversationDb {public static function connection():object{return new \stdClass();}}
+final class TelegramDeliveryStore {public static function activity(object $db):array{return [];}}
+final class TelegramDelivery {
+    public static array $summary=[];
+    public static function run(&$state,$lock,&$out,...$unused):void{
+        if(array_key_exists('held_fixture',self::$summary)){
+            $out['channel_delivery']['telegram']['held']=self::$summary['held_fixture'];
+            unset(self::$summary['held_fixture']);
+        }
+        $out['telegram_ads']+=self::$summary;
+    }
+}
+define('PRICE_TG_ADS_ENABLED',true);
+$run=function(array $summary,bool $stop=false,bool $empty=false)use($roster,$receipt,$state,$lock,$permit,$calc,$entries):array{
+    TelegramDelivery::$summary=$summary;
+    $result=['scanned_pairs'=>0,'held_pairs'=>0,'held_ids'=>[]];
+    $copy=$state;
+    $policy=['pair_limit'=>3,'admit_until'=>$stop?time():$receipt['admit_until']];
+    $read=$empty?static fn($rows)=>array_fill_keys(array_column($rows,'tourvisor_hotel_id'),['deferred'=>'no_fresh_observation']):$calc;
+    hook_deliver_channels($roster,new DateTimeImmutable(),$policy,$copy,$lock,'fixture',$receipt,$permit,$result,$read,$entries);
+    check($copy['telegram_pending']===$state['telegram_pending'],'pending mutated by reporting');
+    return $result;
+};
+$idle=['waiting'=>0,'pending'=>4,'revision'=>str_repeat('c',64)];
+$quiet=$run($idle);
+$withoutOffers=$run($idle,false,true);
+check($withoutOffers['channel_delivery']['xml']['confirmed']===[] && count($withoutOffers['deferred'])===3,
+    'explicit no-offer observations must not become confirmations');
+$unavailable=$run(['registered'=>null]+$idle);
+check(array_key_exists('registered',$unavailable['telegram_ads']) && $unavailable['telegram_ads']['registered']===null,
+    'explicit unknown overwritten');
+check($quiet['telegram_ads']['registered']===[] && $quiet['telegram_ads']['pending']===4,
+    'idle queue dropped prior pending or lacks explicit zero');
+check($quiet['channel_delivery']['xml']['confirmed']===$out['channel_delivery']['xml']['confirmed'],
+    'nonempty XML results overwritten');
+$active=$run(['registered'=>[61,102]]+$idle);
+check($active['telegram_ads']['registered']===[61,102],'registration details overwritten');
+foreach([['waiting'=>1,'pending'=>4],['feed_unavailable'=>true]+$idle,['ready_unavailable'=>true]+$idle,
+    ['source_unavailable'=>true]+$idle,['unresolved'=>[61]]+$idle] as $partial){
+    $result=$run($partial);
+    check(!array_key_exists('registered',$result['telegram_ads']),'unavailable counted as empty');
+}
+$nullHeld=$run(['held_fixture'=>null]+$idle);
+check(array_key_exists('held',$nullHeld['channel_delivery']['telegram'])
+    && $nullHeld['channel_delivery']['telegram']['held']===null,'unknown hold rewritten');
+$busyHeld=$run(['held_fixture'=>[61=>'telegram_readback_pending']]+$idle);
+check($busyHeld['channel_delivery']['telegram']['held']===[61=>'telegram_readback_pending'],'pending hold rewritten');
+$stopped=$run($idle,true);
+check(!array_key_exists('held',$stopped['channel_delivery']['telegram']),'interruption hidden');
+check($stopped['bounded_pass_stopped'] && !isset($stopped['telegram_ads']['registered'])
+    && !isset($stopped['channel_delivery']['telegram']['existing']),'incomplete counted as empty');
+$GLOBALS['fixture_missing_xml']=true;
+$unreadXml=$run($idle);
+unset($GLOBALS['fixture_missing_xml']);
+check(!empty($unreadXml['channel_delivery']['xml']['held'])
+    && !array_key_exists('confirmed',$unreadXml['channel_delivery']['xml'])
+    && !array_key_exists('held',$unreadXml['channel_delivery']['telegram']),'source failure counted as empty');
+// The READY CLI forwards the channel report as produced, even on a partial run.
+$cli=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
+$begin=strpos($cli,'function hook_ready_cli(');
+check($begin!==false,'missing READY CLI');
+$end=strpos($cli,"\n}",$begin);
+check($end!==false,'missing READY CLI end');
+$ready=substr($cli,$begin,$end-$begin);
+$call=strpos($ready,'hook_deliver_channels(');
+check($call!==false,'missing delivery call');
+$tail=substr($ready,$call);
+check(!str_contains($tail,"\$out['channel_delivery']") && !str_contains($tail,"\$out['telegram_ads']"),
+    'READY CLI must not replace unknown counts after delivery');
 $bad=$receipt;$bad['generation']=str_repeat('c',64);
 try{hook_deliver_channels($roster,new DateTimeImmutable(),['pair_limit'=>3,'admit_until'=>$receipt['admit_until']],
     $state,$lock,'fixture',$bad,$permit,$out,$calc,$entries);throw new LogicException('forged READY accepted');}

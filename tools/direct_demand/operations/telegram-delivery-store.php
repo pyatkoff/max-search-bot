@@ -139,7 +139,7 @@ final class TelegramDeliveryStore
      * Ordering is optional. Missing statistics can never make a route eligible. */
     public static function activity(PDO $db):array
     {
-        $map=array_flip(array_diff_key(TelegramDeliveryRoutes::all(),array_flip(TelegramPriceRoster::CONFLICTS)));
+        $map=array_flip(array_diff_key(TelegramDeliveryRoutes::publicMap(),array_flip(TelegramPriceRoster::CONFLICTS)));
         $statement=$db->prepare(<<<'SQL'
 SELECT /*+ MAX_EXECUTION_TIME(2000) */ p.id AS publication_id,
        c.id AS post_channel_id,
@@ -172,7 +172,7 @@ SQL);
             if(!isset($map[$url]))continue;
             $tv=$map[$url];
             $spec=TelegramDeliveryRoutes::additional()[$tv]??null;
-            if(isset($order[$tv])|| (isset($spec['publication']) && $spec['publication']!==(int)$r['publication_id']))return [];
+            if(isset($order[$tv])|| (isset($spec['publication']) && $spec['url']===$url && $spec['publication']!==(int)$r['publication_id']))return [];
             $order[$tv]=true;
         }
         $statement->closeCursor();
@@ -415,6 +415,17 @@ SQL);
             if(($old['metadata']['source_sequence_scope']??null)==='telegram_update_id')$meta['hotel_catalog_id']??=$s['tv'];
             $meta['source_event_id']='promoted-price:'.$plan['publication_id'].':'.$at;
             $meta['promoted_price_observed_at']=gmdate(DATE_ATOM,intdiv(tg279Epoch($plan['observed_at']),60)*60);
+        }elseif(($plan['kind']??null)==='primary_withdraw_v1'){
+            tg279Need($s['cid']===10 && !isset(TelegramDeliveryRoutes::additional()[$s['tv']])
+                && TelegramDeliveryRoutes::adRoute($s['tv'],$s['url'])
+                && $plan['caption_entities']===[] && !isset($plan['record_id'])
+                && $plan['previous']===($old['metadata']['monitor_price_record_id']??null)
+                && $plan['before']===hash('sha256',$old['text'])
+                && $plan['source_event_id']==='withdraw-v1:'.$s['tv'].':'.$plan['version_id'].':'.$plan['previous'],
+                'withdraw_registration');
+            unset($meta['monitor_price_record_id'],$meta['monitor_price_basis'],$meta['monitor_price_observed_at_relative'],
+                $meta['price_checked_epoch_utc'],$meta['price_quote_response_sha256'],$meta['source_revision_ms']);
+            $meta['source_event_id']=$plan['source_event_id'];
         }else{
             $meta['source_event_id']=$plan['source_event_id'];
             $meta['monitor_price_record_id']=$plan['record_id'];
