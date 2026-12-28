@@ -206,7 +206,8 @@ function delivery_telegram_blocked(array $state,array &$out,int $now):bool {
 
 function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out,bool $prior=false,
     ?array &$deferred=null,?string $retryPin=null,?string &$readStatus=null,bool $batchAllowed=false,
-    ?int $verifyUntil=null,?array &$pages=null):void {
+    ?int $verifyUntil=null,?array &$pages=null,bool $deferCheckpoint=false):void {
+    hook_need(!$deferCheckpoint||($prior&&$verifyUntil!==null),'telegram_verification_checkpoint_context');
     $pending=$state['telegram_pending'][$tv];
     $child=hook_journal($pending['operation']);
     if(!$prior && $retryPin===null)delivery_telegram_refusal($child,$pending,$state,$lock,$out);
@@ -268,13 +269,15 @@ function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &
     }
     hook_need($status==='target','telegram_readback_changed');
     $state['telegram_confirmed'][$tv]=array_replace($pending['mark'],['at'=>gmdate('c')]);
-    if($prior)$out['channel_delivery']['prior_telegram']['confirmed'][]=$tv;
+    if($prior){if(!$deferCheckpoint)$out['channel_delivery']['prior_telegram']['confirmed'][]=$tv;}
     else {
         $out['channel_delivery']['telegram']['confirmed'][]=$tv;
         $out['channel_delivery']['telegram']['verified_at'][$tv]=$state['telegram_confirmed'][$tv]['at'];
     }
     unset($state['telegram_pending'][$tv],$state['telegram_verify'][$tv]);
-    hook_append($lock,$state);
+    // Only the read-only batch verifier can defer this already confirmed child.
+    // The writer's pre-edit and post-edit durable checkpoints stay unchanged.
+    if(!$deferCheckpoint)hook_append($lock,$state);
 }
 
 // A stale intent that never reached an editor write is not a successful post.
@@ -440,7 +443,25 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
         if($next<=time())$due[$tv]=$next;
     }
     asort($due,SORT_NUMERIC);
-    $pages=[];$checked=0;$dirty=false;
+    $pages=[];$checked=0;$dirty=false;$verifiedBatch=[];$batchStarted=null;
+    // Persist verified readbacks in bounded groups. Retained pending intents are
+    // safe on crash: the next verifier can only re-read the existing child,
+    // never contact an editor. The original journal format and writer unchanged.
+    $publishBatch=static function()use(&$verifiedBatch,&$batchStarted,&$dirty,&$out):void{
+        foreach($verifiedBatch as $tv=>$proof){
+            $out['telegram_verification']['verified'][$tv]=$proof;
+            $out['channel_delivery']['prior_telegram']['confirmed'][]=$tv;
+        }
+        $verifiedBatch=[];$batchStarted=null;$dirty=false;
+    };
+    $flush=static function()use(&$verifiedBatch,&$dirty,&$state,$lock,$until,$publishBatch,&$out):void{
+        if(!$verifiedBatch&&(!$dirty||time()>=$until))return;
+        // Never report a verification until the corresponding full checkpoint
+        // is durably appended. This is not a new edit or a renewed permit.
+        hook_append($lock,$state);
+        $out['telegram_verification']['journal_checkpoints']=($out['telegram_verification']['journal_checkpoints']??0)+1;
+        $publishBatch();
+    };
     foreach($due as $tv=>$at){
         if($checked>=$limit || time()+45>=$until)break;
         $checked++;
@@ -458,13 +479,15 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
             $registry=new ChannelPostRegistryService(ConversationDb::connection());
             if(delivery_retire_expired_empty_pending($tv,$urls[$tv],$registry,$state,$lock,$out,$until))return;
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true,retryPin:$ticket['pin']??null,
-                readStatus:$status,verifyUntil:$until,pages:$pages);
+                readStatus:$status,verifyUntil:$until,pages:$pages,deferCheckpoint:true);
         },$out,'prior_telegram',$tv);
         if($ok && in_array($tv,$out['telegram_verification']['retired_no_write']??[],true)){
-            $dirty=false; // terminal append is not a confirmation or a post write
+            // Retirement already durably appended the entire state; do not
+            // repeat it. It also covers any previous staged confirmations.
+            $publishBatch();
         }elseif($ok){
-            $dirty=false; // the confirmation appended the full state
-            $out['telegram_verification']['verified'][$tv]=[
+            $batchStarted??=time();$dirty=true;
+            $verifiedBatch[$tv]=[
                 'receipt_sha256'=>$pending['receipt_sha256'],'record_id'=>$pending['mark']['record_id'],
                 'at'=>$state['telegram_confirmed'][$tv]['at'],
                 'ad_route'=>$routes
@@ -473,8 +496,9 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
             $state['telegram_verify'][$tv]['due']=max($ticket['retry'],time()+300);
             $dirty=true;
         }
+        if(count($verifiedBatch)>=8||($batchStarted!==null&&time()-$batchStarted>=10))$flush();
     }
-    if($dirty && time()<$until)hook_append($lock,$state);
+    $flush();
     $out['telegram_verification']['checked']=$checked;
     $out['telegram_verification']['due_at_start']=count($due);
     $out['telegram_verification']['pending']=count($state['telegram_pending']??[]);
