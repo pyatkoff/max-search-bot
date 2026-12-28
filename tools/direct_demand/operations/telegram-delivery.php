@@ -31,7 +31,7 @@ final class TelegramDelivery
         $last=$proofs['hotel-posts-all.xml']??[];
         $snapshot=$last['snapshot']??[];
         $revision=$snapshot['revision']??null;
-        $proj=[];
+        $proj=[];$templates=defined('PRICE_TG_ORIGINALS')?TelegramDeliveryRoutes::all():null;
         foreach(['telegram','all'] as $name){
             $file='hotel-posts-'.$name.'.xml';
             $proof=$proofs[$file];
@@ -43,7 +43,7 @@ final class TelegramDelivery
             $proj[$name]=TelegramDeliveryRoutes::projection($rendered,$revision);
             foreach($proj[$name]as $tv=>$entry){
                 tg279Need(($feeds['public'][$file]['tg_'.$tv]??null)===$entry['url']
-                    && ($feeds['local'][$file]['tg_'.$tv]??null)===$entry['url'],'telegram_route');
+                    && ($feeds['local'][$file]['tg_'.$tv]??null)===($templates===null?$entry['url']:$templates[$tv]),'telegram_route');
             }
         }
         tg279Need($proj['telegram']===$proj['all'] && $proofs['hotel-posts-max.xml']['max']===$snapshot['maxRevision'],'telegram_xml');

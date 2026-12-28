@@ -176,6 +176,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
         // Reviewed reader-first successor. Schema-1 rows retain their original
         // decoder, physical offsets and hash; only new schema-2 deltas add decoding.
         $previous='f7d511dc9a049c78e162dd02454a123a991265c37b80a12a45e9f9e16ab6e2ff';
+    } elseif ($offset===970393 && hash('sha256',substr($source,0,$offset))==='e033c2c0ba6d556626fd195be9a6a58816e5727ab6233d60cce2e3921d5130f6') {
+        // Public Telegram route pin only. The reader and replay rules are unchanged.
+        $previous='e09bf4e58602ef823c3766a24c23396ff7ffbb043032a71152a54d5d51e44c92';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);

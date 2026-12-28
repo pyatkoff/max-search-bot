@@ -52,6 +52,7 @@ jobs:
           php test-monitor-price-delivery.php
           php test-monitor-price-ready-pass.php
           php test-monitor-price-ready-queue.php
+          php -d allow_url_fopen=0 -d error_reporting=-1 test-telegram-withdrawal.php
           python3 test-monitor-price-hold-gate-diagnostic.py
           php test-monitor-price-queue.php
           php test-monitor-price-queue-integration.php
