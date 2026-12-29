@@ -31,12 +31,12 @@ try {
     $template = @file_get_contents($path, false, null, 0, 4000001);
     if ($template === false || strlen($template) > 4000000) throw new RuntimeException('read');
     $telegram = $file !== 'hotel-posts-max.xml';
-    $snapshot = HotelOfferFeed::snapshot(null, $telegram);
-    $body = HotelOfferFeed::render($template, $file, $snapshot, time());
+    [$body, $snapshot, $supplement] = HotelOfferFeed::response($template, $file);
     header('Content-Type: application/xml; charset=UTF-8');
     if ($telegram) header('X-AnyTour-Telegram-Revision: ' . $snapshot['revision']);
     if ($file !== 'hotel-posts-telegram.xml') {
-        header('X-AnyTour-Price-Revision: ' . ($telegram ? $snapshot['maxRevision'] : $snapshot['revision']));
+        header('X-AnyTour-Price-Revision: ' . (($telegram || $supplement !== null) ? $snapshot['maxRevision'] : $snapshot['revision']));
+        if ($supplement !== null) header('X-AnyTour-Max-Supplement-Revision: ' . $supplement);
     }
     if ($method === 'GET') echo $body;
 } catch (Throwable $failure) {
