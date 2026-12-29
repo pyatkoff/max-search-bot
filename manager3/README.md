@@ -45,6 +45,10 @@ The v1 inbox adds optional `queue_reason` and `waiting_since` fields. The latter
 
 ## Ranked Ideas
 
+The inbox and the private review reader sample the committed profile tick before taking the live cutoff and after ranking the complete page. If it changes, both discard the page, recheck access and start over once. A second change is a transient read failure. Offline checks keep their supplied cutoff. A refresh never borrows a previous profile to fill a missing prediction.
+
+A current, directly bound question about how to book shares the checkout checks' priority for its first 24 hours. Expected commission orders that group after urgent work and near departures. This requires a positive estimate. A question alone cannot establish a booking decision, assign a manager or permit a draft. Status enquiries about an existing booking do not qualify.
+
 The session response advertises `X-Manager3-Ideas: 1` when both the read handler and the APP support the optional `ideas` action. It uses the same CSRF, binding and access checks as `inbox`. Older combinations keep the local Ideas view. The order and response of Dialogues remain independent.
 
 The server reads all eligible rows in batches, separates personal deferrals and ranks the entire active queue before selecting a page. Each page has two independent slices of 100, active first and deferred in order of expiry. Only additional active work sets `has_more`. One conversation gets one action on each read. A positive integer `page` on the `ideas` action selects the page. The response includes `ideas_page`, `ideas_pages`, `ideas_total` and `deferred_total`. Both sides of a page transition carry session-bound fingerprints of the ordered IDs already shown. When work moves across that boundary the client prompts the manager to recheck the start. Pages are live and do not freeze eligibility or deadlines. A new customer message replaces the previous turn's Sol and Ghost evidence. The first unanswered message or handoff starts the wait. Short acknowledgements preserve an earlier substantive unanswered question within eight prior messages. An excerpt recovered this way cannot authorize a draft, shortcut or deferral. Only an actual answer or an explicit queue decision resolves it. An open task survives that decision. Only the current assignee's open task with a saved promise binding qualifies as a promise in the manager view. Admins retain project oversight.
@@ -84,6 +88,8 @@ An admitted profile with explicitly empty observations can still corroborate a r
 For an ordinary delivered package with empty observations, require a complete confirmed questionnaire, a known departure city, current dates, a reply within one day of the input and an exact reparse of all options from the verified copy. Mixed routes must also parse independently in the same order. Check the origin when comparing an older selection, even after the immediate sales check expires. If the requested city is known, a different or unverified departure city cannot supply the price or a match. Count a proven origin or party conflict among mismatches.
 
 ### Forecast coverage
+
+An outbound system notice can interrupt an unanswered question. When the signal clock, message, permissions and journal still agree, keep only the customer's participation and its age. The notice cannot refresh the customer's clock, carry forward a price or grant contact rights. Keep the general estimate when the evidence cannot be verified.
 
 An interrupted questionnaire can leave just the number of adults and children. A conflicting count still warrants a check. A matching count by itself cannot establish trip fit.
 

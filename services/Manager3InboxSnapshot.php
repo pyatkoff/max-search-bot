@@ -32,14 +32,20 @@ final class Manager3InboxSnapshot
 
             // Check the unlocked session before reading any conversation and again after I/O.
             if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
-            $now = time();
-            $cutoff = gmdate('Y-m-d H:i:s', $now);
             $pagination = [];
             if ($ideas) {
                 require_once __DIR__.'/Manager3IdeaFeed.php';
-                $visible = Manager3IdeaFeed::page($pdo, $actor, $role, $cutoff, $page, $pagination);
+                $start=static function(bool $retry) use ($sessionActor,$actor,$pdo,$role):int {
+                    if ($retry && ($sessionActor()!==$actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor)!==$role)) {
+                        throw new RuntimeException('access_changed');
+                    }
+                    return time();
+                };
+                $visible = Manager3IdeaFeed::livePage($pdo,$actor,$role,$page,$start,$now,$pagination);
+                $cutoff = gmdate('Y-m-d H:i:s', $now);
                 $more = $pagination['ideas_total'] > $pagination['ideas_page'] * 100;
             } else {
+                $now = time();
                 // A write rechecks one previously admitted Ideas turn, even
                 // when it is outside the first page of Dialogues.
                 $visible = $target === null ? self::page($pdo, $actor, $role, $now)

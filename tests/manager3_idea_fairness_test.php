@@ -139,6 +139,56 @@ $offerReview=['id'=>55,'sort'=>[8,-700,-$now,55],'idea'=>['offer_at'=>gmdate('c'
 fairCheck($select([$turn(2,90000,'offer'),$turn(3,110000,null),$offerReview])[0]===[2,55,3],
     'a qualified question precedes a delivered offer, then an older generic fragment');
 
+// Asking how to book is a sales question. It is not a decision, a payment or support.
+$question=static function(string $text,array $meta=[],int $age=20,array $signal=[],array $work=[],
+    ?int $owner=null,int $tail=42,?int $rub=1667) use($now): ?array {
+    $proof=Manager3IdeaInterest::evidence(['input_id'=>42,'input_text'=>$text,
+        'input_meta'=>json_encode(ConversationRecordClock::stamp($meta,$now-$age))]);
+    $row=['id'=>420,'manager_id'=>$owner,'latest_message_id'=>$tail,'status'=>$owner===null?'waiting_manager':'manager'];
+    $input=$signal+['input_id'=>42,'input_at'=>$now-$age,'evidence'=>$proof]+Manager3IdeaSignals::intent($text,$meta);
+    return Manager3IdeaFeed::rank($row,$work+['needed'=>true,'restricted'=>false,'task_id'=>null,
+        'promise'=>false,'due'=>null,'since'=>$now-$age],$input,$now,$rub);
+};
+$how='А как бронирование происходит у вас?';
+$ask=$question($how);
+$checkout=static fn(int $value)=>[5,-1,-$value,0,1,PHP_INT_MAX,1,1,1,9];
+fairCheck($ask['idea']['action']==='assign' && $ask['idea_next']==='assign'
+    && $ask['sort']<$checkout(850) && $checkout(2000)<$ask['sort']
+    && !str_contains(json_encode($ask),'booking_question'),
+    'a current booking question competes with checkout reviews by value and keeps its assignment');
+foreach ([null,0] as $rub) {
+    $unpriced=$question($how,rub:$rub);
+    fairCheck($unpriced['idea_next']==='assign' && $unpriced['sort'][1]===0,
+        'a missing or zero forecast preserves the question without checkout priority');
+}
+foreach (['А как проходит бронирование тура?', 'Подскажите, пожалуйста, как можно забронировать этот тур?',
+    'Что нужно для бронирования?', 'Как оформить тур?', 'Как оформить бронь?', 'Как происходит у вас бронирование?'] as $phrase) {
+    $assigned=$question($phrase,[],20,[],[],7);
+    fairCheck($assigned['idea']['action']==='check_offer' && $assigned['sort']<$checkout(850),
+        'a direct booking process question remains an offer question');
+}
+fairCheck($question($how,[],20,[],['since'=>$now-19],null,43)['sort']<$checkout(850)
+    && $question($how,[],20,[],['since'=>$now-19])['sort']>$checkout(850),
+    'a verified handoff acknowledgement may follow the input but a later unrelated wait may not revive it');
+foreach (['Как наше бронирование?', 'Как проверить бронь?', 'Как отменить бронирование?',
+    'Спасибо, уже оплатили!', 'Как забронировать, если решим?', 'Как забронировать? Передумали.',
+    'Говорят, как забронировать?', '«Как забронировать?»', 'Как оплатить?', 'Как забронировать место в самолёте?'] as $phrase) {
+    fairCheck($question($phrase)['sort']>$checkout(850),'status, conditions and unrelated details get no booking question priority');
+}
+foreach ([['edited_at'=>$now],['forwarded'=>true],['type'=>'callback'],['is_spam'=>true],['is_hidden'=>true],
+    ['attachments'=>[['type'=>'photo']]]] as $meta) {
+    fairCheck($question($how,$meta)['sort']>$checkout(850),'indirect or changed content cannot establish booking interest');
+}
+fairCheck($question($how,[],86400)['sort']>$checkout(850)
+    && $question($how,[],20,['idea_preview'=>'old'])['sort']>$checkout(850)
+    && $question($how,[],20,['input_id'=>43])['sort']>$checkout(850)
+    && $question($how,[],20,['next_action'=>'no_contact'])['sort']>$checkout(850)
+    && $question($how,[],20,[],['needed'=>false])===null
+    && $question($how,[],20,[],['task_id'=>1,'due'=>gmdate('Y-m-d H:i:s',$now-10)])['sort'][0]===2
+    && $question('В отеле не видят нашу бронь')['sort'][0]===0
+    && $question('Забронируйте этот тур')['sort'][0]===1,
+    'age, exact turn, reply, contact, task, support and actual booking boundaries take precedence');
+
 $written=strtotime('2026-12-24 23:00:00 Europe/Moscow');
 $midnight=strtotime('2026-12-26 00:00:00 Europe/Moscow');
 $dateCase=static function(string $text,int $readAt,int $since,bool $help=false) use($written): array {
