@@ -1,60 +1,60 @@
 {
     "ok": true,
-    "generated_at": "2026-12-29T17:43:06+00:00",
+    "generated_at": "2026-12-29T18:30:14+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 27,
-        "raw_sessions": 27,
+        "sessions": 32,
+        "raw_sessions": 32,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 27,
+            "resolved": 32,
             "unresolved": 0
         },
-        "started": 23,
+        "started": 27,
         "needs_collected": 5,
         "tours_opened": 5,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 1,
-        "manager_requested": 20,
-        "manager_replied": 13,
-        "customer_replied_after_manager": 9,
+        "manager_requested": 23,
+        "manager_replied": 14,
+        "customer_replied_after_manager": 10,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 1,
-            "answered_after_90s": 12,
-            "still_unanswered": 1,
-            "measured_responses": 13,
-            "avg_seconds": 11330,
+            "answered_after_90s": 13,
+            "still_unanswered": 3,
+            "measured_responses": 14,
+            "avg_seconds": 10553,
             "max_seconds": 55940
         },
         "drop_points": {
-            "customer_replied_after_manager": 9,
-            "manager_requested": 7,
+            "customer_replied_after_manager": 10,
+            "manager_requested": 9,
+            "started_only": 5,
             "manager_replied": 4,
-            "started_only": 4,
-            "collecting_needs": 2,
+            "collecting_needs": 3,
             "tours_opened": 1
         },
         "flags": {
-            "excessive_turns": 1,
-            "manager_requested_no_reply": 1
+            "manager_requested_no_reply": 3,
+            "excessive_turns": 1
         },
         "calendar_day": {
-            "conversations_started": 16,
+            "conversations_started": 19,
             "needs_collected_from_started": 1,
             "tours_opened_from_started": 1,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
-            "manager_requested": 12,
+            "manager_requested": 14,
             "manager_replied": 6,
             "customer_replied_after_manager": 5
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-29T17:43:06Z",
+        "sampled_at": "2026-12-29T18:30:14Z",
         "available": true,
         "error": null,
         "mode": "send",
