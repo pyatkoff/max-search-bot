@@ -173,7 +173,12 @@ function runFeedChecks(): void
     $paused = ['tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654'];
     $holds = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('TELEGRAM_PRICE_HOLDS')->getValue();
     checkFeed($holds === [...$paused, 'tg_2077', 'tg_3726', 'tg_3737'], 'keep all eight price holds');
-    $originals = [132 => 78, 2493 => 661, 4181 => 555, 43676 => 642, 70048 => 523, 73974 => 207];
+    $originals = [132 => 78, 2493 => 661, 4181 => 555, 43676 => 642, 70048 => 523, 73974 => 207,
+        236 => 1110, 358 => 65, 393 => 85, 1260 => 548, 1273 => 355,
+        1589 => 1106, 2458 => 686, 2522 => 1049, 2794 => 1056, 17595 => 455,
+        26844 => 1048, 43689 => 878, 61760 => 373, 64918 => 1046, 70030 => 517,
+        73082 => 1025,
+    ];
     foreach ($originals as $tv => $mid) {
         $url = 'https://t.me/any_toour/' . $mid;
         checkFeed(!in_array($url, $tLinks, true) && substr_count($published, '<url>' . $url . '</url>') === 1,

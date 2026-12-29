@@ -990,6 +990,17 @@ try {
 
     $terms = "От 154 985 ₽ за двоих\n✈️ Вылет из Москвы 14.01.2027 · 5 ночей\n👥 2 взрослых\n🛏 standard room\n🍽 Всё включено\nЦена найдена мониторингом 23.12.2026, 21:05 МСК. Стоимость и наличие могут измениться.";
     publisherCheck('PRICE accepts the isolated six-line offer', TelegramPriceCaption::validPrice($terms));
+    $match = new ReflectionMethod(TelegramPriceCaption::class, 'matchesEditorial');
+    $base = "Отель\n\nПляж";
+    $pin = hash('sha256', $base);
+    $accept = static fn(string $text): bool => $match->invoke(null, explode("\n\n💰 ", $text), $pin);
+    publisherCheck('PRICE withdrawal preserves every editorial byte', $accept($base));
+    publisherCheck('PRICE return requires a complete price', $accept($base."\n\n💰 ".$terms));
+    foreach (['', "Отель", $base." ", $base."\n\n💰 ", $base."\n\n💰 От 100 ₽",
+        $base."\n\n💰 ".$terms."\n\n💰 ".$terms, $base."\n\n💰 ".$terms."\n"] as $bad) {
+        publisherCheck('PRICE rejects partial withdrawal and extra content', !$accept($bad));
+    }
+    unset($match, $accept);
     foreach (['https://example.org','@user','standard room'."\n".'another line'] as $badRoom) {
         publisherCheck('PRICE rejects extra content', !TelegramPriceCaption::validPrice(str_replace('standard room',$badRoom,$terms)));
     }
