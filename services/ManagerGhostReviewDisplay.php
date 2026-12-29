@@ -35,6 +35,22 @@ final class ManagerGhostReviewDisplay
                 }
             }
         }
+        // A compound hotel may have no stars. Only extend a previously rejected
+        // phrase, so existing v1 ballots keep their exact masked text and revision.
+        $end='(?![\p{L}\p{N}_@/-]|\h*(?:&|[A-Za-z]))';
+        if(!$matched&&!preg_match('~&\h*\z~u',substr($draft,0,$offset))
+            &&preg_match('~\A +& +(?:SPA|CLUB|RESORT|SUITES)'.$end.'~u',$after,$tail)){
+            $name.=$tail[0];
+            if(strlen($name)>120)return null;
+            $request='~(?<![\p{L}\p{N}_@/-])(?i:отел(?:[ьяюе]|ем))\h+'.preg_quote($name,'~').$end.'~u';
+            foreach($context['messages'] as $message){
+                if($message['sender_type']==='customer'&&($message['event_type']??null)==='message'
+                    &&empty($message['text_truncated'])&&preg_match($request,$message['text'])){
+                    $matched=true;
+                    break;
+                }
+            }
+        }
         if(!$matched)return null;
         // Keep the redactor's name/date adjacency check even if the suspect
         // name is also present in the frozen hotel description.
