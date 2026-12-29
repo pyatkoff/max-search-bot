@@ -42,7 +42,7 @@ def boxes():
 
 
 def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/scoped.enc?ref=" + BRANCH
+    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/reconcile.enc?ref=" + BRANCH
     for _ in range(60):
         proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
         if proc.returncode == 0:

@@ -1,4 +1,7 @@
 """Read Campaigns.get on the Direct host. The runner supplies a private project selector."""
+import csv
+import io
+import secrets
 import stat
 import time
 import json
@@ -13,8 +16,9 @@ import urllib.request
 
 ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
 BASE = 'https://api.direct.yandex.com/json/'
-SERVICES = {'clients': 'v5/clients', 'agencyclients': 'v5/agencyclients', 'campaigns': 'v501/campaigns'}
-FIELDS = ['Id', 'State', 'Type']
+SERVICES = {'clients': 'v501/clients', 'agencyclients': 'v501/agencyclients', 'campaigns': 'v501/campaigns',
+            'compatibility': 'v5/campaigns', 'changes': 'v501/changes', 'reports': 'v501/reports'}
+FIELDS = ['Id', 'Name', 'Type', 'State', 'Status']
 LIMIT = 1000
 MAX_BYTES = 6 * 1024 * 1024
 
@@ -106,7 +110,14 @@ def page(opener, output, token, service, params, login=None):
         if not re.fullmatch(r'[!-~]{1,255}', login):
             raise Stop('INVALID_API_LOGIN')
         headers['Client-Login'] = login
-    data = json.dumps({'method': 'get', 'params': params}).encode('ascii')
+    method = 'checkCampaigns' if service == 'changes' else 'get'
+    if service == 'reports':
+        headers.pop('Accept')
+        headers.update({'skipReportHeader':'true','skipColumnHeader':'false','skipReportSummary':'true',
+                        'processingMode':'auto'})
+        data = json.dumps({'params': params}).encode('ascii')
+    else:
+        data = json.dumps({'method': method, 'params': params}).encode('ascii')
     request = urllib.request.Request(BASE + SERVICES[service], data=data, headers=headers, method='POST')
     trace = {'service': service, 'client_login': login}
     output['requests'].append(trace)
@@ -119,12 +130,17 @@ def page(opener, output, token, service, params, login=None):
             status = trace['http_status'] = response.getcode()
             if 300 <= status < 400:
                 raise Stop('REDIRECT_REJECTED')
+            if service == 'reports' and status in [201, 202]:
+                retry = response.headers.get('retryIn', '5')
+                return {'wait': max(2, int(retry)) if retry.isdecimal() else 5}
             raw = response.read(MAX_BYTES + 1)
             request_id = trace['request_id'] = response.headers.get('RequestId')
     except OSError:
         raise Stop('HTTPS_READ_FAILED') from None
     if len(raw) > MAX_BYTES:
         raise Stop('RESPONSE_TOO_LARGE')
+    if service == 'reports' and status == 200 and not raw.lstrip().startswith(b'{'):
+        return {'tsv': raw.decode('utf-8-sig')}
     try:
         body = json.loads(raw)
     except ValueError:
@@ -148,84 +164,154 @@ def page(opener, output, token, service, params, login=None):
     return body['result']
 
 
-def pages(opener, output, token, service, login=None):
-    campaign = service == 'campaigns'
-    bucket = 'Campaigns' if campaign else 'Clients'
-    params = {'FieldNames': ['ClientId', 'Login', 'ClientInfo', 'Type', 'Archived', 'Representatives'],
-              'OrganizationFieldNames': ['Name']}
-    if service == 'clients':
-        params['FieldNames'] += ['Grants', 'AvailableCampaignTypes']
-    if campaign:
-        params = {'FieldNames': FIELDS}
-    items, seen, offset = [], set(), 0
-    if service != 'clients':
-        params['SelectionCriteria'] = {}
+def report(call, account):
+    fields = ['CampaignId', 'CampaignName', 'CampaignType', 'Impressions', 'Clicks']
+    params = {'SelectionCriteria': {}, 'FieldNames': fields,
+              'ReportName': 'Campaign reconciliation ' + secrets.token_hex(8),
+              'ReportType': 'CAMPAIGN_PERFORMANCE_REPORT', 'DateRangeType': 'ALL_TIME',
+              'Format': 'TSV', 'IncludeVAT': 'YES'}
+    deadline = time.monotonic() + 115
     while True:
-        if service != 'clients':
-            params['Page'] = {'Limit': LIMIT, 'Offset': offset}
-        result = page(opener, output, token, service, params, login)
-        if (result is None and service == 'clients' and
-                str(output['requests'][-1].get('error', {}).get('error_code')) == '8000'):
-            params = {'FieldNames': ['ClientId', 'Login', 'ClientInfo', 'Type', 'Archived', 'Grants', 'Representatives']}
-            result = page(opener, output, token, service, params, login)
-        if result is None:
+        reply = call('reports', params, account)
+        if reply is None:
+            err = call.last_error if hasattr(call, 'last_error') else None
+            if 'CampaignType' in fields and err in ('8000','8001','8002','8003'):
+                fields.remove('CampaignType')
+                params['ReportName'] = 'Campaign reconciliation ' + secrets.token_hex(8)
+                continue
             return None
-        rows = result.get(bucket)
-        if not isinstance(rows, list) or len(rows) > LIMIT:
-            raise Stop('INVALID_PAGE')
-        output['requests'][-1]['rows'] = len(rows)
-        for row in rows:
-            if not isinstance(row, dict):
-                raise Stop('INVALID_ROW')
-            key = row.get('Id' if campaign else 'ClientId')
-            if isinstance(key, str) and key.isdecimal():
-                key = row["Id" if campaign else "ClientId"] = int(key)
-            if type(key) is not int or key <= 0 or key in seen:
-                raise Stop('INVALID_OR_DUPLICATE_ID')
-            seen.add(key)
-            if campaign and any(not isinstance(row.get(k), str) for k in FIELDS[1:]):
-                raise Stop('INVALID_CAMPAIGN')
-            if not campaign and (not row.get('Login') or not isinstance(row['Login'], str)):
-                raise Stop('INVALID_ACCOUNT')
-            items.append(row)
-        if 'LimitedBy' not in result:
-            return items
-        new = result['LimitedBy']
-        if service == 'clients' or type(new) is not int or new <= offset or not rows:
-            raise Stop('INVALID_PAGINATION')
-        offset = new
+        if 'wait' not in reply:
+            break
+        if time.monotonic() + reply['wait'] > deadline:
+            raise Stop('REPORT_PENDING')
+        time.sleep(reply['wait'])
+    table = csv.DictReader(io.StringIO(reply['tsv']), delimiter='\t', quoting=csv.QUOTE_NONE)
+    if set(table.fieldnames or []) != set(fields):
+        raise Stop('REPORT_HEADER')
+    result = []
+    for row in table:
+        identifier = row.get('CampaignId') or ''
+        if not identifier.isdecimal() or not row.get('CampaignName'):
+            raise Stop('REPORT_ROW')
+        result.append({'Id': int(identifier), 'Name': row['CampaignName'], 'Type': row.get('CampaignType')})
+    return result
 
 
 def collect(output, token, selector):
     scoped = AUTH_INPUT['accounts'].split(',')
-    if not 1 <= len(scoped) <= 50 or len(set(scoped)) != len(scoped) or not all(
-            re.fullmatch(r'[a-zA-Z0-9._-]{1,63}', x) for x in scoped):
+    target = AUTH_INPUT['expected']
+    if (not 1 <= len(scoped) <= 50 or len(set(scoped)) != len(scoped) or target not in scoped
+            or not all(re.fullmatch(r'[a-zA-Z0-9._-]{1,63}', x) for x in scoped)):
         raise Stop('INVALID_SCOPED_CLIENTS')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
-    own = pages(opener, output, token, 'clients')
-    if not own or len(own) != 1 or own[0]['ClientId'] != output['privileges']['ClientId'] or (
-            own[0]['Login'].lower().replace('.', '-') != AUTH_INPUT['login'].lower().replace('.', '-')):
+
+    def call(service, params, account=None):
+        response = page(opener, output, token, service, params, account)
+        call.last_error = str(output['requests'][-1].get('error', {}).get('error_code'))
+        return response
+
+    clientfields = ['ClientId', 'Login', 'ClientInfo', 'Type', 'CreatedAt', 'Archived']
+    own = call('clients', {'FieldNames': clientfields})
+    if not own or len(own['Clients']) != 1 or own['Clients'][0]['ClientId'] != output['privileges']['ClientId'] or (
+            own['Clients'][0]['Login'].lower().replace('.', '-') != AUTH_INPUT['login'].lower().replace('.', '-')):
         raise Stop('PROFILE_MISMATCH')
-    accounts = output['accounts'] = []
-    for login in scoped:
-        account = {'login': login}
-        accounts.append(account)
-        rows = pages(opener, output, token, 'clients', login)
-        if rows is not None:
-            if len(rows) != 1:
-                raise Stop('AMBIGUOUS_RESULT')
-            r = rows[0]
-            account.update({k: r.get(k) for k in ['Login', 'ClientInfo', 'Type', 'ClientId', 'Archived']})
-            account['same_as_owner'] = r['ClientId'] == own[0]['ClientId']
-            account['edit_campaigns'] = [g.get('Value') for g in r.get('Grants') or []
-                                         if g.get('Privilege') == 'EDIT_CAMPAIGNS']
-            account['unified'] = 'UNIFIED_CAMPAIGN' in (r.get('AvailableCampaignTypes') or [])
-        campaigns = pages(opener, output, token, 'campaigns', login)
-        if campaigns is not None:
-            account['campaign_count'] = len(campaigns)
-            account['state_on'] = sum(c['State'] == 'ON' for c in campaigns)
-            if login == AUTH_INPUT['expected']:
-                account['campaign_types'] = [[c['Id'], c['Type']] for c in campaigns]
+    match = call('clients', {'FieldNames': clientfields}, target)
+    if (not match or len(match['Clients']) != 1 or match['Clients'][0]['Login'] != target or
+            str(match['Clients'][0]['ClientId']) != AUTH_INPUT['client_id']):
+        raise Stop('TARGET_MISMATCH')
+    output['client'] = match['Clients'][0]
+    output['captured_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+    output['issues'] = {}
+
+    def record(label, query):
+        try:
+            output[label] = query()
+        except Stop as exc:
+            output['issues'][label] = str(exc)
+        except Exception as exc:
+            output['issues'][label] = type(exc).__name__
+
+    def campaigns(service, account, criteria, extended=False):
+        rows, seen, offset = [], set(), 0
+        while True:
+            params = {'SelectionCriteria': criteria, 'FieldNames': FIELDS, 'Page': {'Offset': offset, 'Limit': LIMIT}}
+            if extended:
+                params.update(TextCampaignFieldNames=['CounterIds'], UnifiedCampaignFieldNames=['CounterIds'])
+            result = call(service, params, account)
+            if result is None:
+                return None
+            block = result.get('Campaigns', [])
+            if not isinstance(block, list):
+                raise Stop('UNKNOWN_CAMPAIGN_SHAPE')
+            for item in block:
+                if type(item.get('Id')) is not int or item['Id'] in seen:
+                    raise Stop('INVALID_CAMPAIGN_ID')
+                if not all(isinstance(item.get(k), str) for k in FIELDS[1:]):
+                    raise Stop('INCOMPLETE_CAMPAIGN')
+                seen.add(item['Id'])
+                rows.append(item)
+            if 'LimitedBy' not in result:
+                return rows
+            if type(result['LimitedBy']) is not int or result['LimitedBy'] <= offset or not block:
+                raise Stop('INVALID_PAGINATION')
+            offset = result['LimitedBy']
+
+    record('all', lambda: campaigns('campaigns', target, {}))
+    record('archive', lambda: campaigns('campaigns', target, {'States': ['ARCHIVED']}))
+    record('drafts', lambda: campaigns('campaigns', target, {'Statuses': ['DRAFT']}))
+    record('other_version', lambda: campaigns('compatibility', target, {}))
+    start = (output['client'].get('CreatedAt') or '2015-01-01')[:10] + 'T00:00:00Z'
+
+    def changes():
+        result = call('changes', {'Timestamp': start}, target)
+        if result is None:
+            return None
+        return [r['CampaignId'] for r in result.get('Campaigns', []) if type(r.get('CampaignId')) is int]
+    record('changed_since_creation', changes)
+    record('statistics', lambda: report(call, target))
+
+    known = {r['Id'] for r in output.get('all') or []}
+    more = {r['Id'] for key in ['archive', 'drafts', 'other_version', 'statistics'] for r in output.get(key) or []}
+    more.update(output.get('changed_since_creation') or [])
+    missing = sorted(more - known)
+    output['supplemental_ids'] = missing
+    if missing:
+        output['by_id'] = []
+        for i in range(0, len(missing), 100):
+            block = campaigns('campaigns', target, {'Ids': missing[i:i+100]})
+            if block is not None:
+                output['by_id'].extend(block)
+
+    def agency_list():
+        result = call('agencyclients', {'SelectionCriteria': {}, 'FieldNames': clientfields, 'Page': {'Limit': 1000, 'Offset': 0}})
+        if result is None:
+            return None
+        return result['Clients']
+    record('agency_clients', agency_list)
+
+    prefix, number, counter = selector.split(':')
+    mask = ''.join('[' + a + b + ']' for a, b in zip(prefix, 'мах')) if prefix == 'max' else prefix
+    name = re.compile(mask + r'[\s._/-]*' + number + r'(?![0-9])', re.I)
+
+    def has_counter(row):
+        for kind in ('TextCampaign','UnifiedCampaign'):
+            ids = (row.get(kind) or {}).get('CounterIds') or {}
+            if isinstance(ids, dict):
+                ids = ids.get('Items') or []
+            if isinstance(ids, list) and counter in map(str, ids):
+                return True
+        return False
+
+    def scan(account):
+        rows = campaigns('campaigns', account, {}, True)
+        if rows is None:
+            return None
+        return {'total': len(rows), 'related': [
+            {**{k: row[k] for k in FIELDS}, 'counter_match': has_counter(row)}
+            for row in rows if has_counter(row) or name.search(row['Name'])]}
+    for account in scoped:
+        if account != target:
+            record('related_' + account, lambda: scan(account))
     output['status'] = 'complete'
 
 
