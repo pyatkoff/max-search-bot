@@ -127,8 +127,8 @@ function hook_verify_public_feed(string $url,string $expected,?int $deadline):vo
  * Require both the journal's exact physical bytes and the complete rendering.
  * Neither a matching HTTP header nor an unchanged static response is proof.
  */
-function hook_verify_live_feed(string $url,string $expected,int $deadline,?array &$proof=null):string {
-    $proof=null;
+function hook_verify_live_feed(string $url,string $expected,int $deadline,?array &$proof=null,?string &$routes=null):string {
+    $proof=$routes=null;
     $pending='hook_public_feed_readback_pending';
     $file=basename($url);
     $path=getcwd().'/feed/'.$file;
@@ -169,7 +169,13 @@ function hook_verify_live_feed(string $url,string $expected,int $deadline,?array
                 ||($supplement&&$supplementRevision!==HotelOfferFeed::max190Revision($snapshot))){
                 throw new RuntimeException('hook_public_revision_changed');
             }
-            hook_need(HotelOfferFeed::verify($original,$public,$file,$snapshot,time()),$pending);
+            $now=time();
+            hook_need(HotelOfferFeed::verify($original,$public,$file,$snapshot,$now),$pending);
+            // Only the existing-post route checker needs the unpriced destinations.
+            // Never replace the public bytes or their receipt with this CLI projection.
+            if(func_num_args()>=5 && PRICE_ADS_PRICED_ONLY){
+                $routes=HotelOfferFeed::routeXml($original,$file,$snapshot,$now);
+            }
             clearstatcache(true,$path);
             hook_need($original===hook_read($path,4000000)&&monitor_price_live_mode()===$mode&&time()<$deadline,$pending);
             if(func_num_args()>=4){
@@ -712,7 +718,8 @@ function hook_output_and_exit(array $out,$lock=null):void {
 }
 
 /** One routing index per locked pass. PRICE flushes change prices/text, never URLs. */
-function hook_route_index(string $xml):array {
+function hook_route_index(string $xml,?array &$amounts=null,bool $allowEmpty=false):array {
+    if(func_num_args()>1)$amounts=[];
     $doc=new DOMDocument();
     hook_need($xml!=='' && stripos($xml,'<!DOCTYPE')===false && stripos($xml,'<!ENTITY')===false
         && stripos($xml,'available=')===false && @$doc->loadXML($xml,LIBXML_NONET) && $doc->documentElement?->tagName==='yml_catalog'
@@ -723,8 +730,13 @@ function hook_route_index(string $xml):array {
         hook_need($id!==''&&!array_key_exists($id,$index),'hook_route_xml_duplicate_stop');
         $urls=$offer->getElementsByTagName('url');
         $index[$id]=$urls->length===1?$urls->item(0)->textContent:null;
+        if($amounts!==null){
+            $prices=$offer->getElementsByTagName('price');
+            hook_need($prices->length<=1&&$index[$id]!==null,'hook_route_xml_invalid_stop');
+            if($prices->length===1)$amounts[$id]=$prices->item(0)->textContent;
+        }
     }
-    hook_need($index!==[],'hook_route_xml_invalid_stop');
+    hook_need($allowEmpty||$index!==[],'hook_route_xml_invalid_stop');
     return $index;
 }
 
@@ -756,14 +768,35 @@ function hook_route_feeds(array &$cache,?int $deadline,?array &$evidence=null):a
         try{
             $local=hook_read(getcwd().'/feed/'.$file,4000000);
             $url='https://app.anytoour.ru/feed/'.$file;
+            $routes=null;
             $public=monitor_price_live_feed($file)
-                ? hook_verify_live_feed($url,hash('sha256',$local),time()+$timeout+1,$readbacks[$file])
+                ? hook_verify_live_feed($url,hash('sha256',$local),time()+$timeout+1,$readbacks[$file],$routes)
                 : hook_get($url,4000000,$timeout);
         }catch(RuntimeException $e){
             throw new RuntimeException('hook_route_feed_unavailable_stop',0,$e);
         }
         $feeds['local'][$file]=hook_route_index($local);
-        $feeds['public'][$file]=$local===$public?$feeds['local'][$file]:hook_route_index($public);
+        if($routes===null){
+            $feeds['public'][$file]=$local===$public?$feeds['local'][$file]:hook_route_index($public);
+            continue;
+        }
+        $feeds['public'][$file]=hook_route_index($public,$amounts[$file],true);
+        $feeds['routes'][$file]=hook_route_index($routes,$prices);
+        hook_need($amounts[$file]===$prices
+            && $feeds['public'][$file]===array_intersect_key($feeds['routes'][$file],$prices),
+            'hook_route_feed_unavailable_stop');
+    }
+    if(isset($feeds['routes'])){
+        // Even when IDs or revisions stay fixed, refuse a split read across a price expiry.
+        $all='hotel-posts-all.xml';$tg='hotel-posts-telegram.xml';$mx='hotel-posts-max.xml';
+        hook_need(($readbacks[$all]['telegram']??null)===($readbacks[$tg]['telegram']??null)
+            && ($readbacks[$all]['max']??null)===($readbacks[$mx]['max']??null),'hook_route_feed_unavailable_stop');
+        foreach([$amounts,$feeds['routes']] as $view){
+            hook_need(count($view)===3 && count($view[$all])===count($view[$tg])+count($view[$mx]),'hook_route_feed_unavailable_stop');
+            $separate=$view[$tg]+$view[$mx];
+            ksort($separate);ksort($view[$all]);
+            hook_need($separate===$view[$all],'hook_route_feed_unavailable_stop');
+        }
     }
     // Both the price publisher and the Telegram-only read path use these proofs.
     if(defined('PRICE_MAX170_ACTIVE')&&PRICE_MAX170_ACTIVE){
@@ -815,7 +848,8 @@ function hook_route_row(array $row,array $feeds,callable $publication):array {
             foreach(['hotel-posts-'.$platform.'.xml','hotel-posts-all.xml'] as $file){
                 $expected=$restored && $platform==='telegram' && $copy==='public'
                     ? $row['posts']['telegram'] : $binding['destinations'][$platform];
-                hook_route_check($platform,$copy.'/'.$file,$expected,$feeds[$copy][$file][$id]??null);
+                $source=$copy==='public'&&isset($feeds['routes'])?'routes':$copy;
+                hook_route_check($platform,$source.'/'.$file,$expected,$feeds[$source][$file][$id]??null);
             }
         }
     }

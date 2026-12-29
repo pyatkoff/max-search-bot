@@ -45,8 +45,9 @@ function curl_getinfo(object $c,int $key):int{return 200;}
 function curl_close(object $c):void {}
 
 $release=$argv[1]??'';
-$extension=in_array($release,['--max170-off','--max170-on'],true);
-$active=$release==='--max170-on';
+$priced=in_array($release,['--priced-off','--priced-on'],true);
+$extension=$priced||in_array($release,['--max170-off','--max170-on'],true);
+$active=in_array($release,['--max170-on','--priced-on'],true);
 $modern=$extension||$release==='--current';
 $combined=$modern||$release==='--telegram';
 $checks=0;$clock=1800000000;
@@ -72,6 +73,11 @@ final class HotelOfferFeed {
     public static function verify(string $original,string $public,string $file,array $snapshot,int $now):bool {
         $telegram=$GLOBALS['combined']&&$file!=='hotel-posts-max.xml';
         check($now===time()&&$snapshot['revision']===$GLOBALS[($telegram||$GLOBALS['active'])?'tgStable':'stable'],'projection_inputs');
+        if($GLOBALS['priced']){
+            $route=self::routeXml($original,$file,$snapshot,$now);
+            return $public===preg_replace_callback('~<offer .*?</offer>~s',
+                static fn($match)=>str_contains($match[0],'<price>')?$match[0]:'',$route);
+        }
         if(!empty($GLOBALS['drift']))file_put_contents('feed/'.$file,$original.'!');
         $expected=str_replace('MAX-template','MAX-live',$original);
         if($GLOBALS['active']&&$file!=='hotel-posts-telegram.xml')$expected=extendedXml($expected);
@@ -112,12 +118,23 @@ public const TELEGRAM_ORIGINALS=[];
         return $GLOBALS['supplementStable'];
     }
 METHODS,$current);
+    $only=str_replace('public const TELEGRAM_ORIGINALS=[];', <<<'METHODS'
+public const TELEGRAM_ORIGINALS=[];
+    public static function routeXml(string $xml,string $file,array $snapshot,int $now):string{
+        check($now===time(),'projection_time');
+        $xml=str_replace(['MAX-template','TG-template'],['MAX-live','TG-live'],$xml);
+        $price=($GLOBALS['split']??'')===$file?13:12;
+        if(empty($GLOBALS['blank']))$xml=str_replace('</url>','</url><price>'.$price.'</price>',$xml);
+        return $GLOBALS['active']&&$file!=='hotel-posts-telegram.xml'?extendedXml($xml):$xml;
+    }
+METHODS,$next);
     $endpoint="<?php /* exact MAX170 entry point */\n";
     $helper="<?php /* exact supplement reader */\n";
     $catalogueFile='{"rows":[17]}';
     $pins=[
         'd81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a'=>$current,
         '9fe2e3c78f00e9d4563d270e890917f3efaecec9aab078e326b3bc1c974d1486'=>$next,
+        '1819a79c1a55e8bf9e21813044d6ecdd2b578268cb241cd7686cf9b0aa1a9123'=>$only,
         '1693bf87a029e6e6ef2cd72c5db7b7bf74ea6599d3d5e05a9252bd0104a3aba6'=>$endpoint,
         '1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171'=>$helper,
         'f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827'=>$catalogueFile,
@@ -130,7 +147,7 @@ METHODS,$current);
     $originalEndpoint=$fixture['feed/hotel-offers.php'];
     $extraPaths=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile];
     if($extension){
-        $fixture[$reader]=$next;
+        $fixture[$reader]=$priced?$only:$next;
         $fixture['feed/hotel-offers.php']=$endpoint;
         $fixture=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile]+$fixture;
     }
@@ -210,7 +227,8 @@ try{
             $expectTelegram=$i!==0||$active;
             $bytes=str_replace(['MAX-template','TG-template'],['MAX-live','TG-live'],$files[$i]);
             $supp=$i!==2&&$active;
-            $good[$i]=[$supp?extendedXml($bytes):$bytes,$i===2?[]:[$stable],$i===0?[]:[$tgStable],$supp?[$supplementStable]:[]];
+            $body=$priced?str_replace('</url>','</url><price>12</price>',$bytes):($supp?extendedXml($bytes):$bytes);
+            $good[$i]=[$body,$i===2?[]:[$stable],$i===0?[]:[$tgStable],$supp?[$supplementStable]:[]];
             $reads=[];$replies=[$good[$i]];$verify($i);
             check($reads===[$urls[$i]],'scope');
             $invalid=$supp?[[],['invalid'],[$supplementStable,$supplementStable]]:[[$supplementStable]];
@@ -226,7 +244,7 @@ try{
             }
         }
         $delivery=file_get_contents(__DIR__.'/monitor-price-delivery.php');
-        foreach(['hook_route_index','hook_route_feeds','delivery_live_catalogue']as $fn){
+        foreach(['hook_route_index','hook_route_feeds','hook_route_check','delivery_live_catalogue']as $fn){
             $unit=str_starts_with($fn,'hook_')?$source:$delivery;
             $begin=strpos($unit,'function '.$fn.'(');$last=strpos($unit,"\n}",$begin);
             eval('namespace '.__NAMESPACE__.'; use DOMDocument; use RuntimeException; '.substr($unit,$begin,$last-$begin+2));
@@ -243,6 +261,45 @@ try{
             rejects(fn()=>$run($bad));
         }
         check(count($out['channel_delivery']['xml']['batches'])===1,'invalid_receipt');
+        if($priced){
+            foreach($names as $i=>$name){
+                check($evidence[$name]['public']===hash('sha256',$good[$i][0]),'receipt_is_public_only');
+            }
+            check(isset($feeds['routes'][$names[1]]['max_19'])===$active
+                && !isset($feeds['public'][$names[1]]['max_19']),'supplement_blank_not_advertised');
+            // All prices withdrawn: the two original edit routes must still exist.
+            $blank=true;
+            $empty=$good;
+            foreach($empty as &$reply)$reply[0]=$xml.$end;
+            unset($reply);
+            $cache=[];$replies=[$empty[2],$empty[0],$empty[1]];
+            hook_route_feeds($cache,time()+60,$proof);
+            check($cache['public'][$names[1]]===[]&&$cache['routes']===$feeds['routes'],'withdrawal_routes');
+            $begin=strpos($source,'function hook_route_row(');$last=strpos($source,"\n}",$begin);
+            eval('namespace '.__NAMESPACE__.'; '.substr($source,$begin,$last-$begin+2));
+            function monitor_hook_transferred_telegram_target(int $id):?array{return null;}
+            function monitor_hook_telegram_redirect(int $id):?array{return null;}
+            $posts=['telegram'=>'https://t.me/test/1','max'=>'https://max.ru/test'];
+            $row=['tourvisor_hotel_id'=>17,'posts'=>$posts,'feed_binding'=>$update['binding']+[
+                'tourvisor_hotel_id'=>17,'posts'=>$posts]];
+            check(hook_route_row($row,$cache,static fn()=>throw new RuntimeException('provider'))===$row,'preserve_edit_routes');
+            // A stale amount in one channel or a public unpriced block must be refused.
+            $replies=[$good[2]];rejects(fn()=>$verify(2));
+            $replies=[[$files[2],[],[$tgStable]]];rejects(fn()=>$verify(2));
+            $blank=false;
+            $replies=[$empty[2]];rejects(fn()=>$verify(2));
+            $split=$names[1];
+            $moved=$good[1];$moved[0]=str_replace('<price>12','<price>13',$moved[0]);
+            $replies=[$good[2],$good[0],$moved];
+            $cache=[];
+            rejects(static function()use(&$cache){hook_route_feeds($cache,time()+60);},'hook_route_feed_unavailable_stop');
+            check($cache===[],'no_split_cache');
+            $split=null;$replies=[$good[2],$good[0],$good[1]];
+            check(hook_route_feeds($cache,time()+60)===$feeds,'restore_same_routes');
+            file_put_contents($reader,$next);
+            rejects(fn()=>monitor_price_live_mode(true));
+            file_put_contents($reader,$only);
+        }
         echo "LIVE_FEED_RELEASE_OK release=$release checks=$checks network=0 posts=0\n";
         return;
     }

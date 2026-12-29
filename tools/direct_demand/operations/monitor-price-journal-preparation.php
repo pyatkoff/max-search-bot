@@ -198,6 +198,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===1043965 && hash('sha256',substr($source,0,$offset))==='8c396286a6f2cd8a1e9c4309f7c6e71bec49e7399021454db3d94e67580a1dbe') {
         // MAX170 renderer compatibility. The history reader and replay policy are unchanged.
         $previous='22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b';
+    } elseif ($offset===1044931 && hash('sha256',substr($source,0,$offset))==='c125322d9fc113c749047affce973f090c015bae9ef25a25de4d036b289994ec') {
+        // Price-only advertising changes no journal format, decoder or replay rule.
+        $previous='6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);

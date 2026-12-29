@@ -703,7 +703,10 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     $next=$both;
     $next['feed/hotel-offers.php']='1693bf87a029e6e6ef2cd72c5db7b7bf74ea6599d3d5e05a9252bd0104a3aba6';
     $next['services/HotelOfferFeed.php']='9fe2e3c78f00e9d4563d270e890917f3efaecec9aab078e326b3bc1c974d1486';
-    $supplement=$deployed===$next;
+    $ads=$next;
+    $ads['services/HotelOfferFeed.php']='1819a79c1a55e8bf9e21813044d6ecdd2b578268cb241cd7686cf9b0aa1a9123';
+    $priced=$deployed===$ads;
+    $supplement=$deployed===$next||$priced;
     foreach([
         'services/Max190FeedSupplement.php'=>'1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171',
         'resources/max190-feed-supplement.json'=>'f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827',
@@ -726,7 +729,8 @@ function monitor_price_live_mode(bool $requireReady=false):string {
         require_once $reader;
         monitor_price_require((new \ReflectionClass(HotelOfferFeed::class))->getFileName()===$reader
             && defined(HotelOfferFeed::class.'::TELEGRAM_ORIGINALS')
-            && method_exists(HotelOfferFeed::class,'expandedEnabled')===$supplement,'hook_public_feed_readback_pending');
+            && method_exists(HotelOfferFeed::class,'expandedEnabled')===$supplement
+            && method_exists(HotelOfferFeed::class,'routeXml')===$priced,'hook_public_feed_readback_pending');
         if(!defined('PRICE_TG_ORIGINALS')){
             monitor_price_require(!defined('PRICE_TG_HIDE_CONFLICTS'),'hook_public_feed_readback_pending');
             define('PRICE_TG_ORIGINALS',HotelOfferFeed::TELEGRAM_ORIGINALS);
@@ -738,6 +742,8 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     monitor_price_require(defined('PRICE_TG_HIDE_CONFLICTS')===($filtered),'hook_public_feed_readback_pending');
     monitor_price_require(defined('PRICE_TG_EXCLUSION47')===($extended),'hook_public_feed_readback_pending');
     // A worker cannot reload a PHP class or switch catalogue midway through a batch.
+    if(!defined('PRICE_ADS_PRICED_ONLY'))define('PRICE_ADS_PRICED_ONLY',$priced);
+    monitor_price_require(PRICE_ADS_PRICED_ONLY===$priced,'hook_public_feed_readback_pending');
     $active=$supplement&&HotelOfferFeed::expandedEnabled();
     if(!defined('PRICE_MAX170_ACTIVE'))define('PRICE_MAX170_ACTIVE',$active);
     monitor_price_require(PRICE_MAX170_ACTIVE===$active,'hook_public_feed_readback_pending');
