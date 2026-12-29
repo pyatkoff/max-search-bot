@@ -201,6 +201,14 @@ final class Manager3TripAnswers
             }
             if ($count) $turns[$id]=$count;
             $answers=self::pairs($list,$permitted[$id]['refs']);
+            $item=$permitted[$id];
+            if (isset($item['family_handoff']) && (isset($item['pending_form']) || isset($item['form_dispatch']))
+                && !self::confirmedDates($answers)) {
+                // Keep all customer-message evidence checks on the second pass.
+                // A proven date never completes a missing destination or prices an offer.
+                $dates=self::pairs($list,$item['refs'],true);
+                if ($dates) $answers=['handoff_dates'=>$dates];
+            }
             if ($answers) $out[$id]=$answers;
         }
         return $out;
@@ -319,7 +327,8 @@ final class Manager3TripAnswers
                 if ($country!==null) $out['destination']=$country;
             }
         }
-        if ($handoff) return self::confirmedDates($out);
+        // For an observed form only the exact family sequence above is extra evidence.
+        if ($handoff) return $refs===null ? self::confirmedDates($out) : [];
         if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
     }

@@ -270,6 +270,72 @@ foreach ([
         'CRM excludes '.$reason);
     $db->exec('ROLLBACK TO original; RELEASE original');
 }
+// A separate dialogue-level audit works without a trip binding. Its two arms must stay independent.
+$trial=static function()use($db,$freeze):array{
+    $db->exec('PRAGMA query_only=ON');
+    try {return Manager3ForecastValidation::dialogue($db,$freeze+40*86400);}
+    finally {$db->exec('PRAGMA query_only=OFF');}
+};
+$db->exec("SAVEPOINT without_trip; DELETE FROM lead_outcome_trip_bindings; DELETE FROM manager_request_profiles;
+    UPDATE messages SET sender_id='synthetic',external_message_id='synthetic-'||id WHERE id IN (30,420)");
+$two=$trial();
+observationCheck(count($two)===28 && count(array_filter($two,'is_int'))===28 && $two['dialogue_closed']===2
+    && $two['dialogue_dated_sales']===1 && $two['dialogue_v3']===2 && $two['dialogue_v3_sales']===1
+    && !$two['dialogue_v3_strong'] && $two['dialogue_replay']===2 && $two['dialogue_replay_strong_sales']===1,
+    'frozen scores and synthetic pre-reply message evidence are independent, no trip, no prices');
+$stamp=static fn(int $at)=>json_encode(ConversationRecordClock::stamp([],$at));
+$reply=$stamp($freeze+30);
+$later=$stamp($freeze+40);
+$early=$stamp($freeze-120);
+foreach ([
+    'edited'=>["UPDATE messages SET text='edited' WHERE id=420",'v3_invalid','replay_unverified'],
+    'wrong customer'=>["UPDATE messages SET sender_id='another' WHERE id=420",'v3_invalid','replay_unverified'],
+    'late'=>["UPDATE conversations SET lead_sale_date='2026-10-20' WHERE id=42;DELETE FROM conversation_events WHERE conversation_id=42",'v3_late','replay_late'],
+    'expired'=>["UPDATE conversations SET lead_sale_date='2026-11-20',lead_outcome_updated_at='2026-11-20 12:00:00' WHERE id=42;
+        DELETE FROM conversation_events WHERE conversation_id=42",'v3_expired','replay_strong'],
+    'repair'=>["UPDATE modeled_conversion_profile_versions SET assessment_kind='repair' WHERE id=42",'v3_missing','replay_strong'],
+    'later observation'=>["UPDATE modeled_conversion_profile_versions SET observed_at_unix=".($freeze+6*86400)." WHERE id=42",
+        'v3_late','replay_strong'],
+    'changed money'=>["UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,
+        '$.deal_value_prediction.value_rub',42) WHERE id=42",'v3_invalid','replay_strong'],
+    'revised source'=>["INSERT INTO modeled_conversion_stream_versions VALUES(99,'anytour','message',420,2,1,'{}')",
+        'v3_invalid','replay_unverified'],
+    'no initial message'=>["INSERT INTO messages(id,conversation_id,direction,sender_type,channel,metadata_json) VALUES(419,42,'outbound','manager','max','$early')",'v3','replay_no_input'],
+    'no chronology'=>["UPDATE messages SET metadata_json='{}' WHERE id=420; DELETE FROM modeled_conversion_profile_sources WHERE source_id=420;
+        DELETE FROM modeled_conversion_stream_versions WHERE id=420",'v3_invalid','replay_clock'],
+    'revoked'=>["UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=420",null,null],
+    'conflicting receipt'=>["INSERT INTO conversation_events (conversation_id,event_type) VALUES (42,'sales_pipeline_outcome_observed')",'closed',null],
+    'no sale date'=>["DELETE FROM conversation_events WHERE conversation_id=42;UPDATE conversations SET lead_sale_date=NULL WHERE id=42",'closed',null],
+] as $reason=>[$change,$first,$second]) {
+    $db->exec('SAVEPOINT before_trial');
+    $db->exec($change);
+    $test=$trial();
+    observationCheck($test['dialogue_closed_sales']===(int)($first!==null) && $test['dialogue_dated_sales']===(int)($second!==null)
+        && (!$first || $test['dialogue_'.$first.'_sales']===1) && (!$second || $test['dialogue_'.$second.'_sales']===1),
+        'dialogue checks '.$reason);
+    $db->exec('ROLLBACK TO before_trial; RELEASE before_trial');
+}
+$db->exec("DELETE FROM conversation_events; DELETE FROM modeled_conversion_profile_versions;
+    DELETE FROM modeled_conversion_profile_sources; DELETE FROM modeled_conversion_stream_versions;
+    UPDATE messages SET text='Добрый день',metadata_json='{}',created_at='2026-10-20 04:00:00' WHERE id IN (30,420);
+    INSERT INTO messages(id,conversation_id,direction,sender_type,channel,sender_id,external_message_id,text,metadata_json)
+    VALUES(421,42,'inbound','customer','max','synthetic','2','Ищем тур в Турцию на 7 ночей','$early'),
+    (422,42,'outbound','manager','max','1','3','reply','$reply'),
+    (31,3,'outbound','manager','max','1','4','reply','$reply'),
+    (32,3,'inbound','customer','max','synthetic','5','Бронируйте','$later')");
+$old=$trial();
+observationCheck($old['dialogue_dated']===2 && $old['dialogue_v3_missing']===2 && $old['dialogue_replay']===2
+    && $old['dialogue_replay_strong']===1 && $old['dialogue_replay_strong_sales']===1,
+    'legacy wall clocks use conservative date windows, no messages after first manager reply');
+$boundary=json_encode(ConversationRecordClock::stamp([ManagerReplyQueueService::SEND_BOUNDARY=>[
+    'version'=>1,'customer_message_id'=>420,'request_event_id'=>0]],$freeze+30));
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=422')->execute([$boundary]);
+observationCheck($trial()['dialogue_replay_strong_sales']===0,'no input after the manager send boundary');
+$db->exec("UPDATE messages SET created_at='2026-10-24 19:00:00' WHERE id=420");
+observationCheck($trial()['dialogue_replay_late_sales']===1,'ambiguous calendar days are not early input');
+$db->exec("UPDATE messages SET created_at='2026-10-20 04:00:00',metadata_json='{\"_recorded_clock\":null}' WHERE id=420");
+observationCheck($trial()['dialogue_replay_clock_sales']===1,'bad recorded clock cannot fall back to a legacy wall clock');
+$db->exec('ROLLBACK TO without_trip; RELEASE without_trip');
 $addClosed(4,true,'140000.00',0);
 $addClosed(5,true,null);
 $addClosed(6,true,'140000.00',31);
@@ -289,3 +355,5 @@ foreach (range(101,200) as $id) {
 observationCheck($review()===array_replace($empty,['crm_total'=>123,'crm_total_sales'=>13,'crm_closed'=>100,'crm_limited'=>1]),
     'all permitted results counted, only the latest hundred inspected and no guessed trip bindings');
 echo "PASS Manager3 read-only CRM validation\n";
+observationCheck($trial()['dialogue_closed']===100 && !$trial()['dialogue_dated'],'cap and invalid outcomes');
+echo "PASS Manager3 independent dialogue-level trial\n";

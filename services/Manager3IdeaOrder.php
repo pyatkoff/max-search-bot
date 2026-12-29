@@ -80,13 +80,21 @@ final class Manager3IdeaOrder
             return hash_hmac('sha256',$active.'|'.implode(',',array_slice($held,0,$limit)),(string)$session);
         };
         $i=$j=$position=$ordinary=0;
+        $protected=null;
         while ($position<$offset+self::SIZE) {
             while (isset($regular[$i]) && !isset($this->active[$regular[$i]])) ++$i;
             if (!isset($regular[$i])) break;
             $id=$regular[$i];
-            if ($this->active[$id][0]!==0 && ++$ordinary % self::RESERVE_EVERY===0) {
-                while (isset($oldest[$j]) && !isset($this->waiting[$oldest[$j]])) ++$j;
-                if (isset($oldest[$j])) $id=$oldest[$j++];
+            if ($this->active[$id][0]!==0) {
+                // Guarantee the oldest outstanding turn a place in this group.
+                // If it surfaced naturally, keep the fifth place in sales order.
+                if ($ordinary % self::RESERVE_EVERY===0) {
+                    while (isset($oldest[$j]) && !isset($this->waiting[$oldest[$j]])) ++$j;
+                    $protected=$oldest[$j] ?? null;
+                }
+                if (++$ordinary % self::RESERVE_EVERY===0 && $protected!==null && isset($this->waiting[$protected])) {
+                    $id=$protected;
+                }
             }
             if ($session!==null) {
                 if ($position===$offset && $offset>0) $meta['ideas_previous_revision']=$revision($offset);

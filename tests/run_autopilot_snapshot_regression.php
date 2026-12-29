@@ -56,7 +56,15 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'crm_bound'=>55,'crm_bound_sales'=>16,'crm_forecasted'=>45,'crm_matched'=>38,
     'crm_matched_sales'=>12,'crm_amount_pairs'=>37,'crm_limited'=>1,
     'crm_quality_ready'=>1,'crm_brier_ppm'=>135000,'crm_proxy_ready'=>1,'crm_proxy_error_bps'=>2600];
+foreach (['closed'=>[20,6],'dated'=>[17,5],'v3'=>[9,2],'v3_strong'=>[3,1],
+    'replay'=>[7,1],'replay_strong'=>[2,0],
+    'v3_missing'=>[3,2],'v3_invalid'=>[2,0],'v3_late'=>[2,1],'v3_expired'=>[1,0],
+    'replay_no_input'=>[3,1],'replay_clock'=>[3,1],'replay_late'=>[2,1],'replay_unverified'=>[2,1]] as $key=>[$total,$sales]) {
+    $feed['dialogue_'.$key]=$total;
+    $feed['dialogue_'.$key.'_sales']=$sales;
+}
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE'],
+    'dialogue_amount'=>924000,'dialogue_ids'=>[112233],'dialogue_note'=>'PRIVATE FEED EVIDENCE',
     'crm_sale_amount'=>873000,'crm_customer_id'=>334455,'crm_notes'=>'PRIVATE FEED OUTCOME'];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
@@ -132,6 +140,13 @@ $cases=[
     ['incorrect inventory balance',['all_general'=>26]+$feed,$failedFeed],
     ['missing reason for a general forecast',['all_general_other'=>2]+$feed,$failedFeed],
     ['incomplete CRM comparison',array_diff_key($feed,['crm_sales'=>1]),$failedFeed],
+    ['missing dialogue exclusion',array_diff_key($feed,['dialogue_replay_clock_sales'=>1]),$failedFeed],
+    ['unknown date cannot match',['dialogue_dated'=>18]+$feed,$failedFeed],
+    ['unbalanced dialogue forecasts',['dialogue_v3_missing'=>2]+$feed,$failedFeed],
+    ['all failures must reconcile too',['dialogue_replay_unverified_sales'=>0]+$feed,$failedFeed],
+    ['strong signal needs a matched sale',['dialogue_replay_strong_sales'=>2]+$feed,$failedFeed],
+    ['limited dialogue audit',['dialogue_closed'=>101]+$feed,$failedFeed],
+    ['private dialogue evidence',['dialogue_dated'=>['note'=>'PRIVATE FEED EVIDENCE']]+$feed,$failedFeed],
     ['CRM observed after decision is not a forecast',['crm_matched'=>46]+$feed,$failedFeed],
     ['small cohort cannot expose a score',['crm_matched_sales'=>8]+$feed,$failedFeed],
     ['unavailable scores must not leak',['crm_proxy_ready'=>0]+$feed,$failedFeed],
