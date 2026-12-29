@@ -1,4 +1,4 @@
-name: Check support for an additional Direct authorization
+name: Check private storage boundary for a separate Direct profile
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '55da72fc919afe7e670e087947d6b12d69f85cec' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '67aca937bacf150f06107d3f480d06d3c73dc43b' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -34,8 +34,8 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '42d2351038f2a458e6e634371d408af5b06e944d0b8f854bb7a7c1fb03ac945c'
-          OWNER_PUBLIC: '973aab645fdfdb98a981d450f3bf7540a02c098493f803cd17d508d4e4d9ff1b'
+          READER_SHA256: 'b5f6998ba57c0fd6b7098b25dce1431d2571728af4f14d8b2c524466cf756d9c'
+          OWNER_PUBLIC: '038c77fbc7f4ece2c026c4d7c5d61ebd6a62aee54ac7f439f9c972a1b047432a'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

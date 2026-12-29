@@ -1,4 +1,4 @@
-"""Read only integration capabilities and the public application identifier."""
+"""Check only the private storage boundary for an extra Direct profile."""
 import json
 import logging
 import os
@@ -61,26 +61,19 @@ def load_local_config(output):
     token = conf('YANDEX_OAUTH_TOKEN')
     if not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token):
         raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
-    cid = conf('YANDEX_CLIENT_ID') or ''
-    secret_names = ('YANDEX_CLIENT_SECRET', 'YANDEX_OAUTH_CLIENT_SECRET', 'YANDEX_APP_SECRET')
-    safe_id = (isinstance(cid, str) and re.fullmatch('[a-fA-F0-9]{32}', cid)
-               and cid != token and all(cid != conf(n) for n in secret_names))
-    output['public_id'] = cid if safe_id else None
-    output['app_id_configured'] = bool(cid)
-    output['app_secret_configured'] = any(bool(conf(n)) for n in secret_names)
-    output['other_direct_profiles'] = sum(1 for name in set(cfg) | set(os.environ)
-        if name != 'YANDEX_OAUTH_TOKEN' and
-        re.fullmatch(r'(?:YANDEX|DIRECT|YA_DIRECT)_[A-Z0-9_]*TOKEN[A-Z0-9_]*', name)
-        and bool(conf(name)))
-    output['oauth_callback_configured'] = any(bool(conf(n)) for n in
-        ('YANDEX_REDIRECT_URI', 'YANDEX_OAUTH_REDIRECT_URI', 'YANDEX_OAUTH_CALLBACK_URL'))
-    output['has_server_auth_helpers'] = any(
-        p.is_file() for p in (ROOT / 'tools').glob('*oauth*'))
     home = Path.home()
-    output['private_config_possible'] = (home.is_absolute() and home.is_dir()
-        and home.resolve() == home and home.stat().st_uid == os.geteuid()
-        and home != ROOT and not str(home).startswith(str(ROOT)+'/')
-        and not '/www/' in str(home) and os.access(home, os.W_OK))
+    base = ROOT.parents[1]
+    output['private_parent'] = str(base) if base == Path('/var/www/anytoour/data') else None
+    output['home_location'] = 'parent' if home == base else 'other'
+    output['parent_owned'] = base.stat().st_uid == os.geteuid()
+    output['parent_secure'] = base.resolve() == base and (base.stat().st_mode & 0o022) == 0
+    output['parent_writable'] = os.access(base, os.W_OK | os.X_OK)
+    output['secure_home'] = (home.is_absolute() and home.is_dir() and home.resolve() == home
+        and home.stat().st_uid == os.geteuid() and (home.stat().st_mode & 0o022) == 0
+        and (home == base or home.parent == Path('/home')) and os.access(home, os.W_OK | os.X_OK))
+    output['profiles_exist'] = os.path.lexists(base / '.anytour-direct-profiles')
+    output['root_owned'] = ROOT.stat().st_uid == os.geteuid()
+    output['existing_environment_private'] = (envfile.stat().st_mode & 0o077) == 0
     output['status'] = 'observed'
 
 
