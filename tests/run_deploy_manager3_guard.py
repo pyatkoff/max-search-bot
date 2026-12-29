@@ -341,6 +341,48 @@ class DeployManager3Guard(unittest.TestCase):
             (root / 'releases/current').symlink_to(package)
             return package
 
+    def check_review(self, head, *, stale=False):
+        def git(*args):
+            return ui.git(self.app, *args).decode().strip()
+
+        base = git('rev-parse', 'HEAD')
+        merge = git('-c', 'user.name=Guard', '-c', 'user.email=test@example.invalid',
+                    'commit-tree', head + '^{tree}', '-p', base, '-p', head, '-m', 'tested merge')
+        result = subprocess.run(
+            [sys.executable, '-B', str(ROOT / 'tools/manager3_app_preflight.py'),
+             base, merge if stale else head, merge], cwd=self.app, text=True, capture_output=True, timeout=10)
+        self.assertEqual(git('rev-parse', 'HEAD'), base)
+        self.assertEqual(self.receipt.read_text(), 'original')
+        return result
+
+    def test_preflight_matches_locked_service_addition(self):
+        candidate, _ = self.rotated_registry(change='services/Max2HotelEntryReceipt.php')
+        self.add_server()
+        result = self.check_review(candidate)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('services/Max2HotelEntryReceipt.php', result.stdout)
+        self.execute(reject=True)
+
+    def test_preflight_catches_migration_with_server_only(self):
+        candidate, _ = self.rotated_registry(change='migrations/117_max2_hotel_entry_receipts.sql', restore=True)
+        self.add_server()
+        result = self.check_review(candidate)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('migrations/117_max2_hotel_entry_receipts.sql', result.stdout)
+        self.execute(reject=True)
+
+    def test_preflight_requires_exact_merge_and_preserves_composer_exception(self):
+        candidate, _ = self.rotated_registry(change=CONVERSATION)
+        result = self.check_review(candidate)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.check_review(candidate, stale=True).returncode, 2)
+
+    def test_preflight_does_not_run_candidate_validator(self):
+        candidate, _ = self.rotated_registry(change='tools/manager3_ui_journal.py', substitute=True)
+        result = self.check_review(candidate)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse((self.app / 'executed-substitute').exists())
+
     def test_active_server_with_bundled_ui_blocks_incompatible_app(self):
         self.rotated_registry(change='services/Manager3ReadApp.php', restore=True)
         self.add_server()

@@ -154,6 +154,24 @@ A genuine source/dependency change follows the existing verification rules.
 
 ## Last admission before merge
 
+For APP merges, check **both** independent Manager3 registries before
+acquiring the publisher. If either the interface or PHP package is active,
+run the existing [compatibility check](../manager3/README.md#independent-releases-after-the-initial-trial)
+in a trusted full checkout with the installed validator. Use the verified
+installed main, exact PR head and tested GitHub merge commit in that order.
+
+```sh
+python3 -B tools/manager3_app_preflight.py INSTALLED_MAIN_SHA PR_HEAD_SHA TESTED_MERGE_SHA
+```
+
+The check reads local Git objects and reports contract paths. Exit 1 blocks
+the proposed change with an active package. Even a new service or migration
+may require the normal verified return to bundled first. Exit 2 means the
+inputs could not be verified. Stop on either outcome, unknown registry state
+or stale evidence. Repeat the check if the reviewed pair or installation
+changes. A compatible result gives no release authority. The publisher still
+checks the installed checkout and journal under all four locks.
+
 Immediately before the ordinary publisher lease and expected-head merge, run the
 same read-only decision with fresh main and the intended exact PR head:
 
