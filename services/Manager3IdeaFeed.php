@@ -347,7 +347,7 @@ final class Manager3IdeaFeed
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
                 ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
-                $forecast['days'] ?? null) ?? $reminders[$id] ?? null;
+                $forecast['deadline_days'] ?? null) ?? $reminders[$id] ?? null;
             if ($entry !== null) {
                 if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
                     $entry['idea']['unanswered']=true;

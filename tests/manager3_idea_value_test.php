@@ -414,7 +414,7 @@ valueCheck(!empty($pendingValue['confirmed_request']) && $pendingValue['source']
     'a current verified questionnaire keeps the saved amount and uses the actual departure date');
 $work=['task_id'=>null,'needed'=>true,'restricted'=>false,'promise'=>false,'since'=>$at+1,'due'=>null];
 $ranked=static fn(array $i,array $v)=>Manager3IdeaFeed::rank($after[0]+['first_reply'=>true],$work,$i,
-    $later,$v['value_rub'],$v['source']==='baseline',!empty($v['confirmed_request']),$v['days'] ?? null);
+    $later,$v['value_rub'],$v['source']==='baseline',!empty($v['confirmed_request']),$v['deadline_days'] ?? null);
 $candidate=$ranked($signals[10],$pendingValue);
 valueCheck($candidate['sort'][0]===3 && !empty($candidate['idea']['departure_soon']) && $candidate['idea']['action']==='prepare_selection'
     && $candidate['turn']===100 && !isset($candidate['idea']['confirmed_request']),
@@ -474,6 +474,16 @@ valueCheck(!empty($untracked['confirmed_request']) && !empty($untracked['context
     && $untracked['source']==='baseline' && $untracked['base_rub']===10000 && !isset($untracked['priced'])
     && $untracked['days']===0 && $ranked($signals[10],$untracked)['sort'][0]===3,
     'a current unprofiled handoff can use only a complete form and its departure, never a price');
+foreach ([[3,34],[1,4]] as [$begin,$end]) {
+    $pdo->exec('SAVEPOINT flexible_range');
+    $range=gmdate('d.m.Y',$at+$begin*86400+10800).' – '.gmdate('d.m.Y',$at+$end*86400+10800);
+    $pdo->prepare("UPDATE messages SET text=? WHERE id=90")->execute([$range]);
+    $flexible=$forecast($after,$signals,$later)[10];
+    valueCheck(!empty($flexible['confirmed_request']) && !isset($flexible['deadline_days'])
+        && $ranked($signals[10],$flexible)['sort'][0]===5 && $ranked($signals[10],$flexible)['sort'][1]===0,
+        'a wide or already open date window on a complete form is not an imminent departure');
+    $pdo->exec('ROLLBACK TO flexible_range; RELEASE flexible_range');
+}
 foreach (["UPDATE messages SET metadata_json=json_remove(metadata_json,'$.ghost_handoff_ack_for') WHERE id=101",
     "UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',98) WHERE id=101",
     "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=96",

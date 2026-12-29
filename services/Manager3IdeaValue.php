@@ -32,7 +32,7 @@ final class Manager3IdeaValue
     /**
      * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,confirmed_request?:true}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true}>
      */
     public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null): array
     {
@@ -333,6 +333,13 @@ final class Manager3IdeaValue
             $left=intdiv($departure-$today,86400);
             if ($left<0 && ($trip['until'] ?? $trip['target_until'] ?? 0)>=$today) $left=0;
             $extra['days']=$left;
+            // Timing can inform a projection without establishing a deadline.
+            // Use the original interval before clamping a past start to today.
+            if ($current && $context['interest']==='request' && isset($trip['from'],$trip['until'])
+                && empty($trip['unresolved']) && $trip['from']>=$today && $trip['until']>=$trip['from']
+                && $trip['until']-$trip['from']<=14*86400 && $left<=7) {
+                $extra['deadline_days']=$left;
+            }
             $timeFactor=match (true) {
                 $left<0=>0.1, $left<=7=>1.60, $left<=14=>1.35, $left<=30=>1.15,
                 $left<=60=>1.0, $left<=90=>0.90, default=>0.65,
