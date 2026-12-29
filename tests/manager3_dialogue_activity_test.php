@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI!=='cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../services/Manager3IdeaValue.php';
+require_once __DIR__.'/../services/Manager3IdeaSignals.php';
 
 final class DialogueActivityDb extends PDO
 {
@@ -124,34 +125,103 @@ activityCheck(!empty($customer['contextual']) && $customer['probability']!==$rep
     && $forecast($one)===[],'actual inbound direction matters and a stale page cannot inherit it');
 $db->exec('ROLLBACK TO customer; RELEASE customer');
 
+// Pending contact, navigation, and fresh handoff proofs. The user's own
+// text and the linked quotation are distinct fields on both adapters.
+$db->exec('SAVEPOINT contact');
+$peer=$now-7200;
+$record=static fn(array $meta,int $at)=>json_encode(ConversationRecordClock::stamp($meta,$at));
+$reply=$record(['source_key'=>'telegram:default','type'=>'message',
+    'linked_message'=>['type'=>'reply','text'=>'quoted material']],$peer);
+$message->execute([101,10,'inbound','customer','Ответ',$reply,'user10','received101']);
+$direct=[10=>['input_id'=>101,'input_at'=>$peer,'courtesy'=>false,'sol'=>null,
+    'evidence'=>['id'=>101,'at'=>$peer,'interest'=>null,'trip'=>[]]]];
+$pending=static fn(array $signals)=>$forecast($load(10,10),$signals)[10] ?? null;
+$quoted=$pending($direct);
+activityCheck(!empty($quoted['history_only']) && $quoted['probability']<$neutral['probability'],
+    'a proved pending reply can establish activity');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$.linked_message.text','5000000') WHERE id=101");
+activityCheck($pending($direct)===$quoted,'changing a quote cannot supply a budget or intent');
+foreach ([['input_id'=>100],['input_at'=>$peer-1],['idea_preview'=>'old'],['evidence'=>['id'=>99,'at'=>$peer]]]
+    as $invalid) activityCheck($pending([10=>$invalid+$direct[10]])===$neutral,'a pending anchor cannot be substituted');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$.linked_message.type','forward') WHERE id=101");
+activityCheck($pending($direct)===$neutral,'a forwarded message is not a reply by the speaker');
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([$record(['type'=>'contact'],$peer)]);
+$contact=$pending($direct);
+activityCheck(!empty($contact['behavioural']) && $contact['probability']<$quoted['probability'],
+    'a native shared contact is an action only');
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([$reply]);
+$db->exec('SAVEPOINT ghost');
+$message->execute([102,10,'outbound','ai','Принято',$record(['has_buttons'=>true,'ghost_handoff_ack_for'=>101],$peer+2),null,null]);
+$handed=$pending($direct);
+activityCheck(!empty($handed['history_only']) && $handed['probability']<$quoted['probability'],
+    'a verified handoff reflects the exact originating customer, never the acknowledgement time');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',99) WHERE id=102");
+activityCheck($pending($direct)===$neutral && $pending([10=>[]])===$neutral,'wrong or unbound handoff cannot reuse the previous input');
+$db->exec('ROLLBACK TO ghost; RELEASE ghost');
+$message->execute([102,10,'inbound','customer','control',
+    $record(['type'=>'callback','source_key'=>'telegram:default','is_bot'=>true],$peer+20),'user10','cb102']);
+$interrupted=[10=>['evidence'=>$direct[10]['evidence'],'input_at'=>$peer,'support'=>false]];
+$behind=$pending($interrupted);
+activityCheck(!empty($behind['history_only']) && $behind['probability']<$quoted['probability'],
+    'only an independently matched human message behind a callback earns a discounted estimate');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.unix',1799999999) WHERE id=102");
+activityCheck($pending($interrupted)===$behind,'navigation is never a recency clock');
+$db->exec("UPDATE messages SET sender_id='other' WHERE id=102");
+activityCheck($pending($interrupted)===$neutral,'an unrelated actor is a barrier');
+$db->exec("UPDATE messages SET sender_id='user10' WHERE id=102;
+    UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.unix',1799994000) WHERE id=102");
+$message->execute([103,10,'outbound','manager','Отправлено',$record(['_manager_reply_boundary'=>[
+    'version'=>1,'customer_message_id'=>101,'request_event_id'=>0]],$peer+2400),'7','send103']);
+$anchor=[10=>['evidence'=>$direct[10]['evidence']]];
+activityCheck(!empty($pending($anchor)['history_only']),'the send boundary targets the earlier customer, never a click');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$._manager_reply_boundary.customer_message_id',102) WHERE id=103");
+activityCheck($pending($anchor)===$neutral,'a boundary pointing at the callback grants nothing');
+$db->exec('ROLLBACK TO contact; RELEASE contact');
+$db->exec('SAVEPOINT undated');
+$db->exec("UPDATE messages SET external_message_id=NULL WHERE id=100");
+$undated=$value();
+activityCheck(!empty($undated['behavioural']) && $undated['probability']<$repeat['probability'],
+    'a missing legacy receipt can only retain separate verified participation');
+$db->exec("UPDATE messages SET sender_id='8' WHERE id=100");
+activityCheck($value()===$neutral,'an unrelated owner breaks the chain');
+$db->exec("UPDATE messages SET sender_id='7',external_message_id='send100' WHERE id=100");
+$message->execute([101,10,'outbound','system','Служебное','{}',null,null]);
+activityCheck($pending([])===$repeat,'a system tail cannot advance a real delivery or erase its evidence');
+$db->exec('ROLLBACK TO undated; RELEASE undated');
+
 // Later profile admission requires an immutable journal link for every turn.
-$subject=['project_key'=>'anytour','platform'=>'telegram','customer_key'=>'10','conversation_id'=>'10'];
-$freeze=gmdate('Y-m-d\TH:i:s\Z',$now);
-$packet=['subject'=>$subject,'access_status'=>'allowed','profile'=>['prediction_at'=>$freeze,
-    'observation_input'=>['evidence'=>[],'subject'=>$subject,'prediction_at'=>$freeze]]];
-$packet['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$freeze,$freeze,$freeze,
-    '100','100',null,true))->finish([]);
-$packet['deal_value_prediction']=ModeledConversionDealValue::freeze($packet,['rows'=>[]]);
-foreach ($db->query("SELECT id,direction,sender_type,text,metadata_json FROM messages WHERE conversation_id=10 ORDER BY id")
-    ->fetchAll(PDO::FETCH_ASSOC) as $msg) {
-    $mid=$msg['id'];
-    unset($msg['id']);
-    $jid=$mid-10;
-    $observed=$now-100+$jid;
-    $hash=hash('sha256',json_encode(array_values($msg),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
-    ksort($msg);
-    $doc=$subject+['source_kind'=>'message','source_id'=>(string)$mid,'source_status'=>'present','payload_status'=>'copied',
-        'source_timestamp_basis'=>'database_session_timezone_to_unix','source_created_at_unix'=>1,'payload_sha256'=>$hash,'payload'=>$msg];
-    ksort($doc);
-    $packet['source_references'][]=['source_kind'=>'message','source_id'=>(string)$mid,'source_version_no'=>1,
-        'journal_id'=>(string)$jid,'progress_journal_id'=>(string)$jid,'source_status'=>'present',
-        'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$observed),'snapshot_sha256'=>hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES))];
-    $db->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(?,'anytour','message',?,1,?,?)")
-        ->execute([$jid,$mid,$observed,json_encode($doc)]);
-    $db->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',$mid,'telegram','10','10',$jid,'present')");
-}
-$db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','telegram','10','10',100,?,?)")
-    ->execute([$now,json_encode($packet)]);
+$journal=static function(string $platform,array $evidence=[]) use ($db,$now):void {
+    $subject=['project_key'=>'anytour','platform'=>$platform,'customer_key'=>'10','conversation_id'=>'10'];
+    $freeze=gmdate('Y-m-d\TH:i:s\Z',$now);
+    $packet=['subject'=>$subject,'access_status'=>'allowed','profile'=>['prediction_at'=>$freeze,
+        'observation_input'=>['evidence'=>$evidence,'subject'=>$subject,'prediction_at'=>$freeze]]];
+    $packet['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$freeze,$freeze,$freeze,
+        '100','100',null,true))->finish([]);
+    $packet['deal_value_prediction']=ModeledConversionDealValue::freeze($packet,['rows'=>[]]);
+    foreach ($db->query("SELECT id,direction,sender_type,text,metadata_json FROM messages WHERE conversation_id=10 ORDER BY id")
+        ->fetchAll(PDO::FETCH_ASSOC) as $msg) {
+        $mid=$msg['id'];
+        unset($msg['id']);
+        $jid=$mid-10;
+        $observed=$now-100+$jid;
+        $clock=ConversationRecordClock::read($msg['metadata_json']);
+        $hash=hash('sha256',json_encode(array_values($msg),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+        ksort($msg);
+        $doc=$subject+['source_kind'=>'message','source_id'=>(string)$mid,'source_status'=>'present','payload_status'=>'copied',
+            'source_timestamp_basis'=>$clock ? 'canonical_recording_unix_v1' : 'database_session_timezone_to_unix',
+            'source_created_at_unix'=>$clock ?? 1,'payload_sha256'=>$hash,'payload'=>$msg];
+        ksort($doc);
+        $packet['source_references'][]=['source_kind'=>'message','source_id'=>(string)$mid,'source_version_no'=>1,
+            'journal_id'=>(string)$jid,'progress_journal_id'=>(string)$jid,'source_status'=>'present',
+            'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$observed),'snapshot_sha256'=>hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES))];
+        $db->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(?,'anytour','message',?,1,?,?)")
+            ->execute([$jid,$mid,$observed,json_encode($doc)]);
+        $db->exec("INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',$mid,'$platform','10','10',$jid,'present')");
+    }
+    $db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','$platform','10','10',100,?,?)")
+        ->execute([$now,json_encode($packet)]);
+};
+$journal('telegram');
 activityCheck($value()===$repeat,'an independently verified legacy receipt still carries no time or price');
 activityCheck($value(60*86400)===$repeat,'the native ordinal facts are independent of an expired probability');
 foreach ([
@@ -167,4 +237,52 @@ foreach ([
     "DELETE FROM modeled_conversion_stream_versions WHERE source_id=100",
     "INSERT INTO modeled_conversion_stream_versions VALUES(101,'anytour','message',99,2,1800000000,'{}')",
 ] as $mutation) $reject($mutation);
+// Five-turn MAX handoff. The observation knows a bare date range, but
+// the semantic layer has no sales intent. A button can carry the bot flag.
+$db->exec("DELETE FROM modeled_conversion_profile_sources;
+    DELETE FROM modeled_conversion_stream_versions;
+    DELETE FROM modeled_conversion_profile_versions;
+    DELETE FROM messages WHERE conversation_id=10;
+    UPDATE conversations SET channel='max',status='waiting_manager',manager_id=NULL WHERE id=10;
+    UPDATE customer_channels SET channel='max' WHERE id=10;
+    ALTER TABLE conversation_events ADD COLUMN id INTEGER;
+    ALTER TABLE conversation_events ADD COLUMN actor_type TEXT;
+    ALTER TABLE conversation_events ADD COLUMN created_at TEXT;
+    ALTER TABLE conversation_events ADD COLUMN payload_json TEXT");
+$greeting=$record(['has_buttons'=>true],$peer-10);
+$dateMeta=$record(['type'=>'message','source_key'=>'max:default'],$peer);
+$replyMeta=$record(['has_buttons'=>true,'ghost_bot_reply_for'=>101],$peer+10);
+$button=$record(['type'=>'callback','source_key'=>'max:default','is_bot'=>true],$peer+20);
+$notice=$record(['has_buttons'=>true],$peer+30);
+$message->execute([100,10,'outbound','ai','Здравствуйте',$greeting,null,null]);
+$message->execute([101,10,'inbound','customer','12–14 апреля',$dateMeta,'user10','mid.101']);
+$message->execute([102,10,'outbound','ai','Уточните даты',$replyMeta,null,null]);
+$message->execute([103,10,'inbound','customer','button',$button,'user10','action103']);
+$message->execute([104,10,'outbound','ai','Запрос передан',$notice,null,null]);
+$db->exec("UPDATE messages SET channel='max' WHERE conversation_id=10");
+$subject=['project_key'=>'anytour','platform'=>'max','customer_key'=>'10','conversation_id'=>'10'];
+$journal('max',[
+    ['id'=>'message:journal:91','subject'=>$subject,'kind'=>'customer_message'],
+    ['id'=>'event:journal:95','subject'=>$subject,'kind'=>'manager_request'],
+]);
+$work=[10=>['needed'=>true,'since'=>$peer+22,'restricted'=>false,'evidence'=>Manager3IdeaInterest::evidence(
+    ['input_text'=>'12–14 апреля','input_meta'=>$dateMeta,'input_id'=>101])]];
+$signals=Manager3IdeaSignals::actionable($db,7,$load(10,10),'admin',$work);
+$five=$pending($signals);
+activityCheck(($signals[10]['input_at'] ?? null)===$peer && !isset($signals[10]['input_id'])
+    && !empty($five['history_only']) && $five['value_rub']<$neutral['value_rub'] && $five['value_rub']>0
+    && !isset($five['days']) && !isset($five['confirmed_request']) && !isset($five['priced']),
+    'the verified pre-callback personal message can discount a general forecast, with no request or date uplift');
+activityCheck($pending([10=>[]])===$neutral,'a new unrelated handoff cannot reuse the previous turn');
+foreach ([
+    "UPDATE messages SET text='другой текст' WHERE id=101",
+    "UPDATE messages SET sender_id='other' WHERE id=103",
+    "DELETE FROM modeled_conversion_stream_versions WHERE source_id=102",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[0]')",
+    "UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=104",
+] as $change) {
+    $db->exec('SAVEPOINT mismatch; '.$change);
+    activityCheck($pending($signals)===$neutral,'no estimate from broken participation or control records');
+    $db->exec('ROLLBACK TO mismatch; RELEASE mismatch');
+}
 echo "PASS Manager3 bounded activity, receipt and legacy evidence\n";

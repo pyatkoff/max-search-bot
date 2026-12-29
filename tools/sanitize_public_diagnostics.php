@@ -46,6 +46,7 @@ function publicManager3Feed(mixed $value): array
         ['crm_total','crm_total_sales','crm_closed','crm_sales','crm_priced_sales',
             'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
             'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
+        publicManager3DialogueCounters(),
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {
@@ -64,7 +65,45 @@ function publicManager3Feed(mixed $value): array
             || $summary['all_behavioural']>$summary['all_individual']) return ['ok'=>false];
     }
     if (isset($summary['crm_total']) && !publicManager3ComparisonValid($summary)) return ['ok'=>false];
+    if (isset($summary['dialogue_closed']) && !publicManager3DialogueValid($summary)) return ['ok'=>false];
     return $summary;
+}
+
+/** Separate from the trip audit. A dialogue may contain more than one trip. */
+function publicManager3DialogueCounters(): array
+{
+    $keys=[];
+    foreach (['closed','dated','v3','v3_strong','replay','replay_strong',
+        'v3_missing','v3_invalid','v3_late','v3_expired',
+        'replay_no_input','replay_clock','replay_late','replay_unverified'] as $name) {
+        $keys[]='dialogue_'.$name;
+        $keys[]='dialogue_'.$name.'_sales';
+    }
+    return $keys;
+}
+
+function publicManager3DialogueValid(array $a): bool
+{
+    // Both independent checks must account for each eligible result exactly
+    // once, including unknowns. A missing prediction cannot count as a loss.
+    $wins=$losses=[];
+    foreach (publicManager3DialogueCounters() as $key) {
+        if (str_ends_with($key,'_sales')) continue;
+        $n=$a[$key];
+        $sold=$a[$key.'_sales'];
+        if ($n>100 || $sold>$n) return false;
+        $name=substr($key,9);
+        $wins[$name]=$sold;
+        $losses[$name]=$n-$sold;
+    }
+    foreach ([$wins,$losses] as $set) {
+        if ($set['dated']>$set['closed'] || $set['v3_strong']>$set['v3']
+            || $set['replay_strong']>$set['replay']
+            || $set['dated']!==$set['v3']+$set['v3_missing']+$set['v3_invalid']+$set['v3_late']+$set['v3_expired']
+            || $set['dated']!==$set['replay']+$set['replay_no_input']+$set['replay_clock']
+                +$set['replay_late']+$set['replay_unverified']) return false;
+    }
+    return true;
 }
 
 /** Anonymous counts only. No small-sample scores, transaction amounts or private keys. */

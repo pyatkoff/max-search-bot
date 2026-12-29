@@ -770,6 +770,7 @@ final class Manager3IdeaValue
             $ok=self::verifiedOutbound($pdo,$tracked,$packages,$now,$mysql);
             foreach ($ok as $id=>$source) {
                 if (is_array($source)) $current[$id]['reply_source']=$source;
+                elseif (is_int($source)) $current[$id]['handoff_observed_at']=$source;
             }
             foreach (array_diff_key($tracked,$ok) as $id=>$_) {
                 if (isset($current[$id]['handoff_at'])) {
@@ -825,7 +826,7 @@ final class Manager3IdeaValue
         $snapshot=$checkIds ? 'CASE WHEN s.id IN ('.implode(',',$checkIds).') AND j.version_no=1
             AND LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END' : 'NULL';
         try {
-            $q=$pdo->prepare("SELECT s.conversation_id cid,s.sender_type,y.journal_id,y.platform channel,y.customer_key customer,
+            $q=$pdo->prepare("SELECT s.conversation_id cid,s.sender_type,y.journal_id,j.version_no,y.platform channel,y.customer_key customer,
                 y.conversation_id scope_id,j.observed_at_unix,$hash digest,$fields,$snapshot reply_snapshot
                 FROM messages s JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
                     AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
@@ -851,6 +852,7 @@ final class Manager3IdeaValue
                     || (int)$r['source_created_at_unix']!==$at || (int)$r['observed_at_unix']>$now
                     || (int)$r['observed_at_unix']<$at || $r['digest']!==$r['payload_sha256']) continue;
                 $ok[$id]=$r['reply_snapshot']===null ? true : [(int)$r['observed_at_unix'],$r['reply_snapshot']];
+                if (isset($item['handoff_at']) && (int)$r['version_no']===1) $ok[$id]=(int)$r['observed_at_unix'];
             }
             return $ok;
         } catch (PDOException $missingJournal) {
@@ -986,14 +988,21 @@ final class Manager3IdeaValue
                 || strtotime($prediction['input_cutoff_at']) < (int)$row['available_at']
                 || strtotime($prediction['horizon_end_at']) <= $now) continue;
             $money = ModeledConversionDealValue::saved($packet);
+            // A dispatch event may reset the semantic context without erasing
+            // admitted customer messages in profile.observation_input.
+            $emptyContext=$prediction['status']==='insufficient_context' && $prediction['current_customer_turn_count']===0
+                && !$prediction['evidence'] && !$prediction['outcome_observations'] && $prediction['current_request_anchor']===null;
+            if ($emptyContext && isset($item['handoff_observed_at'],$item['package_journal'],$item['activity'])
+                && $item['package_journal']<=(int)$row['journal_cursor']
+                && $item['handoff_observed_at']<=strtotime($prediction['input_cutoff_at'])) {
+                $item['family_handoff']=true;
+            }
             if ($prediction['status']==='known_outcome' || ($money['payment_hold_observed'] ?? false)) {
                 $out[$id] = null;
             } elseif (!$money || $prediction['status']==='access_denied') {
                 continue;
             } elseif ($row['sources_json']!==null) {
-                if ($prediction['status']!=='insufficient_context' || $prediction['current_customer_turn_count']!==0
-                    || $prediction['evidence'] || $prediction['outcome_observations']
-                    || $prediction['current_request_anchor']!==null) continue;
+                if (!$emptyContext) continue;
                 $cursor=(int)$row['journal_cursor'];
                 $cutoff=strtotime($prediction['input_cutoff_at']);
                 $refs=Manager3TripAnswers::sourceRefs($row['sources_json'],$cursor,$cutoff);
@@ -1086,8 +1095,8 @@ final class Manager3IdeaValue
         $details=Manager3TripAnswers::read($pdo,$permitted,$turns);
         foreach ($permitted as $id=>$item) {
             $answers=$details[$id] ?? [];
-            if (isset($item['handoff_sources']) || isset($item['form_dispatch'])) {
-                $dates=isset($item['handoff_sources']) ? $answers : Manager3TripAnswers::confirmedDates($answers);
+            if (isset($item['handoff_sources']) || isset($item['form_dispatch']) || isset($answers['handoff_dates'])) {
+                $dates=isset($item['handoff_sources']) ? $answers : ($answers['handoff_dates'] ?? Manager3TripAnswers::confirmedDates($answers));
                 if (!$dates) continue;
                 $item['context']['interest']='request';
                 $item['context']['trip']=$dates;
