@@ -14,6 +14,11 @@ function publicManager3Feed(mixed $value): array
     $checks=[];
     $extra=[];
     $groups=publicManager3OutcomeGroups();
+    // Earlier snapshots did not measure dialogue recording.
+    if (!array_key_exists('observations',$value['checks'])) {
+        $value=array_diff_key($value,array_flip($groups['observations']));
+        unset($groups['observations']);
+    }
     foreach (['inventory'=>[]]+$groups as $probe=>$keys) {
         $check=$value['checks'][$probe] ?? null;
         if (!is_array($check) || !array_is_list($check) || count($check)!==2
@@ -27,6 +32,7 @@ function publicManager3Feed(mixed $value): array
         if (count($group)!==count($keys)
             || array_filter($group,static fn($n)=>!is_int($n) || $n<0)
             || ($probe==='crm' && !publicManager3ComparisonValid($group))
+            || ($probe==='observations' && !publicManager3ObservationsValid($group))
             || ($probe==='dialogue' && !publicManager3DialogueValid($group))) {
             $checks[$probe][0]='invalid';
             continue;
@@ -52,7 +58,21 @@ function publicManager3OutcomeGroups(): array
             'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
             'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
         'dialogue'=>publicManager3DialogueCounters(),
+        'observations'=>['observations_total','observations_individual','observations_matched',
+            'observations_sales','observations_priced','observations_compared',
+            'observations_compared_matched','observations_compared_sales'],
     ];
+}
+
+function publicManager3ObservationsValid(array $a): bool
+{
+    return $a['observations_individual']<=$a['observations_total']
+        && $a['observations_matched']<=$a['observations_total']
+        && $a['observations_sales']<=$a['observations_matched']
+        && $a['observations_priced']<=$a['observations_sales']
+        && $a['observations_compared']<=$a['observations_individual']
+        && $a['observations_compared_matched']<=min($a['observations_compared'],$a['observations_matched'])
+        && $a['observations_compared_sales']<=min($a['observations_compared_matched'],$a['observations_sales']);
 }
 
 /** Unversioned reports use a single strict projection. Preserve field order. */
@@ -92,7 +112,10 @@ function publicManager3Inventory(array $value): array
         ['all_individual','all_general','all_behavioural','all_history_only',
             'all_general_no_input','all_general_clock','all_general_blocked',
             'all_general_receipt','all_general_profile','all_general_other'],
-        $groups['crm'],$groups['dialogue'],
+        ['offers_total','offers_compared','offers_no_options','offers_no_request','offers_changed',
+            'offers_expired','offers_unverified','offer_scan_failed','recent14_offers_detected','top_offers_detected',
+            'offers_prior_only','recent14_prior_only','offers_date_changed'],
+        $groups['crm'],$groups['dialogue'],$groups['observations'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {
@@ -110,6 +133,23 @@ function publicManager3Inventory(array $value): array
             || $summary['all_general']!==$reasons || $summary['all_history_only']>$summary['all_behavioural']
             || $summary['all_behavioural']>$summary['all_individual']) return ['ok'=>false];
     }
+    if (isset($summary['offers_total'])) {
+        $sum=0;
+        foreach (['compared','no_options','no_request','changed','expired','unverified'] as $name) {
+            $sum+=$summary['offers_'.$name];
+        }
+        if ($sum!==$summary['offers_total'] || $sum+$summary['offer_scan_failed']>$summary['forecasted']
+            || $summary['recent14_offers_detected']>$sum || $summary['top_offers_detected']>min(10,$sum)
+            || !isset($summary['fit_matches'],$summary['recent14_compared'])
+            || $summary['offers_compared']!==$summary['fit_matches']+$summary['fit_partial']+$summary['fit_mismatches']
+            || $summary['top_fit_checked']>$summary['top_offers_detected']
+            || $summary['offers_date_changed']>$summary['offers_changed']
+            || $summary['offers_prior_only']+$summary['offers_compared']>$sum
+            || $summary['recent14_prior_only']>$summary['offers_prior_only']
+            || $summary['recent14_prior_only']+$summary['recent14_compared']>$summary['recent14_offers_detected']
+            || $summary['recent14_compared']>min($summary['recent14_offers_detected'],$summary['offers_compared'])) return ['ok'=>false];
+    }
+    if (isset($summary['observations_total']) && !publicManager3ObservationsValid($summary)) return ['ok'=>false];
     if (isset($summary['crm_total']) && !publicManager3ComparisonValid($summary)) return ['ok'=>false];
     if (isset($summary['dialogue_closed']) && !publicManager3DialogueValid($summary)) return ['ok'=>false];
     return $summary;

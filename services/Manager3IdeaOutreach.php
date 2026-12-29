@@ -41,6 +41,25 @@ final class Manager3IdeaOutreach
             if (in_array($row['channel'],['max','telegram'],true) && $row['customer_channel_id']
                 && $row['latest_message_id']) $allowed[$row['id']]=$row;
         }
+        return self::offers($pdo,$actor,$allowed,$now,$forecast);
+    }
+
+    /** The private CLI cohort already checked access. No actor, draft or contact action. */
+    public static function forecastOffers(PDO $pdo,array $rows,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
+            || ProjectConfig::projectId()!=='anytour') throw new LogicException('invalid_audit_context');
+        $allowed=[];
+        foreach ($rows as $row) {
+            if ($row['project_key']==='anytour' && in_array($row['channel'],['max','telegram'],true)
+                && $row['customer_channel_id'] && $row['latest_message_id'] && (int)$row['manager_id']>0
+                && $row['status']==='manager') $allowed[$row['id']]=$row;
+        }
+        return self::offers($pdo,0,$allowed,$now,true);
+    }
+
+    private static function offers(PDO $pdo,int $actor,array $allowed,int $now,bool $forecast): array
+    {
         $offers=[];
         foreach (self::collect($pdo,$actor,$allowed,$now,$forecast ? 0 : 86400,true,$forecast) as $id=>$item) {
             if (($forecast && isset($item['checkout'])) || (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))
@@ -244,6 +263,14 @@ final class Manager3IdeaOutreach
         foreach ($copy as &$option) unset($option['origin']);
         unset($option);
         return $copy===$options;
+    }
+
+    /** Private comparison of a verified historical message. Use the date of
+     * sending so an expired option cannot shift the order of the selection. */
+    public static function comparisonOptions(string $body,int $sent): array
+    {
+        if (preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) return [];
+        return self::options($body,$sent,$sent) ?: self::inclusiveQuote($body,$sent,$sent);
     }
 
     /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */

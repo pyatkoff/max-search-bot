@@ -19,7 +19,7 @@ final class Manager3FeedHealth
     {
         if (PHP_SAPI!=='cli') throw new LogicException('invalid_audit_context');
         $out=['ok'=>false,'checks'=>[]];
-        foreach (['inventory','collect','retrospective','crm','dialogue'] as $name) {
+        foreach (['inventory','collect','retrospective','crm','dialogue','observations'] as $name) {
             $start=hrtime(true);
             try {
                 $values=$read($name);
@@ -93,11 +93,14 @@ final class Manager3FeedHealth
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0,'delivery_checks'=>0];
-        $behavioural=$historyOnly=$valued=$gapReasons=[];
+        $behavioural=$historyOnly=$valued=$gapReasons=$offers=[];
+        $offerFailures=$topOffers=$dateChanges=0;
+        $priorFits=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
-                &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared): void {
+                &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared,
+                &$offers,&$offerFailures,&$priorFits,&$dateChanges): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -130,6 +133,13 @@ final class Manager3FeedHealth
                     if ($metric) {
                         ++$focus[$metric];
                         $compared[$id]=true;
+                        $offers[$id]='compared';
+                    } elseif (isset($values[$id]['offer_status'])) {
+                        $status=$values[$id]['offer_status'];
+                        if ($status==='unavailable') ++$offerFailures;
+                        else $offers[$id]=$status;
+                        if (isset($values[$id]['sent_fit'])) $priorFits[$id]=$values[$id]['sent_fit'];
+                        if (!empty($values[$id]['offer_date_changed'])) ++$dateChanges;
                     }
                 }
                 if (!isset($pending[$id])) continue;
@@ -201,6 +211,7 @@ final class Manager3FeedHealth
             if (isset($individual[$card['id']])) ++$focus['top_individual'];
             if (isset($departures[$card['id']])) ++$focus['top_departures'];
             if (isset($compared[$card['id']])) ++$focus['top_fit_checked'];
+            if (isset($offers[$card['id']])) ++$topOffers;
             if ($kind==='offers' && isset($priced[$card['id']])) ++$focus['top_priced_offers'];
             if ($kind==='replies' && isset($requests[$card['id']])) ++$focus['top_requests'];
             if (isset($idea['since'])) {
@@ -238,7 +249,7 @@ final class Manager3FeedHealth
         }
         $missing=count(array_diff_key($pending,$shown,$excluded));
         $gap=count(array_diff_key($eligible,$forecasts));
-        $ok=$consistent && !$ownerMissing && !$missing && !$gap && !$duplicates && !array_diff_key($inventory,$seen)
+        $ok=$consistent && !$ownerMissing && !$missing && !$gap && !$duplicates && !$offerFailures && !array_diff_key($inventory,$seen)
             && !array_diff_key($seen,$inventory) && !array_diff_key($expected,$shown) && !array_diff_key($shown,$expected)
             && count($shown)===$meta['ideas_total']+$meta['deferred_total'];
         $cross=[];
@@ -275,6 +286,17 @@ final class Manager3FeedHealth
         $window+=['all_individual'=>count($individual),'all_general'=>count($general),
             'all_behavioural'=>count($behavioural),'all_history_only'=>count($historyOnly)];
         $window+=self::generalReasons('all',$general,$gapReasons);
+        $window['offers_total']=count($offers);
+        $byReason=array_count_values($offers);
+        foreach (['compared','no_options','no_request','changed','expired','unverified'] as $reason) {
+            $window['offers_'.$reason]=$byReason[$reason] ?? 0;
+        }
+        $window['offer_scan_failed']=$offerFailures;
+        $window['recent14_offers_detected']=count(array_intersect_key($recent,$offers));
+        $window['top_offers_detected']=$topOffers;
+        $window['offers_prior_only']=count($priorFits);
+        $window['recent14_prior_only']=count(array_intersect_key($recent,$priorFits));
+        $window['offers_date_changed']=$dateChanges;
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),

@@ -99,6 +99,7 @@ foreach ([
     $changed->exec($sol.';'.$shadow.';'.$change);
     observationCheck(Manager3ForecastObservations::capture($changed,time())===0, 'forbidden observation: '.$change);
 }
+(new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$pdo);
 $pdo->exec('DELETE FROM manager3_forecast_observations;'.$shadow);
 observationCheck($capture()===1 && $all()[0]['source']==='sol', 'other analytical rows do not prevent valid capture');
 $pdo->exec('DELETE FROM conversations WHERE id=1');
@@ -128,6 +129,16 @@ observationCheck(ManagerRequestProfileService::save(1,52,$command)['ok'], 'confi
 observationCheck(Manager3ForecastObservations::capture($page,time())===1
     && $page->query('SELECT conversation_id FROM manager3_forecast_observations')->fetchColumn()===52,
     'continue after a full ineligible batch');
+$page->exec("CREATE TABLE manager3_dialogue_observation_cursor(id INTEGER PRIMARY KEY,last_id INTEGER);
+    INSERT INTO manager3_dialogue_observation_cursor VALUES (1,99),(2,0);
+    DELETE FROM manager3_forecast_observations");
+observationCheck(Manager3ForecastObservations::captureNext($page,time())===0
+    && $page->query('SELECT last_id FROM manager3_dialogue_observation_cursor WHERE id=2')->fetchColumn()===51
+    && Manager3ForecastObservations::captureNext($page,time())===1
+    && $page->query('SELECT conversation_id FROM manager3_forecast_observations')->fetchColumn()===52
+    && $page->query('SELECT last_id FROM manager3_dialogue_observation_cursor WHERE id=2')->fetchColumn()===0
+    && $page->query('SELECT last_id FROM manager3_dialogue_observation_cursor WHERE id=1')->fetchColumn()===99,
+    'background capture is bounded, advances despite rejected trips and then wraps independently');
 $page->exec($shadow.';DROP TABLE modeled_conversion_profile_versions');
 try {
     Manager3ForecastObservations::capture($page,time());
