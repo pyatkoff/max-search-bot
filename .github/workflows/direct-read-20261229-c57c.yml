@@ -1,4 +1,4 @@
-name: Check installed campaign inventory and reconcile client visibility
+name: Refine managed client and campaign format handling
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '15b327051fe0e5c6563e002d5dbb907be80b0dde' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'e0e811537d2142e7545bef3332a3c49a020dd4af' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -32,14 +32,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py wait
-      - name: Read client metadata and recheck identified accounts through the isolated profile
+      - name: Update private inventory adapter and verify installed read paths
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: 'd5db15b88ae7e7ee7477a95a5b9fb2a69494c6070c80a9ceba1bb3ca5a807033'
-          OWNER_PUBLIC: 'c077fdcd932aefe4cb32dc58803857c21f2150638d674c7b69813d6a03a68d5b'
+          READER_SHA256: '0d621f3c3f9ba9c21ef9e09d5f11356f2042098790598c7ad5eed6709e39e4f5'
+          OWNER_PUBLIC: 'c8ac24c32c1f976878b94ee95428f5546879ad00cd37e003965cb6aa011e564d'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

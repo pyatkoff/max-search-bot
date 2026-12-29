@@ -1,4 +1,4 @@
-"""One owner-authorized read. Only a public key and ciphertext may be uploaded."""
+"""One pinned local adapter revision with read-only checks. Only a public key and ciphertext may be uploaded."""
 import base64
 import hashlib
 import json
@@ -42,12 +42,12 @@ def boxes():
 
 
 def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/crossdirect.enc?ref=" + BRANCH
+    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/managed.enc?ref=" + BRANCH
     for _ in range(60):
         proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
         if proc.returncode == 0:
             data = base64.b64decode(proc.stdout).strip()
-            if 0 < len(data) < 8192:
+            if 0 < len(data) < 140000:
                 (TMP / "input.enc").write_bytes(data)
                 return
             raise Stop("INVALID_INPUT")
