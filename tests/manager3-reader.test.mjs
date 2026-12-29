@@ -583,6 +583,28 @@ test('only explicit review rows can enter the Ideas backlog, including a partial
   assert.equal(await f.reader.refreshIdeas(v=>{assert.equal(v.pagination.backlog,102)},undefined,2),true);
 });
 
+test('unanswered reviews and imminent departures never grant reply or deferral shortcuts',async()=>{
+  const review={action:'review',reason:'review',ghost:false,backlog:true,unanswered:true};
+  const departure={action:'prepare_selection',reason:'urgent',ghost:false,departure_soon:true};
+  const entries=[{...row(1),next_action:'reply',idea:departure,latest_message_id:20,fresh_question:true,
+    priority_reason:'recent',defer_version:'a'.repeat(64),defer_now:1000,defer_until:1900},
+    {...row(2),next_action:'assign',idea:{...departure,action:'assign'}},
+    {...row(3),next_action:'review',idea:review}];
+  let page=entries;
+  const f=fixture({ideas:()=>({...list(),conversations:page})});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows[2].idea,review);
+  assert.ok(f.rows.slice(0,2).every(r=>r.idea.departureSoon && !r.latest && !r.freshQuestion && !r.deferral));
+  for (const [i,patch] of [[0,{action:'assign'}],[1,{action:'prepare_selection'}],[0,{ghost:true}],
+    [0,{reason:'waiting'}],[0,{departure_soon:1}],[0,{unanswered:true}],[2,{unanswered:false}],
+    [2,{unanswered:'true'}],[2,{backlog:false}],[2,{since:idea.since}],[2,{departure_soon:true}]]) {
+    page=[{...entries[i],idea:{...entries[i].idea,...patch}}];
+    assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  }
+  page=[{...entries[0],idea:{action:'prepare_selection',reason:'urgent',ghost:true}}];
+  assert.equal(await f.reader.refreshIdeas(v=>assert.ok(!v.rows[0].idea.departureSoon)),true);
+});
+
 test('sales checks are closed review summaries without reply, Ghost or deferral',async()=>{
   const checks=[['checkout','check_booking'],['origin','check_offer'],['party','check_offer']];
   const reviews=checks.map(([sales_check,action],i)=>({...row(i+1),next_action:'review',

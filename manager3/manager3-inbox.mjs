@@ -187,18 +187,28 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   notice.setAttribute('role','status');
   // Keep the disclosure in the same keyboard sequence as the rows. A search
   // reveals its own matches without changing the manager's unfiltered choice.
-  let reviewOpen=false, foldedSearch=false;
+  let reviewOpen=false, foldedSearch=false, unansweredOnly=false;
   const reviewGroup=el('div','m3in-review'), reviewCount=el('span','');
-  const reviewToggle=button('m3in-review-toggle','',event=>{
+  function showReviews(event) {
     if (event.detail>1 || closed || busy || sheet || !list.contains(reviewGroup) || !canUseList() ||
-        root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
-    if (lastFilter?.query) foldedSearch=!foldedSearch;
-    else reviewOpen=!reviewOpen;
-    const current=Array.from(visible.keys()).find(row=>visible.get(row).classList.contains('m3in-featured'));
+        root.hidden || doc.hidden || event.currentTarget.hidden || (connect && !doc.hasFocus())) return;
+    const jump=event.currentTarget===reviewJump;
+    const all=event.currentTarget===reviewToggle;
+    const expand=!all || unansweredOnly || reviewToggle.getAttribute('aria-expanded')!=='true';
+    unansweredOnly=jump || (!all && !unansweredOnly);
+    if (lastFilter?.query) foldedSearch=!expand;
+    else reviewOpen=expand;
+    const current=unansweredOnly ? lastFilter.found.find(row=>row.idea?.unanswered)
+      : Array.from(visible.keys()).find(row=>visible.get(row).classList.contains('m3in-featured'));
     renderRows(undefined,true,current?.id);
-  });
+    if (jump) unansweredToggle.focus({preventScroll:true});
+    if (expand) reviewGroup.scrollIntoView({block:'start'});
+  }
+  const reviewToggle=button('m3in-review-toggle','',showReviews);
+  const unansweredToggle=button('m3in-unanswered','',showReviews);
+  const reviewJump=button('m3in-review-jump','',showReviews);
   reviewToggle.append(reviewCount,icon('M6 9l6 6 6-6'));
-  reviewGroup.append(reviewToggle);
+  reviewGroup.append(reviewToggle,unansweredToggle);
   const postponed=el('details','m3in-postponed');
   postponed.hidden=true;
   const searchBox=el('div','m3in-query');
@@ -2071,7 +2081,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
-    if (ideas && !row.idea?.salesCheck) addTripShortcuts(dialog,row,item);
+    if (ideas && !row.idea?.salesCheck && !row.idea?.backlog && !row.idea?.departureSoon) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -2149,6 +2159,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     dismissPreview();
     pendingQuery='';
     channelFilter.hidden=true;
+    reviewJump.remove();
     searchText.clear();
     duplicates.clear();
     visible.clear();
@@ -2159,7 +2170,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function wipe() {
     stopFeed();
     setPagination();
-    reviewOpen=foldedSearch=false;
+    reviewOpen=foldedSearch=unansweredOnly=false;
     foreground=null;
     journeys.clear();
     pendingDecision?.controller.abort();
@@ -2282,10 +2293,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   };
   const salesChecks={
     checkout:['Проверить, оформлена ли бронь','Турист спрашивал о покупке'],
-    origin:['Сверить город вылета','Турист исключил этот город'],
+    origin:['Сверить город вылета','Варианты не подходят по городу вылета'],
     party:['Сверить состав группы','В расчёте меньше взрослых']
   };
-  function smartReason({reason,at,since,day,longWait,offerAt}) {
+  function smartReason({reason,at,since,day,longWait,offerAt,departureSoon}) {
     if (offerAt) return 'С '+briefTime(offerAt)+' МСК нет ответа на предложение';
     if (reason==='near_departure' || reason==='later_departure') {
       return 'Вылет '+calendarDay(day)+(reason==='near_departure'?' · осталось до 3 недель':' · ждём решения');
@@ -2297,7 +2308,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     if (reason==='holiday_interest') return 'Спрашивали о праздниках · проверить актуальные варианты';
     const labels={overdue:'Просрочено',due:'Срок наступил',soon:'Скоро срок',planned:'В плане',
-      booking:'Готовы бронировать',urgent:'Срочный вопрос',waiting:'Ждёт ответа',incoming:'Новое сообщение',
+      booking:'Готовы бронировать',urgent:departureSoon?'Вылет в ближайшие 3 дня':'Срочный вопрос',
+      waiting:'Ждёт ответа',incoming:'Новое сообщение',
       new_request:'Первый ответ',
       restricted:'Не писать',review:'Нужна проверка',unassigned:'Без менеджера'};
     const task=['overdue','due','soon','planned','restricted'].includes(reason);
@@ -2307,7 +2319,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     const wait=since && !task?(reason==='waiting'?' с ':' · ждёт с ')+briefTime(since)+' МСК':'';
     const deadline=at?(task?' · ':' · срок ')+briefTime(at)+' МСК':'';
-    const now=!task && reason!=='review'?'Сейчас · ':'';
+    const now=!task && reason!=='review' && !departureSoon?'Сейчас · ':'';
     return now+labels[reason]+wait+deadline;
   }
   function ideaFor(row) {
@@ -2324,7 +2336,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (row.idea?.backlog) {
       const stamp=row.recorded || row.idea.since;
       const date=stamp?briefTime(stamp)+' МСК':calendarDay(row.day);
-      return [ideaLabels.review,date || 'На разбор'];
+      return [ideaLabels.review,row.idea.unanswered ? ['Без ответа',date].filter(Boolean).join(' · ') : date || 'На разбор'];
     }
     if (row.idea?.salesCheck) return salesChecks[row.idea.salesCheck];
     if (row.idea?.offerAt) return ['Проверить отправленную подборку',smartReason(row.idea)];
@@ -2808,7 +2820,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const next=target.dataset.view==='ideas';
     if (next!==ideas) {
       ideas=next;
-      reviewOpen=foldedSearch=false;
+      reviewOpen=foldedSearch=unansweredOnly=false;
       title.hidden=ideas;
       cancelOpen();
       cancelHold();
@@ -2887,13 +2899,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Older servers only ranked Dialogues, so preserve the legacy Ideas order there.
     renderDecisions();
     let matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
-    if (q!==prior?.query || selectedChannel!==prior?.channel) foldedSearch=false;
+    if (q!==prior?.query || selectedChannel!==prior?.channel) {
+      foldedSearch=false;
+      if (prior) unansweredOnly=false;
+    }
     const review=ideas ? matches.filter(row=>row.idea?.backlog) : [];
+    // Count only admitted matches on this page. An older server that does
+    // not mark unanswered rows cannot produce a guessed count from previews.
+    const unanswered=review.filter(row=>row.idea.unanswered).length;
+    if (!unanswered) {
+      unansweredOnly=false;
+      if (doc.activeElement===unansweredToggle || doc.activeElement===reviewJump) {
+        (review.length ? reviewToggle : search).focus({preventScroll:true});
+      }
+    }
+    unansweredToggle.hidden=!unanswered;
+    if (unanswered) {
+      unansweredToggle.textContent='Без ответа · '+unanswered;
+      unansweredToggle.setAttribute('aria-pressed',String(unansweredOnly));
+      const local=pagination?.pages>1 ? ' на странице' : '';
+      reviewJump.textContent='На разбор'+local+' · '+review.length+'\nБез ответа · '+unanswered;
+      reviewJump.setAttribute('aria-label','Показать без ответа · '+unanswered+' из '+review.length+' в разделе «На разбор»'+local);
+      if (!pages.contains(reviewJump)) pages.append(reviewJump);
+    } else reviewJump.remove();
     if (review.length) {
       const expanded=q ? !foldedSearch : reviewOpen;
       reviewCount.textContent='На разбор · '+review.length;
-      reviewToggle.setAttribute('aria-expanded',String(expanded));
-      if (!expanded) matches=matches.filter(row=>!row.idea?.backlog);
+      reviewToggle.setAttribute('aria-expanded',String(expanded && !unansweredOnly));
+      if (!expanded || unansweredOnly) matches=matches.filter(row=>!row.idea?.backlog || (expanded && row.idea.unanswered));
     } else {
       if (doc.activeElement===reviewToggle) search.focus({preventScroll:true});
       reviewGroup.remove();
@@ -2928,11 +2961,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (entry===cursor) cursor=cursor.nextSibling;
       else list.insertBefore(entry,cursor);
     }
+    const firstReview=matches.find(row=>row.idea?.backlog);
     for (const [row,item] of next) {
-      if (row===review[0]) insert(reviewGroup);
+      if (row===firstReview) insert(reviewGroup);
       insert(item.parentElement);
     }
-    if (review.length && !next.has(review[0])) insert(reviewGroup);
+    if (review.length && !firstReview) insert(reviewGroup);
     visible=next;
     if (!queuedOpen) showIdea(Math.max(0,matches.findIndex(row=>row.id===featuredId)));
     searchNotice(matches,q,review.length);
@@ -3754,7 +3788,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const browsing=entries.find(([,item],i)=>(i>0 || cardFocus || pagination?.page>1) && item.classList.contains('m3in-featured'));
       const step=active.closest('.m3in-pager')?(active.matches(':last-child')?1:-1):0;
       const numbered=new Set(duplicates);
-      if (moved) reviewOpen=foldedSearch=false;
+      if (moved) reviewOpen=foldedSearch=unansweredOnly=false;
       takePage(view);
       searchText.clear();
       // When a namesake joins or leaves, refresh the accessible button labels too.

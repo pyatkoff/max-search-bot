@@ -73,6 +73,12 @@ Direct itinerary messages can qualify even without a link. The existing package 
 
 Back and Refresh update an already admitted Ideas page in place. Temporary unavailability retains the current page only within the same active session. Revocation and privacy clearing still take precedence. After losing focus or connectivity, an idle Ideas list may fetch fresh data under the same admission. This recovery can retry a temporary read once. It never restores old content or retries a write.
 
+The “Без ответа” filter inside “На разбор” shows outstanding, unrestricted waits on the loaded page and leaves active work visible. A stale turn has no contact shortcut. A manager promise leaves Ideas at seven days overdue and stays in the task system.
+
+A currently unanswered request with an exact departure in the next three Moscow calendar days, including today, precedes internal sales checks. Support, booking instructions and due work retain precedence. Open the conversation before acting. An exact request four to seven days away precedes routine checks within its sales group. An approximate target, an offered alternative or a date alone cannot establish urgency.
+
+An admitted profile with explicitly empty observations can still corroborate a recent dispatch or a delivered sales check through its original source records. Verify the journal version, subject, cutoff, payload and source snapshot for each message used. A missing Ghost marker requires the exact recorded dispatch and matching bot acknowledgement. A conflicting marker invalidates the fallback. No earlier probability, offered price or contact permission transfers through this path. For a city discrepancy from a form, verify the full current questionnaire, future dates and the same different origin on every option.
+
 ### Forecast coverage
 
 The audit and offline evaluator cover all admitted open commercial dialogues, including website leads and questions after handoff. Interactive reads evaluate every potential action before pagination. A forecast alone never triggers an outreach suggestion. Service incidents, restricted contacts and completed sales have separate rules. In a commercial group the manager sees “С учётом прогноза” or “Базовый прогноз”. The amount, probability, profile, evidence and sort key stay on the server. An eligible owner Ghost can refine the action and break a tie. Opening the transcript still checks the full context before allowing display. No provider calls or writes occur during reads.

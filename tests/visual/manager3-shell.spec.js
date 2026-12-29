@@ -3555,6 +3555,93 @@ for (const width of [320,390,430,768,1440]) {
   });
 }
 
+base('Manager3 Ideas unanswered reviews stay visible by count and never offer contact',async({page},testInfo)=>{
+  await page.clock.install();
+  const departure={id:1,display_name:'Олег',channel:'telegram',project_key:'anytour',priority_reason:'recent',
+    next_action:'reply',last_preview_text:'Есть вылет завтра?',fresh_question:true,latest_message_id:20,
+    idea:{action:'prepare_selection',reason:'urgent',ghost:false,departure_soon:true}};
+  const review=(id,name,text,unanswered)=>({...departure,id,display_name:name,last_preview_text:text,
+    channel:id%2?'max':'telegram',next_action:'review',fresh_question:undefined,latest_message_id:undefined,
+    idea:{action:'review',reason:'review',ghost:false,backlog:true,...(unanswered?{unanswered:true}:{})}});
+  const check=review(2,'Анна','Уже купили, спасибо');
+  const pending=[review(3,'Павел','Пока думаем',true),review(4,'Гость','24 декабря',true)];
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:4,deferred_total:0,backlog_total:3,
+    conversations:[departure,check,...pending]};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas});
+  const rows=page.locator('.m3in-row'),jump=page.locator('.m3in-review-jump');
+  const all=page.locator('.m3in-review-toggle'),pendingOnly=page.locator('.m3in-unanswered');
+  await expect(rows).toContainText('Вылет в ближайшие 3 дня');
+  await expect(page.locator('.m3in-first .m3in-start button')).toHaveText(['Открыть переписку']);
+  await expect(jump).toHaveText('На разбор · 3 Без ответа · 2');
+  await expect(all).toHaveText('На разбор · 3');
+  await expect(pendingOnly).toHaveText('Без ответа · 2');
+  await jump.click();
+  await expect(pendingOnly).toBeFocused();
+  await expect(pendingOnly).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.m3in-first')).toContainText('Павел');
+  await expect(rows.locator('strong')).toHaveText(['Олег','Павел','Гость']);
+  await expect(rows.nth(1)).toContainText('Без ответа');
+  await expect(page.locator('.m3in-reply,.m3in-ready,.m3in-decide')).toHaveCount(0);
+  for (const width of [1440,768,430,390,320]) {
+    await page.setViewportSize({width,height:780});
+    await bounded(page);
+    for (const button of [all,jump,pendingOnly]) {
+      expect(await button.evaluate(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1)).toBe(true);
+    }
+    if (width===390) await testInfo.attach('unanswered-390',{body:await page.screenshot(),contentType:'image/png'});
+  }
+  await pendingOnly.press('ArrowDown');
+  await expect(rows.nth(1)).toBeFocused();
+  await all.click();
+  await expect(rows.locator('strong')).toHaveText(['Олег','Анна','Павел','Гость']);
+  await all.click();
+  await expect(rows).toHaveCount(1);
+  await pendingOnly.click();
+  await expect(rows).toHaveCount(3);
+  const search=page.locator('.m3in-search');
+  await search.fill('Анна');
+  await expect(rows.locator('strong')).toHaveText(['Анна']);
+  await expect(jump).toHaveCount(0);
+  await search.fill('');
+  await page.locator('.m3in-channel').selectOption('max');
+  await expect(jump).toHaveText('На разбор · 1 Без ответа · 1');
+  await expect(rows.locator('strong')).toHaveText(['Павел']);
+  await page.locator('.m3in-channel').selectOption('');
+  await jump.click();
+  smartIdeas.conversations=[departure,check];
+  smartIdeas.ideas_total=2;
+  smartIdeas.backlog_total=1;
+  await page.clock.fastForward(5100);
+  await expect(jump).toHaveCount(0);
+  await expect(rows.locator('strong')).toHaveText(['Олег','Анна']);
+  await expect(all).toBeFocused();
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas','ideas']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas counts unanswered reviews only on the current page and jumps past active rows',async({page})=>{
+  await page.clock.install();
+  const conversations=Array.from({length:100},(_,i)=>({id:i+1,display_name:'Гость '+(i+1),
+    channel:'max',project_key:'anytour',priority_reason:'recent',next_action:i<80?'reply':'review',
+    idea:i<80 ? {action:'reply',reason:'incoming',ghost:false}
+      : {action:'review',reason:'review',ghost:false,backlog:true,...(i>=88?{unanswered:true}:{})}}));
+  const smartIdeas={ideas_page:1,ideas_pages:2,ideas_total:120,deferred_total:0,backlog_total:40,
+    has_more:true,conversations};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas});
+  await page.setViewportSize({width:320,height:640});
+  const jump=page.locator('.m3in-review-jump');
+  await expect(jump).toHaveText('На разбор на странице · 20 Без ответа · 12');
+  await expect(page.locator('.m3in-review-toggle')).not.toBeInViewport();
+  await jump.click();
+  await expect(page.locator('.m3in-row')).toHaveCount(92);
+  const first=page.locator('.m3in-row').nth(80);
+  await expect(first).toContainText('Гость 89');
+  await expect(first).toBeInViewport();
+  await bounded(page);
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas sales checks explain what to verify without offering a reply',async({page})=>{
   await page.clock.install();
   const conversations=[
@@ -3575,7 +3662,7 @@ base('Manager3 Ideas sales checks explain what to verify without offering a repl
     await expect(entries.locator('.m3in-action')).toHaveText([
       'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы']);
     await expect(entries.locator('.m3in-date')).toHaveText([
-      'Турист спрашивал о покупке','Турист исключил этот город','В расчёте меньше взрослых']);
+      'Турист спрашивал о покупке','Варианты не подходят по городу вылета','В расчёте меньше взрослых']);
     await expect(entries.locator('.m3in-reply,.m3in-ready,.m3in-decide')).toHaveCount(0);
     await bounded(page);
   }

@@ -8,6 +8,7 @@ require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3InboxPriority.php';
 require_once __DIR__.'/Manager3IdeaObligations.php';
 require_once __DIR__.'/ManagerReplyQueueService.php';
+require_once __DIR__.'/ManagerRequestService.php';
 
 /** Internal ranking inputs only. Never return this map through the Manager3 wire port. */
 final class Manager3IdeaSignals
@@ -75,7 +76,65 @@ final class Manager3IdeaSignals
             }
             elseif (isset($item['evidence'])) $inputs[$id]['evidence']=$item['evidence'];
         }
+        self::formDispatches($pdo,$actor,$role,$pending,$inputs,$work);
         return $inputs;
+    }
+
+    /** A committed dispatch can be recorded without the request-local Ghost
+     * token. Never turn this separate proof into a draft, Sol or deferral ID. */
+    private static function formDispatches(PDO $pdo,?int $actor,string $role,array $pending,array &$inputs,array $work): void
+    {
+        $allowed=[];
+        foreach ($pending as $row) {
+            $id=(int)$row['id'];
+            $i=$inputs[$id] ?? [];
+            if (isset($i['input_id']) || isset($i['idea_preview']) || !empty($i['restricted']) || !empty($i['support'])
+                || !isset($i['input_at'],$i['evidence']['id'],$work[$id]['since'])
+                || $i['input_at']!==($i['evidence']['at'] ?? null) || ($i['evidence']['interest'] ?? null)!==null
+                || !in_array($row['channel'],['telegram','max'],true)) continue;
+            $allowed[$id]=$row;
+        }
+        if (!$allowed) return;
+        $ids=self::slots($allowed);
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $args=array_keys($allowed);
+        if ($role!=='admin') {
+            $open.=' AND (c.manager_id=? OR c.manager_id IS NULL)';
+            $args[]=$actor;
+        }
+        try {
+            $q=$pdo->prepare("SELECT c.id,c.channel,c.manager_id,c.status,c.source_id,c.customer_id,c.customer_channel_id,
+                t.id latest_message_id,SUBSTR(t.text,1,512) body,SUBSTR(t.metadata_json,1,4097) ack,
+                (SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.id<t.id ORDER BY m.id DESC LIMIT 1) previous_id,
+                SUBSTR(e.payload_json,1,4097) dispatch_json
+                FROM conversations c JOIN messages t ON t.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id
+                    ORDER BY l.id DESC LIMIT 1)
+                JOIN conversation_events e ON e.id=(SELECT x.id FROM conversation_events x WHERE x.conversation_id=c.id
+                    AND x.event_type IN ('waiting_manager','ai_resumed','conversation_closed','conversation_reopened')
+                    ORDER BY x.id DESC LIMIT 1)
+                WHERE c.id IN ($ids) AND $open AND t.channel=c.channel AND t.sender_type='ai' AND t.sender_id IS NULL
+                    AND t.direction='outbound' AND e.event_type='waiting_manager' AND e.actor_type='customer'");
+            $q->execute($args);
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=(int)$r['id'];
+                foreach (['channel','manager_id','status','source_id','customer_id','customer_channel_id','latest_message_id'] as $key) {
+                    if ((string)$allowed[$id][$key] !== (string)$r[$key]) continue 2;
+                }
+                $input=$inputs[$id]['evidence']['id'];
+                $ack=json_decode($r['ack'] ?? '',true,32);
+                $at=ConversationRecordClock::read($r['ack']);
+                $sent=ConversationRecordClock::read($r['dispatch_json']);
+                if (!is_array($ack) || array_key_exists('ghost_handoff_ack_for',$ack) || array_key_exists('ghost_bot_reply_for',$ack)
+                    || ($ack['has_buttons'] ?? null)!==true || ($ack['type'] ?? 'message')!=='message'
+                    || !empty($ack['attachments']) || !empty($ack['linked_message']) || !empty($ack['forward_origin'])
+                    || !in_array($r['body'],[ManagerRequestService::onlineMessageText(),ManagerRequestService::outsideHoursMessageText()],true)
+                    || $input!==(int)$r['previous_id'] || !ManagerGhostHandoff::dispatched($r['dispatch_json'],$input)
+                    || $sent!==$work[$id]['since'] || $sent<$inputs[$id]['input_at'] || $at===null || $at<$sent) continue;
+                $inputs[$id]['form_dispatch']=['id'=>$input,'at'=>$at];
+            }
+        } catch (PDOException $unavailable) {
+            // No event proof, no extra signal. Preserve the ordinary pending entry.
+        }
     }
 
     /** A burst ending in one uncaptioned photo can retain a dated commitment.

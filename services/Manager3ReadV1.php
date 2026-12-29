@@ -56,14 +56,15 @@ final class Manager3ReadV1
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
         $idea = self::fields($value, ['action','reason','ghost'],
-            ['at','since','day','profit','baseline','long_wait','backlog','contextual','offer_at','sales_check']);
+            ['at','since','day','profit','baseline','long_wait','backlog','contextual','offer_at','sales_check',
+                'unanswered','departure_soon']);
         if (array_key_exists('sales_check',$idea)) {
             $check=$idea['sales_check'];
             if (!in_array($check,['checkout','party','origin'],true) || $idea['reason']!=='review'
                 || $idea['action']!==($check==='checkout'?'check_booking':'check_offer')
                 || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_sales_check');
         }
-        foreach (['profit','baseline','long_wait','backlog','contextual'] as $flag) {
+        foreach (['profit','baseline','long_wait','backlog','contextual','unanswered','departure_soon'] as $flag) {
             if (array_key_exists($flag, $idea) && $idea[$flag] !== true) {
                 throw new UnexpectedValueException('invalid_manager3_idea_flag');
             }
@@ -71,10 +72,17 @@ final class Manager3ReadV1
         if (isset($idea['contextual']) && (!isset($idea['baseline']) || isset($idea['profit']))) {
             throw new UnexpectedValueException('invalid_manager3_context');
         }
+        if (isset($idea['unanswered']) && !isset($idea['backlog'])) throw new UnexpectedValueException('invalid_manager3_pending');
+        if (isset($idea['departure_soon']) && ($idea['reason']!=='urgent' || $idea['ghost']!==false
+            || !in_array($idea['action'],['prepare_selection','assign'],true))) {
+            throw new UnexpectedValueException('invalid_manager3_departure');
+        }
         if (isset($idea['backlog']) || array_key_exists('offer_at',$idea)) {
             $review = isset($idea['backlog']);
             if ($idea['action']!==($review?'review':'check_offer') || $idea['reason']!=='review'
-                || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_review');
+                || $idea['ghost']!==false || count($idea)!==(isset($idea['unanswered']) ? 5 : 4)) {
+                throw new UnexpectedValueException('invalid_manager3_review');
+            }
         }
         $tripReasons = match ($idea['action']) {
             'reprice' => ['near_departure','later_departure'],
@@ -224,6 +232,13 @@ final class Manager3ReadV1
                     $idea = self::idea($row['idea'] ?? null);
                     if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
+                    }
+                    if (isset($idea['departure_soon'])) {
+                        if ($entry['next_action']!==($idea['action']==='assign' ? 'assign' : 'reply')) {
+                            throw new UnexpectedValueException('invalid_manager3_departure');
+                        }
+                        // Older readers must also require opening the conversation first.
+                        unset($entry['fresh_question'],$entry['latest_message_id']);
                     }
                     if ($idea['reason'] === 'urgent' || isset($idea['at'])
                         || in_array($idea['action'], ['promise','task','assign','review'], true)) {
