@@ -39,10 +39,17 @@ final class TelegramDelivery
                 && ($name!=='all'||$proof['max']===$snapshot['maxRevision']),'telegram_revision');
             $bytes=hook_read(getcwd().'/feed/'.$file,4000000);
             tg279Need(hash('sha256',$bytes)===$proof['template'],'telegram_template');
-            $rendered=HotelOfferFeed::render($bytes,$file,$snapshot,time());
+            $priced=defined('PRICE_ADS_PRICED_ONLY')&&PRICE_ADS_PRICED_ONLY;
+            $rendered=$priced?HotelOfferFeed::routeXml($bytes,$file,$snapshot,time())
+                :HotelOfferFeed::render($bytes,$file,$snapshot,time());
             $proj[$name]=TelegramDeliveryRoutes::projection($rendered,$revision);
             foreach($proj[$name]as $tv=>$entry){
-                tg279Need(($feeds['public'][$file]['tg_'.$tv]??null)===$entry['url']
+                // Only an explicit empty-price row in the complete projection can
+                // authorize withdrawal. An absent public ID alone is never evidence.
+                $id='tg_'.$tv;
+                if($priced)tg279Need($entry['price']===null?!array_key_exists($id,$feeds['public'][$file])
+                    :($feeds['public'][$file][$id]??null)===$entry['url'],'telegram_visibility');
+                tg279Need(($feeds[$priced?'routes':'public'][$file][$id]??null)===$entry['url']
                     && ($feeds['local'][$file]['tg_'.$tv]??null)===($templates===null?$entry['url']:$templates[$tv]),'telegram_route');
             }
         }
