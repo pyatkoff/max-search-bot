@@ -1,0 +1,341 @@
+name: Verify MAX hotel feed import in Direct (read only)
+on:
+  push:
+    branches: [audit/max-1301-read-20261229]
+    paths: [.github/workflows/max-1301-read-20261229.yml]
+permissions:
+  contents: read
+concurrency:
+  group: yandex-access-owner-20261113
+  cancel-in-progress: false
+jobs:
+  read:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == 'e869b47d869b44ac9a48960d922af628c60f5106'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check hotel feed and enabled references
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          READER_SHA256: 99fda963f8bc49179f63d14c32989d42ad9ce9fd5042b939f3b316ac592767a1
+          REPORT_PUBLIC_KEY_B64: LS0tLS1CRUdJTiBQVUJMSUMgS0VZLS0tLS0KTUlJQm9qQU5CZ2txaGtpRzl3MEJBUUVGQUFPQ0FZOEFNSUlCaWdLQ0FZRUFzWWpXdlErSFZSb0RxOXNqaXowdwpxNCtndWpIYlppZkhNTUZKVnpSajhvVFJjSlFwc3orVGk5SWpMZWpIMkltclFLc2RmN21CM1hvckIyYVpYVDZ4CmZKaVV0VzlUVzcrN0d5aXIxZ1VMVXI1NDM3U2xMZEdmL1JyekkzZ1BoZUVvWTRoQXZhTHNnOEFPTTU4MDhXQVcKMjZUVHA5ZFJIL25QaE1GZWtFeUE5TkVWbFhjY2E4eGNEN2w5c1JJNmowd1NVNXVGY0lvZ1praXR5TkhTZTVGWApWTExPL2V6TFFRZ3lFYk8xRFl3MnRwbHB5MVlEVEhpT3I2UnZwYkoxN1VreHE4dElOZkNwbXlhemRIU1pIQ0FvCjBURjNzb0s2aXE4R2ViZC9VUGdERVV6VG9rYjg5OVNBOVNwZllEM0UrejVzWDN6aWVtd1V5cVhHcis0NGM2NG8KNXNSOW5NQmI2bzhqajF6c0toNWNFeCtQMXJrdlZaN0tnRzQwM295QlRBVUdCRlBNYkJOWlY1RW1uUThxS0NxcAowdlVxMWlUcDZJM1RHYVFJNEZKK2tqTkNVVWRHVnRwRG1UUU1ubEdnWGVZT1JRaGJvUHdlQkJWYXFGSUkyaEt5ClZrRFdOMUJiRkRSaFBxRW0yWi82b3ZjTGgwcmk5cXNxYWRUMWQ2bXJWbjB6QWdNQkFBRT0KLS0tLS1FTkQgUFVCTElDIEtFWS0tLS0tCg==
+        run: |
+          set -eu
+          umask 077
+          cat > checkd.py <<'PYREADER'
+          import sys
+          sys.dont_write_bytecode = True
+          import json
+          import math
+          import os
+          import re
+          import signal
+          import subprocess
+          import time
+          import urllib.error
+          import urllib.request
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
+          CLIENT_LOGIN = 'anytour2024tp'
+          MAX_BYTES, TOTAL_SECONDS = 4 * 1024 * 1024, 180
+          RESULT = {'schema_version': 1, 'probe_id': 'max-1301-read-20261229',
+                    'started_at_utc': datetime.now(timezone.utc).isoformat(),
+                    'server_writes': False, 'advertising_writes': False, 'database_opened': False,
+                    'token_exported': False, 'requests': [], 'errors': []}
+
+
+          class Stop(Exception):
+              def __init__(self, code, http=None, api_code=None):
+                  self.info = {'code': code}
+                  if http is not None: self.info['http'] = http
+                  if type(api_code) is int: self.info['api_code'] = api_code
+
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+
+          def load_local_config():
+              """Retain the checked 122e556 loader's directory, origin and dotenv guards."""
+              from dotenv import dotenv_values
+              if Path.cwd() != ROOT or ROOT.resolve() != ROOT:
+                  raise Stop('EXACT_DIRECTORY_REQUIRED')
+              envfile = ROOT / '.env'
+              if envfile.is_symlink() or not envfile.is_file() or envfile.stat().st_size > 65536:
+                  raise Stop('LOCAL_ENV_NOT_CONFIRMED')
+              safe_env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': os.environ.get('HOME', '/'),
+                          'GIT_OPTIONAL_LOCKS': '0', 'GIT_TERMINAL_PROMPT': '0',
+                          'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': '/dev/null'}
+              def git(*args):
+                  process = subprocess.run(['git', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+                      '-c', 'core.hooksPath=/dev/null', '-C', str(ROOT), *args],
+                      capture_output=True, text=True, timeout=10, env=safe_env)
+                  if process.returncode or len(process.stdout) > 4096:
+                      raise Stop('PROJECT_IDENTITY_CHECK_FAILED')
+                  return process.stdout.strip()
+              if git('rev-parse', '--show-toplevel') != str(ROOT):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              if git('config', '--get', 'remote.origin.url') not in (
+                  'git@github.com:pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot.git',
+                  'https://github.com/pyatkoff/yandex-direct-autopilot'):
+                  raise Stop('PROJECT_IDENTITY_MISMATCH')
+              sha = git('rev-parse', 'HEAD')
+              if not re.fullmatch('[0-9a-f]{40}', sha):
+                  raise Stop('INVALID_INSTALLED_REVISION')
+              RESULT['installed_sha'] = sha
+              cfg = dotenv_values(envfile, interpolate=False)
+              def conf(key, default=''):
+                  return os.environ.get(key, cfg.get(key, default))
+              if str(conf('READ_ONLY')).lower() != 'true':
+                  raise Stop('READ_ONLY_NOT_TRUE')
+              if str(conf('YANDEX_DIRECT_SANDBOX', 'false')).lower() not in ('false', '0'):
+                  raise Stop('SANDBOX_ENABLED')
+              token = conf('YANDEX_OAUTH_TOKEN')
+              if not isinstance(token, str) or not token.strip() or re.search(r'\s', token):
+                  raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
+              RESULT['local_config_verified'] = True
+              return token, None, None
+
+
+          SERVICES={
+              'campaigns':'Campaigns','ads':'Ads','adgroups':'AdGroups',
+              'feeds':'Feeds',
+          }
+
+
+
+          def api(token, deadline):
+              opener=urllib.request.build_opener(NoRedirect())
+              def get(service, params):
+                  if service not in SERVICES or len(RESULT['requests'])>=42 or time.monotonic()>=deadline:
+                      raise Stop('READ_BUDGET')
+                  request=urllib.request.Request('https://api.direct.yandex.com/json/v501/'+service,
+                      method='POST',data=json.dumps({'method':'get','params':params}).encode(),
+                      headers={'Authorization':'Bearer '+token,'Client-Login':CLIENT_LOGIN,
+                               'Content-Type':'application/json; charset=utf-8','Accept-Language':'ru'})
+                  receipt={'service':service,'http':None}
+                  RESULT['requests'].append(receipt)
+                  try:
+                      with opener.open(request, timeout=min(15, max(1, deadline-time.monotonic()))) as response:
+                          receipt['http']=response.status
+                          raw=response.read(MAX_BYTES+1)
+                  except urllib.error.HTTPError as err:
+                      receipt['http']=err.code
+                      err.close()
+                      raise Stop('DIRECT_HTTP_REJECTED',receipt['http']) from None
+                  except Exception:
+                      raise Stop('DIRECT_TRANSPORT_FAILED') from None
+                  if len(raw)>MAX_BYTES:
+                      raise Stop('DIRECT_PAGE_TOO_LARGE',receipt['http'])
+                  data=json.loads(raw)
+                  error=data.get('error')
+                  if error:
+                      rejection=Stop('DIRECT_API_REJECTED',receipt['http'],error.get('error_code'))
+                      rejection.info['service']=service
+                      raise rejection
+                  doc=data.get('result')
+                  key=SERVICES[service]
+                  if not isinstance(doc,dict) or not isinstance(doc.get(key),list):
+                      raise Stop('DIRECT_RESULT_INVALID',receipt['http'])
+                  receipt['rows']=len(doc[key])
+                  return doc[key],doc.get('LimitedBy')
+              return get
+
+
+
+
+          def pages(get, service, **params):
+              offset = 0
+              for _ in range(10):
+                  rows, boundary = get(service, {**params, "Page": {"Limit": 1000, "Offset": offset}})
+                  yield from rows
+                  if boundary is None:
+                      return
+                  if type(boundary) is not int or boundary<=offset:
+                      raise Stop('INCOMPLETE_PAGE')
+                  offset=boundary
+              raise Stop('INCOMPLETE_PAGINATION')
+
+          def collect(get):
+              target = "https://app.anytoour.ru/feed/hotel-posts-max.xml"
+              feeds = list(pages(get,"feeds",SelectionCriteria={},FieldNames=["Id","SourceType","Status","UpdatedAt","NumberOfItems"],UrlFeedFieldNames=["Url"]))
+              exact = {}
+              RESULT["total_feeds"] = len(feeds)
+              RESULT["feeds"] = []
+              for row in feeds:
+                  url = (row.get("UrlFeed") or {}).get("Url")
+                  if url == target or row["Id"] == 3978204:
+                      summary = dict(source_exact=(url==target), historic_id=(row["Id"]==3978204),status=row.get("Status"),source_type=row.get("SourceType"),
+                                     updated=row.get("UpdatedAt"),items=row.get("NumberOfItems"))
+                      RESULT["feeds"].append(summary)
+                      exact[row["Id"]] = summary
+              if not exact:
+                  raise Stop("NO_REGISTERED_FEED")
+              enabled = sorted({c["Id"] for c in pages(get,"campaigns",SelectionCriteria={"States":["ON"]},FieldNames=["Id","State"]) if c["State"]=="ON"})
+              if len(enabled)>100:
+                  raise Stop("CAMPAIGN_BOUND")
+              refs={f:{"ads":set(),"groups":set(),"campaigns":set()} for f in exact}
+              for k in range(0,len(enabled),10):
+                  batch={"CampaignIds":enabled[k:k+10]}
+                  ads=pages(get,"ads",SelectionCriteria={**batch,"States":["ON"]},FieldNames=["Id","CampaignId","State","Type"],ShoppingAdFieldNames=["FeedId"],ListingAdFieldNames=["FeedId"])
+                  groups=pages(get,"adgroups",SelectionCriteria=batch,FieldNames=["Id","CampaignId","Type"],DynamicTextFeedAdGroupFieldNames=["FeedId"],SmartAdGroupFieldNames=["FeedId"])
+                  for typ,rows,fields in (("ads",ads,("ShoppingAd","ListingAd")),("groups",groups,("DynamicTextFeedAdGroup","SmartAdGroup"))):
+                      for row in rows:
+                          if row["CampaignId"] not in enabled or (typ=="ads" and row["State"]!="ON"):
+                              raise Stop("SELECTION_MISMATCH")
+                          for field in fields:
+                              f=(row.get(field) or {}).get("FeedId")
+                              if f in refs:
+                                  refs[f][typ].add(row["Id"])
+                                  refs[f]["campaigns"].add(row["CampaignId"])
+              for f,ref in refs.items():
+                  exact[f]["enabled_references"]={k:len(v) for k,v in ref.items()}
+
+          if __name__=="__main__":
+              try:
+                  collect(api(load_local_config()[0],time.monotonic()+TOTAL_SECONDS))
+                  RESULT["status"]="COLLECTED"
+              except Stop as exc:
+                  RESULT["errors"].append(exc.info)
+                  RESULT["status"]="PARTIAL" if RESULT.get("feeds") else "READ_FAILED"
+              except Exception:
+                  RESULT.update(status="READ_FAILED",errors=[{"code":"READER_FAILED"}])
+              RESULT["finished"]=datetime.now(timezone.utc).isoformat()
+              print(json.dumps(RESULT))
+          PYREADER
+          python3 -B - <<'PYRUNNER'
+          """Reuse established SSH credentials and continuity pin; publish ciphertext only."""
+          import base64
+          import hashlib
+          import zlib
+          import json
+          import os
+          import re
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from cryptography.hazmat.primitives import hashes, serialization
+          from cryptography.hazmat.primitives.asymmetric import padding
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+          PIN = 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0'
+
+
+          class SafeStop(Exception):
+              pass
+
+
+          def execute(work):
+              if not all(os.environ.get(k) for k in ('SSH_KEY', 'SSH_HOST', 'SSH_USER')):
+                  raise SafeStop('ESTABLISHED_SSH_SETTINGS_UNAVAILABLE')
+              try:
+                  raw = os.environ['SSH_KEY'].replace('\r', '')
+                  raw = raw.replace('\\n', '\n') if 'PRIVATE KEY' in raw else base64.b64decode(raw).decode()
+                  key = work / 'key'
+                  key.write_text(raw.rstrip() + '\n')
+                  key.chmod(0o600)
+              except Exception:
+                  raise SafeStop('SSH_KEY_FORMAT_INVALID') from None
+              host = os.environ['SSH_HOST']
+              user = os.environ['SSH_USER']
+              if not re.fullmatch(r'[A-Za-z0-9_.:-]+', host) or host.startswith('-') or not re.fullmatch(r'[A-Za-z0-9_-]+', user):
+                  raise SafeStop('SSH_TARGET_INVALID')
+              scan = subprocess.run(['ssh-keyscan', '-T', '10', '-t', 'ed25519,ecdsa,rsa', host],
+                                    capture_output=True, text=True, timeout=35)
+              matches = []
+              for line in scan.stdout.splitlines():
+                  fields = line.split()
+                  if len(fields) < 3 or fields[0].startswith('#'):
+                      continue
+                  try:
+                      fp = 'SHA256:' + base64.b64encode(hashlib.sha256(base64.b64decode(fields[2])).digest()).decode().rstrip('=')
+                  except Exception:
+                      continue
+                  if fp == PIN:
+                      matches.append(line)
+              if not matches:
+                  raise SafeStop('HOST_CONTINUITY_PIN_MISMATCH_STOP')
+              known = work / 'known_hosts'
+              known.write_text('\n'.join(matches) + '\n')
+              reader = Path('checkd.py').read_bytes()
+              if hashlib.sha256(reader).hexdigest() != os.environ['READER_SHA256']:
+                  raise SafeStop('REVIEWED_READER_CHANGED')
+              compile(reader, 'fixed-yandex-access-reader', 'exec')
+              options = ['-i', str(key), '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes',
+                         '-o', 'StrictHostKeyChecking=yes', '-o', 'UserKnownHostsFile=' + str(known),
+                         '-o', 'GlobalKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=15',
+                         '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=2']
+              remote = 'cd /var/www/anytoour/data/www/d.anytoour.ru && .venv/bin/python -I -B -'
+              with (work / 'report.json').open('wb') as output, (work / 'error').open('wb') as error:
+                  try:
+                      process = subprocess.run(['ssh', *options, user + '@' + host, remote], input=reader,
+                                               stdout=output, stderr=error, timeout=280)
+                  except subprocess.TimeoutExpired:
+                      raise SafeStop('SSH_EXECUTION_TIMEOUT') from None
+              if process.returncode:
+                  detail = (work / 'error').read_text(errors='replace')[:8000]
+                  if 'No such file or directory' in detail or "can't cd" in detail:
+                      raise SafeStop('REMOTE_DIRECTORY_OR_VENV_MISSING')
+                  if 'Permission denied' in detail:
+                      raise SafeStop('SSH_AUTHENTICATION_OR_PERMISSION_FAILED')
+                  if 'Host key verification failed' in detail:
+                      raise SafeStop('HOST_VERIFICATION_FAILED')
+                  raise SafeStop('SSH_EXECUTION_FAILED')
+              path = work / 'report.json'
+              if path.stat().st_size > 4_000_000:
+                  raise SafeStop('REPORT_SIZE_BOUND')
+              report = json.loads(path.read_bytes())
+              if report.get('probe_id') != 'max-1301-read-20261229':
+                  raise SafeStop('REPORT_SCOPE_MISMATCH')
+              if any(report.get(k) is not False for k in ('server_writes', 'advertising_writes', 'database_opened', 'token_exported')):
+                  raise SafeStop('REPORT_SAFETY_FLAGS_INVALID')
+              return report
+
+
+          def main():
+              os.umask(0o077)
+              with tempfile.TemporaryDirectory(prefix='yandex-access-', dir=os.environ['RUNNER_TEMP']) as temp:
+                  try:
+                      report = execute(Path(temp))
+                  except SafeStop as error:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': str(error)}
+                  except Exception:
+                      report = {'status': 'TRANSPORT_OR_REPORT_FAILED', 'error_code': 'RUNNER_FAILED'}
+                  public = serialization.load_pem_public_key(base64.b64decode(os.environ['REPORT_PUBLIC_KEY_B64']))
+                  data = json.dumps(report, ensure_ascii=False, allow_nan=False).encode()
+                  key, nonce = AESGCM.generate_key(bit_length=256), os.urandom(12)
+                  aad = ('max-1301-read-20261229-' + os.environ['GITHUB_SHA']).encode()
+                  wrapped = public.encrypt(key, padding.OAEP(mgf=padding.MGF1(hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+                  enc = AESGCM(key).encrypt(nonce, zlib.compress(data), aad)
+                  b64 = lambda value: base64.b64encode(value).decode()
+                  envelope = {'schema': 1, 'workflow_sha': os.environ['GITHUB_SHA'], 'aad': b64(aad),
+                              'encoding': 'zlib+json', 'nonce': b64(nonce), 'wrapped_key': b64(wrapped), 'ciphertext': b64(enc)}
+                  output = Path('encrypted-yandex-access')
+                  output.mkdir(exist_ok=True)
+                  (output / 'yandex-access.enc.json').write_text(json.dumps(envelope))
+                  state = report.get('status')
+                  print('READ_RESULT=' + (state if state in ('COLLECTED', 'PARTIAL', 'READ_FAILED', 'TRANSPORT_OR_REPORT_FAILED') else 'UNKNOWN'))
+                  armored = b64(json.dumps(envelope, separators=(',', ':')).encode())
+                  print('ENVELOPE_SHA256=' + hashlib.sha256(armored.encode()).hexdigest())
+                  for at in range(0, len(armored), 500):
+                      print('ENCRYPTED_REPORT_CHUNK=' + armored[at:at + 500])
+                  print('ENCRYPTED_REPORT_READY')
+
+
+          if __name__ == '__main__':
+              main()
+          PYRUNNER
+      - name: Retain ciphertext only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: max-1301-read-20261229
+          path: encrypted-yandex-access/*.enc.json
+          retention-days: 3
+          if-no-files-found: error
+
