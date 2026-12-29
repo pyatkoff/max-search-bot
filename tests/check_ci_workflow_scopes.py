@@ -23,7 +23,10 @@ def check(condition, message):
 
 def gate_passes(job, env, step_name=None):
     step = next(s for s in job['steps'] if s.get('name') == step_name) if step_name else job['steps'][-1]
-    return subprocess.run(['bash', '-e', '-c', step['run']], env={**os.environ, 'HOTEL_PROOF':'false', 'HOTEL_RESULT':'skipped', **env}, capture_output=True).returncode == 0
+    defaults = {'HOTEL_PROOF':'false', 'HOTEL_RESULT':'skipped'}
+    if job is regression['regression']:
+        defaults.update(PRICE_PREFLIGHT_RESULT='success', PRICE_PREFLIGHT_EVENT='pull_request')
+    return subprocess.run(['bash', '-e', '-c', step['run']], env={**os.environ, **defaults, **env}, capture_output=True).returncode == 0
 
 # Required regression owns PR policy validation. Known companions omit only
 # the identical selftest prelude, never their selector or native checks.
@@ -45,7 +48,7 @@ for filename in ['regression-tests.yml', 'workspace-sound.yml', 'channel-post-co
     check(concurrency.get('cancel-in-progress') == "${{ github.event_name == 'pull_request' }}", 'only superseded PRs may be cancelled: ' + filename)
     check(concurrency.get('group') == "ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}-{1}', github.run_id, github.run_attempt) }}", 'PR/workflow isolation and unique manual runs required: ' + filename)
 
-check(set(regression['regression']['needs']) == {'change-scope','inventory','php-syntax','required','prepared-mysql','appleservice39-mysql','hotel-catalogue','oauth'}, 'regression must await all branches')
+check(set(regression['regression']['needs']) == {'change-scope','inventory','php-syntax','required','prepared-mysql','appleservice39-mysql','hotel-catalogue','oauth','price-preflight'}, 'regression must await all branches')
 # Source-result aggregation and mutable release admission are separate steps.
 # Exercise every old truth-table case below against the source gate, while the
 # existing Node policy suite executes admission/failure behavior with API fixtures.
@@ -59,6 +62,15 @@ check(aggregate['steps'].index(source_gate) < aggregate['steps'].index(admission
 check(admission.get('if') == "github.event_name == 'pull_request'", 'every PR needs release admission; manual validation cannot merge')
 check(admission.get('run') == 'node tools/release_priority.js' and not admission.get('continue-on-error', False), 'canonical admission executes and fails closed')
 check(not aggregate.get('continue-on-error', False), 'aggregate cannot hide admission refusal')
+price_gate = regression['price-preflight']
+check(price_gate == {
+    'if': "github.event_name == 'pull_request'",
+    'permissions': {'contents': 'read'},
+    'uses': 'pyatkoff/poisk-turov-test/.github/workflows/price-publishing-preflight.yml@184eb5a0a1d44e3deb5f0d6c2e04a5c4cffda867',
+}, 'PRICE preflight must use the independent exact revision, read-only and PR-only')
+check(source_gate['env']['PRICE_PREFLIGHT_RESULT'] == '${{ needs.price-preflight.result }}'
+      and source_gate['env']['PRICE_PREFLIGHT_EVENT'] == '${{ github.event_name }}',
+      'aggregate must consume the actual PRICE job and event')
 check(aggregate.get('permissions') == {'contents': 'read', 'pull-requests': 'read'}, 'release admission cannot mutate GitHub state')
 check(admission.get('env', {}).get('GITHUB_TOKEN') == '${{ secrets.GITHUB_TOKEN }}', 'admission uses only the built-in read capability')
 checkout = next(s for s in aggregate['steps'] if s.get('uses') == 'actions/checkout@v4')
@@ -359,6 +371,16 @@ style_valid = dict(CI_MODE='tour-selection',BACKEND_PROFILE='selection-style',
     SCOPE_RESULT='success',INVENTORY_RESULT='success',SYNTAX_RESULT='success',
     REQUIRED_RESULT='success',PREPARED_MYSQL_RESULT='skipped',APPLESERVICE39_MYSQL_RESULT='skipped',OAUTH_RESULT='skipped')
 check(gate_passes(aggregate,style_valid,'Require every gate'),'audited styling baseline passes')
+# Exercise the exact shell gate, preserving every old profile's truth table.
+for event, result in itertools.product(
+        ['pull_request','workflow_dispatch','push','', 'unknown'],
+        ['success','failure','cancelled','skipped','', 'unknown']):
+    expected = (event == 'pull_request' and result == 'success') or (
+        event == 'workflow_dispatch' and result == 'skipped')
+    check(gate_passes(aggregate,{**style_valid,'PRICE_PREFLIGHT_EVENT':event,
+          'PRICE_PREFLIGHT_RESULT':result},'Require every gate') == expected,
+          'PRICE gate accepted wrong event/result: '+event+'/'+result)
+
 for field in ['SCOPE_RESULT','INVENTORY_RESULT','SYNTAX_RESULT','REQUIRED_RESULT','PREPARED_MYSQL_RESULT','APPLESERVICE39_MYSQL_RESULT','OAUTH_RESULT']:
     for value in ['success','failure','skipped','cancelled','timed_out','']:
         check(gate_passes(aggregate,{**style_valid,field:value},'Require every gate') == (value == style_valid[field]),
