@@ -279,7 +279,7 @@ final class Manager3ForecastValidation
 
     /** Earliest possible Moscow midnight and latest possible resolution. Date-only wins must
      * fit entirely within a forecast horizon. A conflicting, repeated or undated result is unknown. */
-    private static function resultWindow(array $r,int $now): ?array
+    public static function resultWindow(array $r,int $now): ?array
     {
         if (!$r['lead_outcome_manager_id'] || $r['repeated_event'] || $r['repeated_binding']) return null;
         if ($r['binding_id'] && (!$r['scope_json']

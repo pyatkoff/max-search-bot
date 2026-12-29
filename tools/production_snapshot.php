@@ -320,6 +320,10 @@ try{
                 require_once $baseDir.'/services/Manager3FeedHealth.php';
                 $feed=Manager3FeedHealth::snapshot(static function(string $probe) use ($pdo,$firstReplyIds,$baseDir): array {
                     if ($probe==='inventory') return Manager3FeedHealth::collect($pdo,$firstReplyIds);
+                    if ($probe==='observations') {
+                        require_once $baseDir.'/services/Manager3DialogueObservations.php';
+                        return Manager3DialogueObservations::report($pdo,time());
+                    }
                     require_once $baseDir.'/services/Manager3ForecastValidation.php';
                     return Manager3ForecastValidation::$probe($pdo,time());
                 });

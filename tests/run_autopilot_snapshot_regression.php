@@ -44,7 +44,7 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'recent14_open'=>48,'recent14_eligible'=>45,'recent14_forecasted'=>45,
     'recent14_individual'=>42,'recent14_behavioural'=>10,'recent14_general'=>3,
     'recent14_missing'=>0,'recent14_valued'=>12,'recent14_departures'=>17,
-    'recent14_compared'=>6,'recent14_customers'=>40,'recent14_customer_individual'=>37,
+    'recent14_compared'=>2,'recent14_customers'=>40,'recent14_customer_individual'=>37,
     'recent14_answered'=>35,'recent14_answered_individual'=>34,'recent14_pending'=>10,
     'recent14_pending_individual'=>8,'unknown_activity_clock'=>2,
     'recent14_general_no_input'=>1,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
@@ -52,6 +52,10 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'all_individual'=>76,'all_general'=>27,'all_behavioural'=>13,'all_history_only'=>4,
     'all_general_no_input'=>8,'all_general_clock'=>3,'all_general_blocked'=>4,
     'all_general_receipt'=>4,'all_general_profile'=>5,'all_general_other'=>3,
+    'offers_total'=>10,'offers_compared'=>2,'offers_no_options'=>1,'offers_no_request'=>1,
+    'offers_changed'=>1,'offers_expired'=>2,'offers_unverified'=>3,'offer_scan_failed'=>0,
+    'recent14_offers_detected'=>8,'top_offers_detected'=>2,'offers_prior_only'=>3,
+    'recent14_prior_only'=>2,'offers_date_changed'=>1,
     'crm_total'=>125,'crm_total_sales'=>22,'crm_closed'=>100,'crm_sales'=>21,'crm_priced_sales'=>19,
     'crm_bound'=>55,'crm_bound_sales'=>16,'crm_forecasted'=>45,'crm_matched'=>38,
     'crm_matched_sales'=>12,'crm_amount_pairs'=>37,'crm_limited'=>1,
@@ -63,7 +67,11 @@ foreach (['closed'=>[20,6],'dated'=>[17,5],'v3'=>[9,2],'v3_strong'=>[3,1],
     $feed['dialogue_'.$key]=$total;
     $feed['dialogue_'.$key.'_sales']=$sales;
 }
+$feed+=['observations_total'=>35,'observations_individual'=>30,'observations_matched'=>9,
+    'observations_sales'=>3,'observations_priced'=>2,'observations_compared'=>15,
+    'observations_compared_matched'=>4,'observations_compared_sales'=>1];
 $extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE'],
+    'offer_id'=>3031,'observation_id'=>9031,'observation_text'=>'PRIVATE FEED',
     'dialogue_amount'=>924000,'dialogue_ids'=>[112233],'dialogue_note'=>'PRIVATE FEED EVIDENCE',
     'crm_sale_amount'=>873000,'crm_customer_id'=>334455,'crm_notes'=>'PRIVATE FEED OUTCOME'];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
@@ -151,7 +159,22 @@ $unsafe=$fresh;
 $unsafe['checks']['inventory'][0]='PRIVATE FEED OPERATOR';
 $invalid=$valid;
 $invalid['checks']['inventory'][0]='invalid';
+$oldChecks=$valid;
+unset($oldChecks['checks']['observations']);
+$oldChecks=array_diff_key($oldChecks,array_flip(['observations_total','observations_individual',
+    'observations_matched','observations_sales','observations_priced','observations_compared',
+    'observations_compared_matched','observations_compared_sales']));
+$noObservations=$oldChecks;
+$noObservations['checks']['observations']=['invalid',$valid['checks']['observations'][1]??0];
 $cases=[
+    ['previous snapshot remains readable',$oldChecks,$oldChecks],
+    ['sales cannot exceed matched observations',['observations_sales'=>10]+$fresh,$noObservations],
+    ['offer sales cannot exceed measured outcomes',['observations_compared_sales'=>6]+$fresh,$noObservations],
+    ['private recording error cannot hide inventory',['observations_total'=>'PRIVATE FEED']+$fresh,$noObservations],
+    ['inconsistent offer denominator',['offers_total'=>9]+$feed,$failedFeed],
+    ['historical fit never double counts a current match',['offers_prior_only'=>9]+$feed,$failedFeed],
+    ['missing offer exclusion',array_diff_key($feed,['offers_changed'=>1]),$failedFeed],
+    ['private offer metadata',['offers_no_request'=>[32]]+$feed,$failedFeed],
     ['new independent snapshot',$fresh+$extra,$valid],
     ['time limit survives both sanitizers',$limited+$extra+$coverage,$frozen],
     ['damaged inventory cannot invent measurements',['open'=>-1]+$fresh,$failedFeed+['checks'=>$invalid['checks']]+$outcomes],

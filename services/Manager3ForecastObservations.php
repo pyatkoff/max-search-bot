@@ -57,11 +57,30 @@ final class Manager3ForecastObservations
 
     public static function capture(PDO $pdo, int $now): int
     {
+        return self::scan($pdo,$now,false);
+    }
+
+    /** Scheduled work is limited to one page, even when every row is stale. */
+    public static function captureNext(PDO $pdo,int $now): int
+    {
+        return self::scan($pdo,$now,true);
+    }
+
+    private static function scan(PDO $pdo,int $now,bool $single): int
+    {
         if (PHP_SAPI !== 'cli' || $pdo->inTransaction() || $now < 1) throw new LogicException('forecast_capture_unavailable');
         $policy = self::accessSql($pdo);
-        $count = $cursor = 0;
-        while ($rows = self::page($pdo,$cursor,$now,$policy)) {
+        $count = $cursor = $next = 0;
+        if ($single) {
+            $start=$pdo->query('SELECT last_id FROM manager3_dialogue_observation_cursor WHERE id=2')->fetchColumn();
+            if ($start===false) throw new LogicException('forecast_capture_unavailable');
+            $cursor=(int)$start;
+        }
+        $visited=false;
+        while ((!$single || !$visited) && ($rows = self::page($pdo,$cursor,$now,$policy))) {
+            $visited=true;
             $cursor = (int)array_key_last($rows);
+            if ($single && count($rows)===self::PAGE) $next=$cursor;
             $signals = Manager3IdeaSignals::forForecast($pdo,array_values($rows));
             $forecasts = Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now);
             if (!$forecasts) continue;
@@ -97,6 +116,10 @@ final class Manager3ForecastObservations
                 if ($pdo->inTransaction()) $pdo->rollBack();
                 throw $e;
             }
+        }
+        if ($single && $next!==(int)$start) {
+            $pdo->prepare('UPDATE manager3_dialogue_observation_cursor SET last_id=? WHERE id=2 AND last_id=?')
+                ->execute([$next,$start]);
         }
         return $count;
     }

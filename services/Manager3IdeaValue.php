@@ -176,6 +176,7 @@ final class Manager3IdeaValue
                     if (in_array($package['sales_check'],['origin','party'],true)) $out[$id]['fit']='mismatch';
                 }
                 if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
+                if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null);
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
                 if ($gaps!==null) {
@@ -197,6 +198,67 @@ final class Manager3IdeaValue
             }
         }
         return $out;
+    }
+
+    /** One decision per dialogue. The current verified review takes precedence.
+     * A historical delivery never supplies a price, deadline, task or receipt.
+     * Only the private inventory needs the reason a comparison was unavailable.
+     */
+    private static function attachOffers(PDO $pdo,array $current,array $inputs,array &$out,int $now,bool $audit): void
+    {
+        $check=[];
+        foreach ($current as $id=>$item) {
+            if (!isset($out[$id]) || $item['excluded']
+                || in_array($out[$id]['fit'] ?? null,['match','partial','mismatch'],true)) continue;
+            if (($inputs[$id] ?? null)===[]) $item['new_handoff']=true;
+            $check[$id]=$item;
+        }
+        if (!$check) return;
+        require_once __DIR__.'/Manager3OfferHistory.php';
+        try {
+            $history=Manager3OfferHistory::read($pdo,$check,$now);
+        } catch (Throwable $unavailable) {
+            // An optional sales check must never take down the reply queue
+            // or imply that no offers exist when the reader failed.
+            if ($audit) foreach ($check as $id=>$_) $out[$id]['offer_status']='unavailable';
+            return;
+        }
+        foreach ($history as $id=>$record) {
+            if (!isset($check[$id]) || $record['latest_id']!==(int)$check[$id]['latest_message_id']) continue;
+            if ($record['status']!=='compared') {
+                if ($audit) {
+                    $out[$id]['offer_status']=$record['status'];
+                    if (isset($record['sent_fit'])) $out[$id]['sent_fit']=$record['sent_fit'];
+                    if (($record['gap'] ?? null)==='date') $out[$id]['offer_date_changed']=true;
+                }
+                continue;
+            }
+            $fit=$record['fit'];
+            $out[$id]['fit']=$fit;
+            if (!$record['fresh']) $out[$id]['historical_fit']=true;
+            $item=$check[$id];
+            // A fresh answer may amend suitability, but a change of topic,
+            // a refusal or a pause cannot revive the sales opportunity.
+            if (!$record['fresh'] || !empty($item['new_handoff']) || isset($inputs[$id]['idea_preview'])
+                || in_array($item['context']['interest'] ?? null,['decline','pause','price','ping','courtesy'],true)
+                || !empty($out[$id]['aged']) || isset($out[$id]['sales_check'])) continue;
+            $f=$out[$id];
+            $p=$f['probability'];
+            $odds=self::fitFactor($fit);
+            $p=round($odds*$p/(1-$p+$odds*$p),6);
+            if (($item['context']['age'] ?? 0)>=7*86400) $p=min($p,$f['probability']);
+            if ($p===$f['probability']) continue;
+            $out[$id]=self::estimate($p,$f['source'],$f['base_rub'])+$f;
+            unset($out[$id]['history_only'],$out[$id]['behavioural']);
+            if ($f['source']==='baseline') $out[$id]['contextual']=true;
+        }
+    }
+
+    private static function fitFactor(string $fit): float
+    {
+        return match ($fit) {
+            'match'=>1.25, 'partial'=>0.80, 'mismatch'=>0.50, default=>1.0,
+        };
     }
 
     private static function fallback(array $input): ?array
@@ -320,9 +382,7 @@ final class Manager3IdeaValue
             if (isset($option['fit'])) {
                 $amount=min($amount,$trip['budget'] ?? $amount);
                 $extra['fit']=$option['fit'];
-                $odds*=match ($option['fit']) {
-                    'match'=>1.25, 'partial'=>0.80, 'mismatch'=>0.50, default=>1.0,
-                };
+                $odds*=self::fitFactor($option['fit']);
             }
         } elseif ($provisional && $current && isset($trip['budget'])) {
             $amount=$trip['budget'];

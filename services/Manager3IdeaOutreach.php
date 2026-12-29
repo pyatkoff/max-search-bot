@@ -246,6 +246,14 @@ final class Manager3IdeaOutreach
         return $copy===$options;
     }
 
+    /** Private comparison of a verified historical message. Use the date of
+     * sending so an expired option cannot shift the order of the selection. */
+    public static function comparisonOptions(string $body,int $sent): array
+    {
+        if (preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) return [];
+        return self::options($body,$sent,$sent) ?: self::inclusiveQuote($body,$sent,$sent);
+    }
+
     /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */
     private static function options(string $body,int $sent,int $now,bool $included=false,?int $expected=null): array
     {

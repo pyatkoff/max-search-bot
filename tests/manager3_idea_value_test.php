@@ -149,11 +149,11 @@ valueCheck(count($all)===100 && $pdo->calls===$count && $count<=3 && count(array
 valueCheck($all[10]===1750 && $all[11]===8333 && $all[12]===833 && $all[13]===8300,
     'stored percentage, cap and provisional price take precedence over Sol');
 $current = $forecast($rows,$inputs);
-valueCheck($pdo->calls===$count && count($current)===100
+valueCheck($pdo->calls===$count+1 && count($current)===100
     && $current[10]===($expected(0.083333,'saved',21000)+['priced'=>true])
     && $current[11]===($expected(0.083333,'saved',100000)+['priced'=>true])
     && $current[12]===$expected(0.083333,'saved') && $current[13]===$expected(0.83,'sol'),
-    'batch size does not change read count and all saved estimates expose their original horizon');
+    'one batched offer scan and all saved estimates expose their original horizon');
 valueCheck($forecast($one,$inputs,$now+2592000)===[10=>$neutral] && $forecast($one,$inputs,$now-1)===[10=>$neutral],
     'future and expired profiles cannot price a new opportunity');
 valueCheck($read($one,$inputs,$now+2592000)===[] && $read($one,$inputs,$now-1)===[], 'expired and future estimates rejected');
@@ -253,8 +253,8 @@ $pdo->exec("UPDATE conversations SET lead_stage_key='new' WHERE id=13");
 $turn = $forTurn($question);
 $answeredRow = [array_replace($rows[13],['latest_message_id'=>131])];
 $pdo->exec("INSERT INTO messages VALUES(131,13,'outbound','manager','Отправил варианты','max','{}')");
-valueCheck($forecast($answeredRow,$turn)===[13=>$requestEstimate] && $pdo->calls===1,
-    'an answered request can influence a baseline with no new query');
+valueCheck($forecast($answeredRow,$turn)===[13=>$requestEstimate] && $pdo->calls===2,
+    'an answered request plus one independent historical selection scan');
 $estimatePackage=static fn(array $package)=>Manager3IdeaValue::forecasts($pdo,$answeredRow,$turn,$now+86400,
     $settled,[13=>$package+['id'=>131,'at'=>$now,'rub'=>210000]]);
 valueCheck($estimatePackage([])===[13=>$expected($priors['concrete_request'],'baseline',14700)+['contextual'=>true,'priced'=>true]]
@@ -569,7 +569,7 @@ foreach (range(201,399) as $cid) {
 }
 $batchResult=$forecast($batchRows,$batchSignals,$later);
 valueCheck(count(array_filter($batchResult,static fn($v)=>$v===$untracked))===200
-    && $nativeCalls===2 && $pdo->calls===$nativeCalls,'native questionnaire lookup is batched, never one query per chat');
+    && $nativeCalls===3 && $pdo->calls===$nativeCalls,'native questionnaire and offer scans are batched, never one query per chat');
 $pdo->exec('ROLLBACK TO native_form; RELEASE native_form');
 $pdo->exec('ROLLBACK TO pending_form; RELEASE pending_form');
 

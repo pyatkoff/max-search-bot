@@ -45,6 +45,15 @@ try {
     foreach (['ManagerPreparationHealth','DiagnosticLogger','ManagerGhostTriggerLatency'] as $name) copy(dirname(__DIR__).'/services/'.$name.'.php',$app.'/services/'.$name.'.php');
     foreach (['ManagerDraftPilotCollector','ManagerPreparedReplyService','ManagerPreparationMcpService','ManagerGhostWarmup'] as $name) file_put_contents($app.'/services/'.$name.'.php','<?php');
     file_put_contents($app.'/services/ManagerAutomaticDraftService.php',"<?php\nrequire_once __DIR__.'/ManagerGhostTriggerLatency.php';\n");
+    file_put_contents($app.'/services/Manager3DialogueObservations.php', <<<'PHP'
+<?php
+final class Manager3DialogueObservations {
+    public static function capture($pdo,int $now):int {
+        file_put_contents(dirname(__DIR__).'/forecast-ticks','1',FILE_APPEND);
+        throw new RuntimeException('PRIVATE FORECAST STORAGE UNAVAILABLE');
+    }
+}
+PHP);
     $fixture= <<<'PHP'
 <?php
 $mode=$argv[0]; // mode is supplied by an isolated fixture file, never a production option.
@@ -141,6 +150,8 @@ PHP;
         if (in_array($mode,['collectionfail','enqueuefail'],true)) healthCheck('real CLI distinguishes '.$mode,($row['stage']??null)===($mode==='enqueuefail'?'enqueue':'collection'));
         if ($mode==='authfail') healthCheck('unknown authority is not a healthy disconnected reply worker',($row['stage']??null)==='subscription');
         if ($mode==='native') healthCheck('AnyTour generates in background without a subscription', (json_decode(implode('',$out),true)['provider_calls']??null)===1);
+        healthCheck('only successful native background work captures forecasts '.$mode,
+            $mode==='ok' ? !is_file($app.'/forecast-ticks') : @file_get_contents($app.'/forecast-ticks')==='1');
         if(in_array($mode,['ok','native'],true))healthCheck('only native tick attempts optional history sweep '.$mode,
             is_file($app.'/swept')===($mode==='native'));
         if ($mode==='fail') healthCheck('real CLI catches configuration failure at bootstrap',($row['stage']??null)==='bootstrap');
