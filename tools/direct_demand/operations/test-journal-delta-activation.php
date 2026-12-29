@@ -5,8 +5,8 @@ require __DIR__.'/monitor-price-journal-delta-tail.php';
 function hook_need(bool $ok,string $why):void{monitor_price_require($ok,$why);}
 function hook_measure(array &$out,string $stage,callable $fn):mixed{return $fn();}
 $driver=file_get_contents(__DIR__.'/monitor-price-after-collection.php');$start=strpos($driver,'function hook_append(');$end=strpos($driver,'function hook_get(',$start);eval(substr($driver,$start,$end-$start));
-$old='c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10';$new=hash_file('sha256',$argv[1]);
-jdNeed($new==='37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0');
+$old='37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0';$new=hash_file('sha256',$argv[1]);
+jdNeed($new==='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447');
 $ready=substr($driver,strpos($driver,'function hook_ready_cli('),strpos($driver,"if(in_array(\$argv[1]",strpos($driver,'function hook_ready_cli('))-strpos($driver,'function hook_ready_cli('));
 jdNeed(substr_count($driver,'MonitorJournalWriter::enableCompact($lock);')===1&&str_contains($ready,'MonitorJournalWriter::enableCompact($lock);')&&!str_contains($ready,"\$out['channel_delivery']['telegram']['held']"));
 $d=sys_get_temp_dir().'/compact-revert-'.bin2hex(random_bytes(6));jdNeed(mkdir($d,0700));$path=$d.'/journal.jsonl';

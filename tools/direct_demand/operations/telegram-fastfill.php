@@ -355,6 +355,72 @@ function tg279Current(array $spec, array $row, ?array $prior=null): array
         'photo'=>$public['photo'],'media'=>$snap['attachments'][0]['file_unique_id']];
 }
 
+/** An old CID10 receipt may lack a journal timestamp; use only the exact
+ * registered prior provider snapshot. For CID6 preserve the verified clock. */
+function tg279ReadyPriorAt(array $spec,array $row,array $prior):?int
+{
+    try{
+        $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+        $edit=$snap['raw_body']['edit_date']??null;
+        if($spec['cid']===6){
+            if(!is_int($prior['at']??null)||$prior['at']<=0)return null;
+            return max(intdiv($prior['at'],1000),is_int($edit)&&$edit>0?$edit:0);
+        }
+        if($spec['cid']!==10||!is_int($edit)||$edit<=0)return null;
+        if(isset($prior['verified_at'])&&!is_int($prior['verified_at']))return null;
+        return max($edit,$prior['verified_at']??0);
+    }catch(Throwable $e){return null;}
+}
+/** Check an internally admitted READY decision against the already validated
+ * exact public/registry prior. This is not a provider permit; run() must check
+ * the signed pass, pinned selection and latest revision again before intent. */
+function tg279ReadyOrder(array $spec,array $row,array $price,array $prior,array $current):bool
+{
+    try{
+        $proof=$row['ready_decision_order']??null;$receipt=$proof['receipt']??null;
+        $sha=static fn($x)=>is_string($x)&&preg_match('/\A[a-f0-9]{64}\z/D',$x)===1;
+        if(!is_array($proof)||!is_array($receipt)||($receipt['kind']??null)!=='ready-generation-v2'
+            ||($receipt['schema']??null)!==1||!$sha($receipt['receipt_sha256']??null)
+            ||!$sha($receipt['generation']??null)||!$sha($receipt['scope_sha256']??null)
+            ||!$sha($receipt['record_marks_sha256']??null)||!$sha($proof['revision']??null))return false;
+        $digest=$receipt['receipt_sha256'];unset($receipt['receipt_sha256']);
+        if(!hash_equals($digest,hash('sha256',json_encode($receipt,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES))))return false;
+        $start=strtotime($receipt['started_at']??'');$now=$row['now'];
+        if(!is_int($start)||gmdate('c',$start)!==$receipt['started_at']||!is_int($now)
+            ||!is_int($receipt['source_epoch']??null)||!is_int($receipt['deadline']??null)||!is_int($receipt['admit_until']??null)
+            ||$receipt['source_epoch']>$start||$receipt['source_epoch']<=$now-900||$start>$now
+            ||$now>=$receipt['admit_until']||$receipt['admit_until']!==$receipt['deadline']-60
+            ||$receipt['deadline']>$receipt['source_epoch']+900)return false;
+        $cid=$spec['cid'];$pub=(int)$row['publication_id'];$version=(int)$row['version_id'];
+        if(!in_array($cid,[6,10],true)||$pub<1||$version<1||($prior['state']??null)!==($cid===6?'verified':'confirmed')
+            ||($prior['tv']??null)!==$spec['tv']||($prior['mid']??null)!==$spec['mid']||($prior['publication_id']??null)!==$pub
+            ||($prior[$cid===6?'new_version':'version_id']??null)!==$version
+            ||($cid===6&&(($prior['url']??null)!==$spec['url']||($prior['platform']??null)!=='telegram'))
+            ||!$sha($prior['record_id']??null)||!$sha($prior['terms_sha256']??null)||!$sha($prior['source_hash']??null)
+            ||($current['source_hash']??null)!==$prior['source_hash']||($current['version_id']??null)!==$version
+            ||$prior['record_id']===$price['record_id']||($proof['prior']??null)!==tg279Hash($prior)
+            ||($proof['record']??null)!==$price['record_id']||($proof['terms']??null)!==hash('sha256',$price['block'])
+            ||($proof['url']??null)!==$spec['url']||($proof['publication']??null)!==$pub||($proof['version']??null)!==$version
+            ||($proof['row']??null)!==tg279Hash([$row['snapshot_json'],$row['receipt_json']])
+            ||($proof['date']??null)!==$price['observed_at']||($proof['expiry']??null)!==$price['expires_at'])return false;
+        $before=tg279Epoch($prior['observed_at']);$after=tg279Epoch($price['observed_at']);$expiry=tg279Epoch($price['expires_at']);
+        $priorAt=tg279ReadyPriorAt($spec,$row,$prior);
+        // The individual offer expiry is relative to the exact export, not
+        // the earlier generation start. The pass admission/deadline is still
+        // capped by source_epoch+900 and is never renewed by this offer clock.
+        $generated=is_int($row['generatedAt']??null)?$row['generatedAt']:tg279Epoch($row['generatedAt']??'');
+        if($generated<$receipt['source_epoch']||$generated<$now-120||$generated>$now+60
+            ||$priorAt===null||($proof['prior_verified_at']??null)!==$priorAt||$priorAt<$before||$start<=$priorAt||$after>$before||$after>$now||$after<=$now-129600
+            ||$expiry<=$now+65||$expiry>min($after+129600,$generated+900))return false;
+        // A visible change is required, not just another observation timestamp.
+        $suffix=static fn(int $t):string=>"\nЦена найдена мониторингом ".(new DateTimeImmutable('@'.$t))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i')." МСК. Стоимость и наличие могут измениться.";
+        $tail=$suffix($after);
+        if(!str_ends_with($price['block'],$tail))return false;
+        $normal=substr($price['block'],0,-strlen($tail)).$suffix($before);
+        return hash('sha256',$normal)!==$prior['terms_sha256'];
+    }catch(Throwable $e){return false;}
+}
+
 /** $row adds generatedAt (UTC ISO string or epoch), now (epoch), public_html (/s/ readback). */
 function tg279Plan(array $spec, array $row, array $offer, ?array $prior=null): array
 {
@@ -366,7 +432,8 @@ function tg279Plan(array $spec, array $row, array $offer, ?array $prior=null): a
     $current=tg279Current($spec,$row,$prior);
     if ($prior!==null) {
         tg279Need($prior['record_id']!==$price['record_id'],'already_confirmed');
-        tg279Need(tg279Epoch($prior['observed_at']) < tg279Epoch($price['observed_at']),'not_newer');
+        tg279Need(tg279Epoch($prior['observed_at']) < tg279Epoch($price['observed_at'])
+            || tg279ReadyOrder($spec,$row,$price,$prior,$current),'not_newer');
     }
     $head=$current['base']."\n\n";
     $caption=$head.$price['block'];

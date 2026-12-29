@@ -85,19 +85,20 @@ $confirmed=['record_id'=>str_repeat('f',64),'price'=>101,'at'=>gmdate('c',$now-3
 $next=array_replace($confirmed,['tourvisor_hotel_id'=>$tv,'record_id'=>str_repeat('e',64)]);
 $tied=$active;unset($tied['telegram_pending'][$tv]);$tied['telegram_confirmed'][$tv]=$confirmed;
 $accept=static fn(array $s,array $price)=>price_ready_reselected($s,$r,$price,$bundle,$now);
-monitor_price_require($accept($tied,$next)&&$accept($tied,array_replace($next,['price'=>103])),'ready_tie');
+monitor_price_require($accept($tied,$next)&&$accept($tied,array_replace($next,['price'=>103]))
+    &&$accept($tied,array_replace($next,['observed_at'=>gmdate('Y-m-d\\TH:i:s\\Z',$now-41)])),'ready_tie');
 foreach([['record_id'=>$confirmed['record_id']],['record_id'=>'invalid'],['tourvisor_hotel_id'=>13021],
-         ['observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-41)],['observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-39)]] as $delta)
+         ['observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-129600)],['observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-39)]] as $delta)
     monitor_price_require(!$accept($tied,array_replace($next,$delta)),'ready_tie_bad_record');
 foreach(['telegram_pending','telegram_verify','telegram_withdrawal','xml_pending'] as $name){
     $bad=$tied;$bad[$name][$tv]=true;
     monitor_price_require(!$accept($bad,$next),'ready_tie_pending');
 }
-$bad=$tied;$bad['telegram_confirmed'][$tv]['at']=gmdate('c',$r['source_epoch']);
+$bad=$tied;$bad['telegram_confirmed'][$tv]['at']=$r['started_at'];
 monitor_price_require(!$accept($bad,$next)&&!$accept($done,$next)
     &&!price_ready_reselected($tied,$r,$next,$bundle,$r['admit_until'])
     &&!price_ready_reselected($tied,$r,$next,str_repeat('2',64),$now),'ready_tie_cycle');
-echo "Same-second changed minimum requires confirmed original, later READY and active receipt.\n";
+echo "Equal/older changed minimum requires confirmed original, later READY decision and active receipt.\n";
 
 $last=['price'=>85541,'observed_at'=>gmdate('c',1798385017)];
 $selected=['record_id'=>'f07462344c1bbdf757ad0cf9163ff7d5f1da4d3b83512a803a8586e085e83fcd','price'=>85981,
@@ -356,3 +357,4 @@ foreach([2591,66860] as $tv){
     historical_test(delivery_historical_withdrawal_pin($v,$tv,$bound,$now)===null,'mixed child denied');
 }
 echo "historical_telegram_checks=$checks\n";
+

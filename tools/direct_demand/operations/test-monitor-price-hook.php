@@ -1400,7 +1400,7 @@ if (PHP_OS_FAMILY === 'Linux') {
         $publisher=$dir.'/hook.php';
         file_put_contents($publisher,$bundleSource);
         $new=hash('sha256',$bundleSource);
-        $old='c9e591ecc44c5c4bc8240e674c55692766eb20c9fdf463d61d0c587e95d54d10';
+        $old='37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0';
         monitor_price_require(monitor_hook_prepare_history($stream,$path,$old)==='prepared','prepare_previous');
         $miss($new,0);
         $full=monitor_hook_read_history($stream);

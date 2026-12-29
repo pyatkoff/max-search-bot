@@ -495,6 +495,13 @@ $cycle=static function(array &$ctx,int $stage,string $status,string $fault='')us
         'record_marks_sha256'=>hash('sha256','marks'),'admit_until'=>$t+400,'deadline'=>$t+460];
     if($fault==='early')$receipt['source_epoch']=$epoch-1200;
     if($status==='max-return')$receipt['source_epoch']=$t;
+    if($status==='generic'){
+        // Individual export is newer than the generation as in live TV57028.
+        // Original admission/deadline stays earlier than the offer expiry.
+        $receipt['source_epoch']=$t-28;
+        $receipt['schema']=1;$receipt['scope_sha256']=hash('sha256','exact fixture scope');
+        $receipt['started_at']=gmdate('c',$t);
+    }
     $receipt['receipt_sha256']=price_ready_pass_digest($receipt);
     FixtureAd::$head=$receipt;
     if($fault==='move')FixtureAd::$head['generation']=hash('sha256','moved');
@@ -507,7 +514,7 @@ $cycle=static function(array &$ctx,int $stage,string $status,string $fault='')us
         $item=['tourvisorHotelId'=>$id,'offers'=>[],'state'=>'no_fresh_observation'];
         $entry=['deferred'=>'no_fresh_observation'];
         if(in_array($id,$ids,true)){
-            if($status==='fresh'||$status==='equal'||$status==='recovery'||$status==='max-return'){
+            if($status==='fresh'||$status==='equal'||$status==='recovery'||$status==='max-return'||$status==='generic'){
                 $o=fixtureAdOffer($id,$t,'new');
                 if($status==='recovery'){
                     $o['ageSecondsAtExport']=$fault==='old_offer'?97000:1260;
@@ -517,6 +524,12 @@ $cycle=static function(array &$ctx,int $stage,string $status,string $fault='')us
                 if($status==='equal'){
                     $o['ageSecondsAtExport']=$t-$epoch+1260+($fault==='older'?1:0);
                     $o['price']=205945;
+                    $o['recordId']=hash('sha256',json_encode(array_slice($o,0,20,true),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+                }
+                if($status==='generic'){
+                    $before=tg279Epoch($ctx['telegram_ads']['confirmed'][$id]['observed_at']);
+                    $o['ageSecondsAtExport']=$t-$before+($id===106?1:0);
+                    $o['price']=205947;
                     $o['recordId']=hash('sha256',json_encode(array_slice($o,0,20,true),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
                 }
                 $item['state']='observed';$item['offers']=[$o];$entry=fixtureAdEntry($item,$t);
@@ -706,6 +719,10 @@ expectJournal($localState['telegram_ads']['declined'][106]===$declined,'restore 
 $checkAll($localState,'priced');
 $cycle($localState,8,'fresh');
 expectJournal(count(FixtureAd::$calls)===6,'fresh repeated');
+// Snapshot the restored fixture for the independent generic route test after
+// the pre-existing historical recovery suite. Do not alter its timing or state.
+$genericFixtureState=$localState;
+$genericFixture=[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved];
 // Both reviewed copies have independently confirmed priced predecessors.
 // The closed rejection for 28581 is preserved. It cannot authorize an edit.
 $tieState['telegram_ads']['declined'][28581]=['archived'=>true];
@@ -820,6 +837,37 @@ TelegramDelivery::prepare($fp,$reopen);
 fclose($fp);
 expectJournal(!isset($reopen['telegram_ads']['held'][42539]) && $reopen['telegram_ads']['unknown'][42539]===$archive
     && $reopen['telegram_ads']['confirmed'][42539]['state']==='verified','archive survives bootstrap');
+// Full actual planner + durable intent + independent verification across an
+// original CID10, a CID6 copy and CID6 original, including historical CID10
+// receipt without verified_at. A changed DB/XML/public binding must not write.
+[FixtureAd::$rows,FixtureAd::$html,FixtureAd::$calls,FixtureAd::$evidence,FixtureAd::$saved]=$genericFixture;
+$generic=$genericFixtureState;
+unset($generic['telegram_ads']['confirmed'][143]['verified_at']);
+$priorGeneric=$generic['telegram_ads']['confirmed'];
+sleep(2);
+foreach(['db','xml','move'] as $fault){
+    $bad=$generic;$cycle($bad,30,'generic',$fault);
+    expectJournal(count(FixtureAd::$calls)===6&&!$bad['telegram_ads']['pending'],'generic rejected '.$fault);
+}
+$genericResult=$cycle($generic,30,'generic');
+expectJournal(count(FixtureAd::$calls)===9&&!array_diff($ids,array_slice(FixtureAd::$calls,6)),'generic actual write '.jsonJournal($genericResult));
+foreach($ids as $id){
+    $intent=$generic['telegram_ads']['pending'][$id];
+    expectJournal(($intent['decision_order']['prior_verified_at']??0)>0
+        &&$intent['replacement']===tg279Hash($priorGeneric[$id]),'generic prior intent '.$id);
+}
+TelegramDelivery::verify($generic,$handle,$out,time()+300);
+expectJournal(!$generic['telegram_ads']['pending'],'generic actual verification '.jsonJournal($out));
+$canSupersede=new ReflectionMethod(TelegramDeliveryJournal::class,'superseded');
+foreach($ids as $id){
+    $next=$generic['telegram_ads']['confirmed'][$id];
+    expectJournal($next['amount']===205947&&isset($next['decision_order'])
+        &&tg279Epoch($next['observed_at'])<=tg279Epoch($priorGeneric[$id]['observed_at'])
+        &&$canSupersede->invoke(null,$scope[$id],$priorGeneric[$id],$next),'generic durable confirmation '.$id);
+}
+$cycle($generic,31,'generic');
+expectJournal(count(FixtureAd::$calls)===9&&!$generic['telegram_ads']['pending'],'generic no replay');
+echo "READY_DECISION_ORDER_ACTUAL_ROUTES 3 verified, 3 drift refusals, no replay, no outbound requests\n";
 fclose($handle);
 echo 'Ad expiry, MAX holds, same-second replacements and one historical unknown: '.($checks-$start)." checks, no outbound requests\n";
 }

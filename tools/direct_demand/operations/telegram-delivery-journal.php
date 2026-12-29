@@ -101,7 +101,8 @@ final class TelegramDeliveryJournal
         if(!self::digest($prior['record_id']??null) || $prior['record_id']===$next['record_id']
             || !self::digest($prior['source_hash']??null) || !self::digest($prior['plan_hash']??null)
             || !is_string($prior['observed_at']??null)
-            || tg279Epoch($prior['observed_at'])>=tg279Epoch($next['observed_at']))return false;
+            || (tg279Epoch($prior['observed_at'])>=tg279Epoch($next['observed_at'])
+                && !self::decisionSuperseded($s,$prior,$next)))return false;
         if($s['cid']===10)return ($prior['state']??null)==='confirmed'
             && is_int($prior['version_id']??null) && $prior['version_id']>$s['version']
             && $prior['version_id']<$next['version_id'];
@@ -110,6 +111,34 @@ final class TelegramDeliveryJournal
             && is_int($prior['at']??null) && $prior['at']>0 && $prior['at']<$next['at']
             && self::digest($prior['next_hash']??null) && self::digest($prior['binding_sha256']??null)
             && $prior['binding_sha256']===$next['binding_sha256'];
+    }
+
+    /** Only an original verified successor may supersede its exact cached
+     * prior without increasing observation time. No fallback for legacy/unknown. */
+    private static function decisionSuperseded(array $s,array $prior,array $next):bool
+    {
+        try{
+            $d=$next['decision_order']??null;
+            $priorVersion=$prior[$s['cid']===6?'new_version':'version_id']??null;
+            $at=$d['prior_verified_at']??null;
+            $priorClock=$s['cid']===6?(is_int($prior['at']??null)?intdiv($prior['at'],1000):null):($prior['verified_at']??null);
+            // Older CID10 receipts have no journal clock. The exact prior
+            // provider edit timestamp was checked before the durable intent.
+            $clockMatches=$s['cid']===10&&$priorClock===null
+                || (is_int($priorClock)&&is_int($at)&&$at>=$priorClock);
+            $start=is_array($d)?strtotime($d['decision_at']??''):false;
+            return is_array($d)&&($d['kind']??null)==='ready-verified-decision-order-v1'
+                && ($prior['state']??null)===($s['cid']===6?'verified':'confirmed')
+                && ($d['prior']??null)===tg279Hash($prior)
+                && ($d['record']??null)===$next['record_id'] && ($d['terms']??null)===($next['terms_sha256']??null)
+                && self::digest($d['receipt']??null)&&self::digest($d['generation']??null)&&self::digest($d['revision']??null)
+                && is_int($priorVersion)&&($d['publication']??null)===$next['publication_id']&&($d['version']??null)===$priorVersion
+                && $clockMatches&&is_int($at)&&$at>=tg279Epoch($prior['observed_at'])
+                &&is_int($start)&&gmdate('c',$start)===$d['decision_at']&&$start>$at
+                && ($d['observed_at']??null)===$next['observed_at']
+                && tg279Epoch($d['live_expires_at'])<=tg279Epoch($d['expires_at'])
+                && tg279Epoch($d['live_expires_at'])>$start;
+        }catch(Throwable $e){return false;}
     }
 
     public static function bootstrap($lock,array $state,array $records,bool $copyJournals=false):array

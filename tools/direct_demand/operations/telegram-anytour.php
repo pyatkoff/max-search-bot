@@ -305,7 +305,7 @@ function tgAnyTourPlan(array $spec, array $row, array $offer, ?array $prior, boo
         // Only the two reviewed copy routes can replace a different minimum from
         // the same second. The writer rechecks this READY selection before intent.
         $tie=$row['ready_same_second']??null;
-        tg259Need($before<$after || ($before===$after && $copy && in_array($tv,[1429,28581],true)
+        tg259Need($before<$after || tg279ReadyOrder($s,$row,$price,$prior,$current) || ($before===$after && $copy && in_array($tv,[1429,28581],true)
             && $prior['state']==='verified' && is_array($tie)
             && ($tie['prior']??null)===tg279Hash($prior) && ($tie['record']??null)===$price['record_id']
             && is_int($tie['epoch']??null) && $tie['epoch']>intdiv($prior['at'],1000)

@@ -252,6 +252,23 @@ final class TelegramPriceHistory
         return ['status'=>'verified','prior'=>$r];
     }
 
+    /** Only return the verified prior for the exact already-admitted copy.
+     * This read-only gate grants no edit; plan and pre-intent check the public
+     * version and current selection. The original native hold is untouched. */
+    private static function readyDecisionPrior(array $state,array $s,array $prior,array $price):bool
+    {
+        $tv=$s['tv'];$receipt=$state['ready_cycle']['receipt']??null;$start=isset($receipt['started_at'])?strtotime($receipt['started_at']):false;
+        return is_array($receipt) && price_ready_pass_matches($state,$receipt)
+            && !isset($state['telegram_ads']['pending'][$tv]) && !isset($state['telegram_ads']['held'][$tv])
+            && !isset($state['telegram_withdrawal'][$tv]) && is_int($start)
+            && is_int($prior['at']??null) && $start>intdiv($prior['at'],1000)
+            && intdiv($prior['at'],1000)>=tg279Epoch($prior['observed_at'])
+            && price_ready_pass_sha($prior['terms_sha256']??null)
+            && ($state['telegram_ads']['confirmed'][$tv]??null)===$prior
+            && $receipt['admit_until']>time() && tg279Epoch($price['observed_at'])<=tg279Epoch($prior['observed_at'])
+            && tg279Epoch($price['observed_at'])>time()-129600;
+    }
+
     /** The normal history reader stays closed on every partial operation.
      * Read only this separate publication under the original exclusive lock.
      * A confirmed successor must still have its own unchanged legacy baseline. */
@@ -271,7 +288,8 @@ final class TelegramPriceHistory
                     &&($confirmed['state']??null)==='verified'&&($confirmed['url']??null)===$s['url']
                     &&($confirmed['platform']??null)==='telegram'&&price_ready_pass_sha($confirmed['record_id']??null)
                     &&$confirmed['record_id']!==$price['record_id']
-                    &&tg279Epoch($confirmed['observed_at'])<tg279Epoch($price['observed_at']),'copy_receipt');
+                    && (tg279Epoch($confirmed['observed_at'])<tg279Epoch($price['observed_at'])
+                        || self::readyDecisionPrior($state,$s,$confirmed,$price)),'copy_receipt');
                 if($s['previous_price']){
                     $base=self::$current->revision($pub)['new_version']??null;
                     self::need(is_int($base)&&$base>0&&$base<$ver,'copy_revision');$ver=$base;
