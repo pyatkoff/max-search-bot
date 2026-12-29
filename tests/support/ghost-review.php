@@ -795,9 +795,10 @@ if(!function_exists('ghostReviewTeam')){
     $job=$jobAt();
     $packet=json_decode($pdo->query('SELECT packet_json FROM manager_prepared_reply_inputs')->fetchColumn(),true,64,JSON_THROW_ON_ERROR);
     $proposal=json_decode($pdo->query('SELECT proposal_json FROM manager_prepared_replies')->fetchColumn(),true,16,JSON_THROW_ON_ERROR);
-    $setHotel=static function(string $text,array $post,string $message='',int $index=1)use($pdo,$job,$packet,$proposal):void{
+    $setHotel=static function(string $text,array $post,string $message='',int $index=1,bool $truncated=false)use($pdo,$job,$packet,$proposal):void{
         $packet['packet']['context']['origin_posts']=['status'=>'available','current'=>$post];
         if($message!=='')$packet['packet']['context']['messages'][$index]['text']=$message;
+        if($truncated)$packet['packet']['context']['messages'][$index]['text_truncated']=true;
         $input=json_encode($packet,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
         $pdo->prepare('UPDATE manager_prepared_reply_inputs SET packet_json=?,packet_sha256=? WHERE job_id=?')
             ->execute([$input,hash('sha256',$input),$job]);
@@ -849,6 +850,46 @@ if(!function_exists('ghostReviewTeam')){
         &&($card=$call(2,'overview')['cases'][0])['draft']==='Проверю [фрагмент скрыт] 5* на ваши даты.'
         &&$card['incomplete']&&$card['astra']['reason']==='facts'&&!str_contains(json_encode($card),'SAMPLE'));
 
+    // The full hotel phrase is available in the original customer request only.
+    $compound='SAMPLE BAY RESORT & SPA';
+    $draft="По $compound нужен новый расчёт на двоих с питанием AI.";
+    $request="Рассчитайте отель $compound на май.";
+    $setHotel($draft,[],$request);
+    $pair=$transaction(static fn(PDO $db)=>MonthlyReplyQualityReadService::preparedDigests($db,$job));
+    preparedReplyCheck('an explicitly requested compound hotel is reviewable with the original digests',
+        $pair&&ManagerExternalBenchmarkTextRedactor::redactForExternalBenchmark($draft)===null
+        &&$evidence($job)===[$job,...$pair]
+        &&$astra([[$job,...$pair,'ok','none']])===['inserted'=>1,'duplicates'=>0,'rejected'=>0,'conflicts'=>0]);
+    $card=$call(2,'overview')['cases'][0];
+    preparedReplyCheck('the full compound name is hidden and the original projection and grade stay bound',
+        $card['draft']==='По [фрагмент скрыт] нужен новый расчёт на двоих с питанием AI.'
+        &&$card['incomplete']&&$card['astra']['verdict']==='ok'
+        &&!preg_match('/SAMPLE|RESORT|SPA/',json_encode($card))&&$evidence($job)===[$job,...$pair]);
+    foreach([
+        [$draft,"Хочу $compound.",1],
+        [$draft,"Отель $compound.",0],
+        [$draft,'Отель SAMPLE BAY RESORT & CLUB.',1],
+        [$draft,"Отель $compound PLUS.",1],
+        [$draft,"Отель $compound-PRIVATE.",1],
+        ["По ALPHA & $compound на май.",$request,1],
+        ["По $compound & ALPHA на май.",$request,1],
+        ["По $compound PRIVATE на май.",$request,1],
+        ["$draft JOHN SMITH",$request,1],
+        ["$draft, номер 123456789",$request,1],
+        ["$compound 01.01.1900",$request,1],
+        ['По SAMPLE BAY & SPA на май.','Отель SAMPLE BAY & SPA.',1],
+        ['По SAMPLE BAY RESORT на май.','Отель SAMPLE BAY RESORT.',1],
+    ] as [$text,$message,$index]){
+        $setHotel($text,[],$message,$index);
+        preparedReplyCheck('unverified compound names and unsafe neighbouring details stay unavailable',
+            $evidence($job)===null);
+    }
+
+    $setHotel($draft,[],$request,1,true);
+    preparedReplyCheck('a truncated customer message cannot confirm a compound hotel name',$evidence($job)===null);
+    $setHotel($draft,['text'=>"Туры в $compound"]+$post,$request);
+    preparedReplyCheck('a previously accepted publication keeps its exact v1 masked projection',
+        $call(2,'overview')['cases'][0]['draft']==='По [фрагмент скрыт] & SPA нужен новый расчёт на двоих с питанием AI.');
     $pdo=ghostReviewTeam('fallback');
     $save($team,0);
     preparedReplyCheck('fallback answers cannot produce a valid Astra import projection',
