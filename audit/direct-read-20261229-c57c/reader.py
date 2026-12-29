@@ -1,4 +1,4 @@
-"""Read Campaigns.get on the Direct host. The runner supplies CLIENT_LOGIN."""
+"""Read Campaigns.get on the Direct host. The runner supplies a private project selector."""
 import json
 import logging
 import os
@@ -10,10 +10,11 @@ import urllib.error
 import urllib.request
 
 ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
-URL = 'https://api.direct.yandex.com/json/v501/campaigns'
+BASE = 'https://api.direct.yandex.com/json/'
+SERVICES = {'clients': 'v5/clients', 'agencyclients': 'v5/agencyclients', 'campaigns': 'v501/campaigns'}
 FIELDS = ['Id', 'Name', 'Status', 'State']
 LIMIT = 1000
-MAX_BYTES = 2 * 1024 * 1024
+MAX_BYTES = 6 * 1024 * 1024
 
 
 class Stop(Exception):
@@ -70,26 +71,30 @@ def load_local_config(output):
     return token
 
 
-def read_page(opener, output, token, offset):
-    payload = {'method': 'get', 'params': {'SelectionCriteria': {}, 'FieldNames': FIELDS,
-               'Page': {'Limit': LIMIT, 'Offset': offset}}}
-    request = urllib.request.Request(URL, data=json.dumps(payload).encode('ascii'),
-        headers={'Accept': 'application/json', 'Accept-Language': 'ru',
-                 'Content-Type': 'application/json; charset=utf-8',
-                 'Authorization': 'Bearer ' + token, 'Client-Login': output['client_login']},
-        method='POST')
-    output['http_status'] = None
+def page(opener, output, token, service, params, login=None):
+    if (service == 'campaigns') != bool(login):
+        raise Stop('INVALID_CONTEXT')
+    headers = {'Accept': 'application/json', 'Accept-Language': 'ru',
+               'Content-Type': 'application/json; charset=utf-8', 'Authorization': 'Bearer ' + token}
+    if login:
+        if not re.fullmatch(r'[!-~]{1,255}', login):
+            raise Stop('INVALID_API_LOGIN')
+        headers['Client-Login'] = login
+    data = json.dumps({'method': 'get', 'params': params}).encode('ascii')
+    request = urllib.request.Request(BASE + SERVICES[service], data=data, headers=headers, method='POST')
+    trace = {'service': service, 'client_login': login}
+    output['requests'].append(trace)
     try:
         try:
             response = opener.open(request, timeout=20)
         except urllib.error.HTTPError as error:
             response = error
         with response:
-            status = output['http_status'] = response.getcode()
+            status = trace['http_status'] = response.getcode()
             if 300 <= status < 400:
                 raise Stop('REDIRECT_REJECTED')
             raw = response.read(MAX_BYTES + 1)
-            request_id = response.headers.get('RequestId')
+            request_id = trace['request_id'] = response.headers.get('RequestId')
     except OSError:
         raise Stop('HTTPS_READ_FAILED') from None
     if len(raw) > MAX_BYTES:
@@ -108,7 +113,7 @@ def read_page(opener, output, token, offset):
         fields['request_id'] = error.get('request_id') or request_id
         if any(value is not None and type(value) not in (int, str) for value in fields.values()):
             raise Stop('INVALID_ERROR_SHAPE')
-        output.update(status='yandex_error', error=fields)
+        trace['error'] = fields
         return None
     if status != 200:
         raise Stop('HTTP_REQUEST_REJECTED')
@@ -117,31 +122,107 @@ def read_page(opener, output, token, offset):
     return body['result']
 
 
-def collect(output, token):
-    opener = urllib.request.build_opener(NoRedirect())
-    rows, seen, offset = [], set(), 0
+def pages(opener, output, token, service, login=None):
+    campaign = service == 'campaigns'
+    bucket = 'Campaigns' if campaign else 'Clients'
+    params = {'FieldNames': ['ClientId', 'Login', 'ClientInfo', 'Type', 'Archived', 'Representatives'],
+              'OrganizationFieldNames': ['Name']}
+    if campaign:
+        params = {'FieldNames': FIELDS, 'TextCampaignFieldNames': ['CounterIds'],
+                  'UnifiedCampaignFieldNames': ['CounterIds']}
+    items, seen, offset = [], set(), 0
+    if service != 'clients':
+        params['SelectionCriteria'] = {}
     while True:
-        result = read_page(opener, output, token, offset)
+        if service != 'clients':
+            params['Page'] = {'Limit': LIMIT, 'Offset': offset}
+        result = page(opener, output, token, service, params, login)
         if result is None:
-            return
-        page = result.get('Campaigns')
-        if not isinstance(page, list) or len(page) > LIMIT:
-            raise Stop('INVALID_CAMPAIGNS')
-        for row in page:
-            if (not isinstance(row, dict) or type(row.get('Id')) is not int or row['Id'] <= 0
-                    or any(not isinstance(row.get(key), str) for key in FIELDS[1:])):
+            return None
+        rows = result.get(bucket)
+        if not isinstance(rows, list) or len(rows) > LIMIT:
+            raise Stop('INVALID_PAGE')
+        output['requests'][-1]['rows'] = len(rows)
+        for row in rows:
+            if not isinstance(row, dict):
+                raise Stop('INVALID_ROW')
+            key = row.get('Id' if campaign else 'ClientId')
+            if type(key) is not int or key <= 0 or key in seen:
+                raise Stop('INVALID_OR_DUPLICATE_ID')
+            seen.add(key)
+            if campaign and any(not isinstance(row.get(k), str) for k in FIELDS[1:]):
                 raise Stop('INVALID_CAMPAIGN')
-            if row['Id'] in seen:
-                raise Stop('DUPLICATE_CAMPAIGN')
-            seen.add(row['Id'])
-            rows.append({key: row[key] for key in FIELDS})
+            if not campaign and (not row.get('Login') or not isinstance(row['Login'], str)):
+                raise Stop('INVALID_ACCOUNT')
+            items.append(row)
         if 'LimitedBy' not in result:
-            output.update(status='ok', campaigns=rows)
-            return
-        next_offset = result['LimitedBy']
-        if type(next_offset) is not int or next_offset <= offset or not page:
+            return items
+        new = result['LimitedBy']
+        if service == 'clients' or type(new) is not int or new <= offset or not rows:
             raise Stop('INVALID_PAGINATION')
-        offset = next_offset
+        offset = new
+
+
+def account(row, pattern):
+    item = {key: row.get(key) for key in ('Login', 'ClientId', 'ClientInfo', 'Type', 'Archived')}
+    item['organization'] = (row.get('Organization') or {}).get('Name')
+    reps = row.get('Representatives') or []
+    item['chief'] = next((r.get('Login') for r in reps if r.get('Role') == 'CHIEF'), None)
+    item['project_label'] = any(pattern.search(v or '') for v in
+                                (item['Login'], item['ClientInfo'], item['organization'], item['chief']))
+    item['matching_aliases'] = [r['Login'] for r in reps if pattern.search(r.get('Login') or '')]
+    return item
+
+
+def counters(row):
+    for key in ['TextCampaign', 'UnifiedCampaign']:
+        ids = (row.get(key) or {}).get('CounterIds') or {}
+        if isinstance(ids, dict):
+            ids = ids.get('Items') or []
+        if isinstance(ids, list):
+            yield from ids
+
+
+def collect(output, token, selector):
+    prefix, number, counter = selector.split(':')
+    mask = ''.join('[' + a + b + ']' for a, b in zip(prefix, 'мах')) if prefix == 'max' else prefix
+    pattern = re.compile(r'(?<![a-zа-яё0-9])' + mask + r'[\s._/-]*' + number + r'(?![0-9])', re.I)
+    opener = urllib.request.build_opener(NoRedirect())
+    own = pages(opener, output, token, 'clients')
+    if own is None:
+        output['status'] = 'profile_error'
+        return
+    if len(own) != 1:
+        raise Stop('UNEXPECTED_PROFILE_COUNT')
+    profile = output['profile'] = account(own[0], pattern)
+    clients = pages(opener, output, token, 'agencyclients')
+    output['agency_listed'] = clients is not None
+    accounts = [account(row, pattern) for row in (clients or [])]
+    if profile['Type'] in ('CLIENT', 'SUBCLIENT'):
+        accounts.insert(0, profile)
+    output['accounts'] = accounts
+    targets = [a for a in accounts if a['project_label'] or a['matching_aliases']]
+    if not targets:
+        if len(accounts) > 40:
+            output['status'] = 'no_label_large_list'
+            return
+        targets = accounts
+    output['checks'] = []
+    for item in targets:
+        login = item['Login']
+        check = {'login': login, 'status': 'pending'}
+        output['checks'].append(check)
+        rows = pages(opener, output, token, 'campaigns', login)
+        if rows is None:
+            check['status'] = 'yandex_error'
+            continue
+        by_name = {r['Id'] for r in rows if pattern.search(r['Name'])}
+        by_counter = {r['Id'] for r in rows if counter in map(str, counters(r))}
+        check.update(status='ok', count=len(rows), name_matches=sorted(by_name),
+                     counter_matches=sorted(by_counter),
+                     campaigns=[{k: row[k] for k in FIELDS} for row in rows
+                                if item['project_label'] or row['Id'] in by_name | by_counter])
+    output['status'] = 'complete'
 
 
 def timeout(*_):
@@ -150,25 +231,23 @@ def timeout(*_):
 
 def main():
     logging.disable(logging.CRITICAL)
-    output = {'client_login': None, 'http_status': None, 'installed_sha': None}
+    output = {'selector': None, 'requests': [], 'installed_sha': None}
     token = None
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(90)
+    signal.alarm(150)
     try:
-        login = globals().get('CLIENT_LOGIN')
-        if not isinstance(login, str) or not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}', login):
-            raise Stop('INVALID_LOGIN')
-        output['client_login'] = login
+        selector = globals().get('SELECTOR')
+        if not isinstance(selector, str) or not re.fullmatch(r'[a-z]{2,12}:\d{1,5}:\d{1,12}', selector):
+            raise Stop('INVALID_SCOPE')
+        output['selector'] = selector
         token = load_local_config(output)
-        collect(output, token)
+        collect(output, token, selector)
     except Stop as error:
         output.update(status='local_error', error=str(error))
     except Exception:
         output.update(status='local_error', error='LOCAL_READER_FAILED')
     finally:
         signal.alarm(0)
-    if output['status'] != 'ok':
-        output.pop('campaigns', None)
     # Sanitize decoded strings before JSON encoding, including echoed error text.
     def clean(value):
         if isinstance(value, str) and token:

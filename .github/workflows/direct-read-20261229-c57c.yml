@@ -1,4 +1,4 @@
-name: Single read of Direct campaigns
+name: Check Direct accounts and campaign access once
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.created && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'c929f93f0dcb447b83f2c787393a3985398938a6' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,8 +38,8 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '1d33e5993d703b5cbb0e5665f906a9e5c324b1c8a5ce231ee6f169fb5a6f9ddd'
-          OWNER_PUBLIC: 'a53402f13d78e371bf67c7a3dfd010febddcb328ec80db1cddd006e5a77cb905'
+          READER_SHA256: '47ca7c60ada1f0c41b003f330e71e39d6fcc5f06d261ea780b9a799837fa1501'
+          OWNER_PUBLIC: '8cc4c82410fbb2f1e9d6a5bec4b8dee2b048f2fe8b386b49161dd678dbed4f66'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

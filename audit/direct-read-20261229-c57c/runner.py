@@ -42,7 +42,7 @@ def boxes():
 
 
 def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/input.enc?ref=" + BRANCH
+    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/selector.enc?ref=" + BRANCH
     for _ in range(60):
         proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
         if proc.returncode == 0:
@@ -111,17 +111,17 @@ def execute(work, payload):
 def read():
     request, response = boxes()
     (TMP / "session.key").unlink()
-    login = request.decrypt((TMP / "input.enc").read_bytes()).decode("ascii").strip()
-    if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{1,63}", login):
-        raise Stop("INVALID_LOGIN")
+    selector = request.decrypt((TMP / "input.enc").read_bytes()).decode("ascii").strip()
+    if not re.fullmatch(r"[a-z]{2,12}:\d{1,5}:\d{1,12}", selector):
+        raise Stop("INVALID_SELECTOR")
     source = (HERE / "reader.py").read_bytes()
     if hashlib.sha256(source).hexdigest() != os.environ["READER_SHA256"]:
         raise Stop("READER_CHANGED")
-    payload = ("CLIENT_LOGIN = " + repr(login) + "\n").encode() + source
+    payload = ("SELECTOR = " + repr(selector) + "\n").encode() + source
     compile(payload, "<server>", "exec")
     with tempfile.TemporaryDirectory(dir=TMP) as folder:
         result = execute(Path(folder), payload)
-    if result.get("client_login") != login:
+    if result.get("selector") != selector:
         raise Stop("SCOPE_MISMATCH")
     sealed = response.encrypt(json.dumps(result, ensure_ascii=False, allow_nan=False).encode())
     (TMP / "response.enc").write_bytes(sealed)
