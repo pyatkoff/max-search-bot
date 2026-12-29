@@ -421,6 +421,35 @@ SQL);
         return $m;
     }
 
+    /** registerPublication and confirmObservedButton are separate commits.
+     * Resume only the exact, still unclaimed successor under a row lock.
+     * Never confirm a claimed, ambiguous, or externally retried operation. */
+    public static function finishCollision(PDO $db,ChannelPostRegistryService $registry,array $s,array $row,array $prior,
+        array $plan,array $reply,string $html):void
+    {
+        tg279Need(!$db->inTransaction() && $s['cid']===10 && $row['state']==='pending','collision_pending');
+        $db->beginTransaction();
+        try{
+            $lock=$db->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':'';
+            $q=$db->prepare("SELECT pp.id FROM post_publications pp JOIN post_versions v
+                ON v.publication_id=pp.id AND v.id=pp.current_version_id
+                WHERE pp.id=? AND v.id=? AND v.state='pending' AND v.attempt_count=0 AND v.write_attempts=0
+                AND v.claim_token IS NULL AND v.claimed_at IS NULL AND v.error_reason=''".$lock);
+            $q->execute([$s['publication'],(int)$row['version_id']]);
+            $valid=(int)$q->fetchColumn()===$s['publication'];$q->closeCursor();
+            tg279Need($valid && self::registryRows($db,[$s['tv']=>$s])===[$s['tv']=>[$row]]
+                && TelegramDeliveryJournal::collisionState($db,$s,$row,$prior,$plan,$reply,$html)==='interrupted',
+                'collision_claim');
+            tg279Need($registry->confirmObservedButton($s['publication'],(int)$row['version_id'],[
+                'verified'=>true,'button_verified'=>true,'content_preserved'=>true,'write_attempts'=>0,
+            ]),'collision_confirmation');
+            $after=self::registryRows($db,[$s['tv']=>$s])[$s['tv']][0];
+            tg279Need(TelegramDeliveryJournal::collisionState($db,$s,$after,$prior,$plan,$reply,$html)==='registered',
+                'collision_verification');
+            $db->commit();
+        }finally{if($db->inTransaction())$db->rollBack();}
+    }
+
     public static function register(ChannelPostRegistryService $registry,array $s,array $row,array $plan,array $reply,int $at):int
     {
         $message=self::checkedMessage($s,$plan,$reply);

@@ -79,3 +79,4 @@ checkRace(fn()=>tg259Current($spec,['receipt_json'=>'{}']+$current,$registered))
 checkRace(fn()=>tg259Confirm($spec,$plan,$answer,['public_html'=>$row['public_html']]+$current));
 echo "Existing, exact native channel version accepted without another edit
 ";
+require __DIR__.'/test-telegram-fastfill-reselection.php';

@@ -68,11 +68,17 @@ final class TelegramDelivery
             try{
                 $s=$scope[$tv];
                 $tag=$intent['evidence'];$version=$intent['registered']??null;
-                unset($intent['evidence'],$intent['registered'],$intent['checked']);
+                $recovery=$intent['recovered_event']??null;
+                unset($intent['evidence'],$intent['registered'],$intent['checked'],$intent['recovered_event']);
                 [$digest,$evidence]=TelegramDeliveryStore::evidence($intent);
                 [$plan,$response]=$evidence;
                 tg279Need($tag===$digest && $intent['tv']===$tv && $intent['url']===$s['url'] && !isset($s['hold'])
                     && $intent['plan']===$plan['hash'] && $plan['publication_id']===$intent['publication_id'],'telegram_child');
+                if($recovery!==null){
+                    tg279Need(is_int($version) && is_string($recovery) && isset($ads['confirmed'][$tv]),'collision_pending');
+                    $plan=TelegramDeliveryJournal::collisionPlan($s,$ads['confirmed'][$tv],$intent,$plan,$response);
+                    tg279Need($plan['hash']===$recovery,'collision_event');
+                }
                 if($version===null && self::invalidMessage($response))continue;
                 TelegramDeliveryStore::checkedMessage($s,$plan,$response);
                 $row=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
@@ -106,6 +112,7 @@ final class TelegramDelivery
                         :($s['cid']===10?tg279Confirm($s,$plan,$response,$row):tg259Confirm($s,$plan,$response,$row));
                     $receipt['terms_sha256']=$intent['terms_sha256'];
                     $receipt['amount']=$intent['amount'];
+                    if($recovery!==null)$receipt['original_plan_hash']=$intent['plan'];
                     if($s['cid']===10)$receipt['verified_at']=time();
                     if(isset($intent['decision_order'])){
                         $d=$intent['decision_order'];
@@ -380,6 +387,60 @@ final class TelegramDelivery
         price_vitrine_telegram_item($tv,$live['entries'][$tv]??null,$item,$generated,$now);
     }
 
+    /** Existing writer only. Reconcile a saved positive response without
+     * touching Telegram. Missing proof or an ambiguous version stays pending.
+     * The independent verifier still owns the terminal receipt. */
+    private static function reconcileCollisions(array &$state,$lock,array &$out,array $scope,
+        ChannelPostRegistryService $registry,Closure $permit,string $installed,int $until):void
+    {
+        $ads=&$state['telegram_ads'];
+        foreach($ads['pending'] as $tv=>$intent){
+            if(time()+75>=$until)return;
+            $s=$scope[$tv]??null;
+            if(($s['cid']??null)!==10 || isset($s['hold']) || isset($intent['registered'])
+                || !isset($intent['evidence'],$intent['decision_order'],$ads['confirmed'][$tv])
+                || isset($ads['held'][$tv]) || isset($ads['declined'][$tv]) || isset($ads['unknown'][$tv])
+                || isset($state['holds'][$tv]) || isset($state['telegram_pending'][$tv])
+                || isset($state['telegram_verify'][$tv]) || isset($state['telegram_withdrawal'][$tv])
+                || isset($state['tv'.$tv.'_hold']) || isset(monitor_price_owner_excluded()[$tv])
+                || !TelegramDeliveryRoutes::adRoute($tv,$s['url']))continue;
+            $prior=$ads['confirmed'][$tv];$db=ConversationDb::connection();
+            try{
+                $tag=$intent['evidence'];unset($intent['evidence'],$intent['checked']);
+                [$digest,[$legacy,$reply]]=TelegramDeliveryStore::evidence($intent);
+                tg279Need($tag===$digest,'collision_evidence');
+                $plan=TelegramDeliveryJournal::collisionPlan($s,$prior,$intent,$legacy,$reply);
+                $html=TelegramDeliveryStore::page($s);
+                $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+                $status=TelegramDeliveryJournal::collisionState($db,$s,$row,$prior,$plan,$reply,$html);
+            }catch(RuntimeException|TypeError|JsonException){
+                $out['telegram_ads']['unverified'][]=$tv;continue;
+            }
+            $admission=null;
+            $deadline=min($until,$permit($admission));
+            tg279Need(($admission['telegram_ads']??false)===true && hook_runtime()===$installed,'telegram_approval');
+            if(time()+30>=$deadline)return;
+            try{
+                if($status==='unregistered'){
+                    TelegramDeliveryStore::assertCurrent($s,$row,$plan,TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0]);
+                    $version=TelegramDeliveryStore::register($registry,$s,$row,$plan,$reply,$intent['at']);
+                }else{
+                    $version=(int)$row['version_id'];
+                    if($status==='interrupted')TelegramDeliveryStore::finishCollision($db,$registry,$s,$row,$prior,$plan,$reply,$html);
+                }
+                $fresh=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
+                tg279Need((int)$fresh['version_id']===$version &&
+                    TelegramDeliveryJournal::collisionState($db,$s,$fresh,$prior,$plan,$reply,$html)==='registered','collision_readback');
+            }catch(RuntimeException|TypeError|JsonException){
+                $out['telegram_ads']['unverified'][]=$tv;continue;
+            }
+            $ads['pending'][$tv]['registered']=$version;
+            $ads['pending'][$tv]['recovered_event']=$plan['hash'];
+            hook_append($lock,$state);
+            $out['telegram_ads']['registered'][]=$tv;
+        }
+    }
+
     /** Fresh receipt, scope, URL and version are checked again after the pacing delay. */
     public static function run(array &$state,$lock,array &$out,Closure $permit,string $installed,
         array $receipt,Closure $pace,int $until,array $activity,array $maxOnly=[],?array $pinnedReady=null):void
@@ -402,6 +463,9 @@ final class TelegramDelivery
         $scope=TelegramDeliveryRoutes::additional();
         $db=ConversationDb::connection();
         $registry=new ChannelPostRegistryService($db);
+        if($readyMode && !empty($ads['pending']) && ($out['scanned_pairs']??0)===1043
+            && empty($out['bounded_pass_stopped']) && empty($out['channel_delivery']['xml_waiting_ids']))
+            self::reconcileCollisions($state,$lock,$out,$scope,$registry,$permit,$installed,$until);
         $prior=self::priorRefusals($scope,$ads,$receipt['receipt_sha256']);
         // A preflight stop rotates its address to the tail. Preserve the first
         // outstanding FIFO turn across receipts even when historical addresses

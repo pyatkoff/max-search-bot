@@ -20,11 +20,11 @@ final class TelegramDeliveryJournal
         return is_string($v) && preg_match('/\A[0-9a-f]{64}\z/D',$v)===1;
     }
 
-    private static function registry(array $s,array $row):bool
+    private static function registry(array $s,array $row,string $requiredState='sent'):bool
     {
         $pub=$row['publication_id']??null;
         $version=$row['version_id']??null;
-        return in_array($row['busy']??null,[0,'0'],true) && ($row['state']??null)==='sent'
+        return in_array($row['busy']??null,[0,'0'],true) && ($row['state']??null)===$requiredState
             && !isset($row['claim_token']) && !isset($row['claimed_at'])
             && ($row['platform']??null)==='telegram'
             && (string)($row['post_channel_id']??'')===(string)$s['cid']
@@ -59,7 +59,7 @@ final class TelegramDeliveryJournal
             && ($meta['monitor_price_basis']??null)==='scheduled_monitor_result'
             && ($meta['monitor_price_record_id']??null)===$r['record_id']
             && ($meta['monitor_price_observed_at_relative']??null)===$r['observed_at']
-            && ($meta['source_event_id']??null)===tg279Event($tv,$r['record_id'],$s['mid']);
+            && tg279ReceiptEvent($s,$r,$meta);
         return ($r['state']??null)==='verified' && ($r['platform']??null)==='telegram'
             && ($r['url']??null)===$s['url'] && ($r['new_version']??null)===$ver
             && is_int($r['version']??null) && $r['version']>0 && $r['version']<$ver
@@ -139,6 +139,92 @@ final class TelegramDeliveryJournal
                 && tg279Epoch($d['live_expires_at'])<=tg279Epoch($d['expires_at'])
                 && tg279Epoch($d['live_expires_at'])>$start;
         }catch(Throwable $e){return false;}
+    }
+
+    /** Read-only. A Telegram edit succeeded, but its old event key identified
+     * an earlier version of this very caption. Never resubmit the edit or
+     * replace its evidence. Only the internal event key may change. */
+    public static function collisionPlan(array $s,array $prior,array $intent,array $plan,array $reply):array
+    {
+        $tv=$s['tv'];$mid=$s['mid'];$pub=$s['publication'];$from=$plan['version_id']??null;
+        $m=TelegramDeliveryStore::checkedMessage($s,$plan,$reply);
+        $d=$intent['decision_order']??null;
+        $at=intdiv($intent['at'],1000);
+        tg279Need($s['cid']===10 && $s['group']==='fastfill279' && !isset($s['hold'])
+            && !array_diff(array_keys($intent),['tv','url','publication_id','plan','terms_sha256','amount','at','receipt','replacement','decision_order'])
+            && $intent['tv']===$tv && $intent['url']===$s['url'] && $intent['publication_id']===$pub
+            && $intent['plan']===$plan['hash'] && $pub===$plan['publication_id'] && is_int($from)
+            && ($prior['state']??null)==='confirmed' && $prior['version_id']===$from
+            && $prior['record_id']!==$plan['record_id'] && !isset($plan['kind']) && self::digest($plan['record_id'])
+            && $plan['source_event_id']===tg279Event($tv,$plan['record_id'],$mid)
+            && is_array($d) && $intent['replacement']===tg279Hash($prior)
+            && ($d['receipt']??null)===$intent['receipt'] && ($d['expires_at']??null)===$plan['expires_at']
+            && self::decisionSuperseded($s,$prior,$plan+['decision_order'=>$d,'terms_sha256'=>$intent['terms_sha256']])
+            && strtotime($d['decision_at'])<=$at && $at<tg279Epoch($d['live_expires_at'])
+            && $m['edit_date']>=$at-5 && $m['edit_date']<=$at+120,'collision_context');
+        $parts=explode("\n\n💰 ",$plan['caption']);
+        tg279Need(count($parts)===2 && hash('sha256','💰 '.$parts[1])===$intent['terms_sha256']
+            && hash('sha256',$parts[0])===(TG279_CURRENT_TEXT[$tv]??$s['text']),'collision_caption');
+        unset($plan['hash']);
+        $plan['source_event_id']=tg279TransitionEvent($tv,$plan['record_id'],$mid,$pub,$from);
+        $plan['hash']=tg279Hash($plan);
+        return $plan;
+    }
+
+    /** Compare the historical A, superseded B, verified Telegram response,
+     * public A and the registry. A restarted writer may only recognize the
+     * exact immediate successor. A different version stays pending. */
+    public static function collisionState(PDO $db,array $s,array $row,array $prior,array $plan,array $reply,string $html):string
+    {
+        $from=$plan['version_id'];$pub=$s['publication'];$id=(int)$row['version_id'];
+        $legacy=tg279Event($s['tv'],$plan['record_id'],$s['mid']);
+        $interrupted=$id>$from && ($row['state']??null)==='pending';
+        tg279Need(self::registry($s,$row,$interrupted?'pending':'sent') && $row['bot_key']==='anyru_bot' && $row['source_key']==='tg_anytour_msk'
+            && $row['bot_url']==='https://t.me/anyru_bot' && (int)$row['config_version']===2
+            && $plan['source_event_id']===tg279TransitionEvent($s['tv'],$plan['record_id'],$s['mid'],$pub,$from),'collision_registry');
+        $p=TelegramFastfillPublic::read($html,(string)$s['mid'],'https://t.me/anyru_bot?start='.$row['start_payload'],$row['button_text']);
+        tg279Need($p['caption']===$plan['caption'] && $p['photo']===$plan['photo']
+            && tg279Canonical($p['caption_entities'])===tg279Canonical($plan['caption_entities']),'collision_public');
+        $q=$db->prepare("SELECT a.id AS old_id,a.snapshot_json AS original,b.snapshot_json AS before_body,b.receipt_json AS before_receipt,
+            b.version_number AS before_number,v.version_number AS current_number,n.version_id AS typed_id,pp.observed_revision_ms AS clock_ms
+            FROM post_publications pp JOIN post_observations o ON o.publication_id=pp.id AND o.source_event_key=?
+            JOIN post_versions a ON a.publication_id=pp.id AND a.id=o.version_id AND a.state='sent'
+            JOIN post_versions b ON b.publication_id=pp.id AND b.id=? AND b.state='sent'
+            JOIN post_versions v ON v.publication_id=pp.id AND v.id=pp.current_version_id AND v.state=?
+            LEFT JOIN post_observations n ON n.publication_id=pp.id AND n.source_event_key=?
+            WHERE pp.id=? AND v.id=? AND pp.post_channel_id=10 AND pp.external_message_id=? LIMIT 2");
+        $q->execute([hash('sha256',$legacy),$from,$row['state'],hash('sha256',$plan['source_event_id']),$pub,$id,(string)$s['mid']]);
+        $rows=$q->fetchAll(PDO::FETCH_ASSOC);$q->closeCursor();
+        tg279Need(count($rows)===1 && (int)$rows[0]['old_id']<$from && $from<=$id,'collision_history');
+        $h=$rows[0];$old=json_decode($h['original'],true,64,JSON_THROW_ON_ERROR);
+        $before=array_replace($row,['version_id'=>$from,'snapshot_json'=>$h['before_body'],'receipt_json'=>$h['before_receipt']]);
+        $stamp=$reply['data']['result']['edit_date']*1000;
+        tg279Need(($old['metadata']['source_event_id']??null)===$legacy && $old['text']===$p['caption']
+            && $old['post_url']===$s['url'] && ($old['attachments'][0]['file_unique_id']??null)===$plan['media']
+            && $old['keyboard']===$plan['reply_markup']['inline_keyboard']
+            && tg279Canonical($old['markup'])===tg279Canonical($plan['caption_entities'])
+            && self::confirmed($s,$before,$prior) && $prior['source_hash']===$plan['source_hash']
+            && $plan['source_hash']===tg279Source($s,$before,$p['photo']),'collision_binding');
+        if($id===$from){
+            tg279Need($plan['source_hash']===tg279Source($s,$row,$p['photo']),'collision_binding');
+            tg279Need($h['typed_id']===null && (int)$h['clock_ms']<$stamp,'collision_clock');
+            return 'unregistered';
+        }
+        tg279Need((int)$h['current_number']===(int)$h['before_number']+1 && (int)$h['typed_id']===$id
+            && (int)$h['clock_ms']===$stamp,'collision_successor');
+        if($interrupted){
+            $m=TelegramDeliveryStore::checkedMessage($s,$plan,$reply);
+            $snap=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
+            tg279Need(($snap['metadata']['source_event_id']??null)===$plan['source_event_id']
+                && ($snap['metadata']['monitor_price_record_id']??null)===$plan['record_id']
+                && $snap['post_url']===$s['url'] && $snap['text']===$p['caption']
+                && $snap['keyboard']===$m['reply_markup']['inline_keyboard']
+                && $snap['attachments'][0]['file_unique_id']===$plan['media']
+                && tg279Canonical($snap['markup'])===tg279Canonical($plan['caption_entities']),'collision_pending');
+            return 'interrupted';
+        }
+        tg279Confirm($s,$plan,$reply,$row+['public_html'=>$html]);
+        return 'registered';
     }
 
     public static function bootstrap($lock,array $state,array $records,bool $copyJournals=false):array

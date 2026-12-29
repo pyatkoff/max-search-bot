@@ -83,7 +83,11 @@ function tg218Test(): array
         tg218Reject(fn()=>tg218Provider([$k=>$value]+$photo,$row,'main'));
 
     tg279PlainRoom('deluxe 2 adults & sea view');
-    foreach (['chic suite #nrf','@name','example.com','/start','+7 (900) 1234567'] as $room)
+    tg279PlainRoom('deluxe room #');
+    tg279PlainRoom('deluxe room#');
+    foreach (['#','  #','room ##','room # ','room #1','room #люкс','room #nrf #','chic suite #nrf&nocx',
+        'chic suite #nrf','@name','example.com','/start','+7 (900) 1234567',
+        'room @name #','example.com#','/start #','room $USD #','+7 (900) 1234567 #'] as $room)
         tg218Reject(fn()=>tg279PlainRoom($room));
     return $state;
 }
