@@ -110,6 +110,8 @@ $group=['adults'=>4,'children'=>0];
 $family=['adults'=>2,'children'=>1];
 $pair=$best+['adults'=>2,'children'=>null];
 $groupOffer=$just+['adults'=>4];
+$check($fit($group,[$groupOffer])['fit']==='unknown' && $fit($group,[$pair])['fit']==='mismatch',
+    'a matching headcount alone cannot validate a trip after an interrupted questionnaire');
 $four=$ask('на 4 взрослых');
 $check($four===['adults'=>4] && $ask('4 взрослых без детей')===$group
     && $ask('нас 2 взрослых и 1 ребёнок')===$family && $ask('Двое взрослых + один ребенок')===$family,

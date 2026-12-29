@@ -300,6 +300,33 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         VALUES(1603,491,'manager_reassigned','manager','{}')");
     preparedReplyCheck('A reassignment invalidates delivery evidence even after the owner changes back',
         empty($snapshot()[491]['delivery_check']));
+    $seed(489,'working',2,'Подскажите стоимость');
+    $again=$pdo->quote($stamp($now-$day-120));
+    $laterFailure=$pdo->quote($stamp($now-$day,['channel'=>'max','project_key'=>'anytour','category'=>'suspended']));
+    $pdo->mutate("UPDATE customer_channels SET channel='max' WHERE id=489;
+        UPDATE conversations SET channel='max' WHERE id=489;
+        UPDATE messages SET channel='max' WHERE conversation_id=489;
+        INSERT INTO messages VALUES(48902,489,'inbound','customer','Один взрослый и двое подростков',
+            '".$utc($now-$day-120)."','max',$again,'guest489','in48902');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+            VALUES(1604,489,'manager_message','manager',1,'{}','".$utc($now-2*$day)."'),
+                  (1605,489,'manager_message_failed','manager',1,$laterFailure,'".$utc($now-$day)."');
+        INSERT INTO manager_send_attempts(conversation_id,state,updated_at)
+            VALUES(489,'confirmed','".$utc($now-2*$day)."'),(489,'rejected','".$utc($now-$day)."')");
+    preparedReplyCheck('A previous answer cannot mask a failed response to the next genuine question',
+        !empty($checks()[489]['delivery_check']) && !isset($read()[489]));
+    $pdo->mutate("UPDATE manager_send_attempts SET updated_at='".$utc($now-10)."' WHERE state='confirmed' AND conversation_id=489");
+    preparedReplyCheck('A newer provider confirmation vetoes review even before its message becomes visible',
+        empty($checks()[489]['delivery_check']));
+    $pdo->mutate("UPDATE manager_send_attempts SET updated_at='".$utc($now-2*$day)."' WHERE state='confirmed' AND conversation_id=489;
+        DELETE FROM messages WHERE id=48902");
+    preparedReplyCheck('A second failed manager message without another customer question is not a new wait',
+        empty($checks()[489]['delivery_check']));
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=489;
+        DELETE FROM conversation_events WHERE conversation_id=489;
+        DELETE FROM messages WHERE conversation_id=489;
+        DELETE FROM conversations WHERE id=489;
+        DELETE FROM customer_channels WHERE id=489");
     $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id IN (491,492);
         DELETE FROM conversation_events WHERE conversation_id BETWEEN 491 AND 499;
         DELETE FROM messages WHERE conversation_id BETWEEN 491 AND 499;

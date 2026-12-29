@@ -103,6 +103,9 @@ final class Manager3IdeaObligations
             if ($actor!==null && $role==='admin' && $row['suspended'] && !$declined) {
                 $out[(int)$row['id']]['suspended']=true;
             }
+            if ($actor!==null && $role==='admin' && $row['input_id'] && !$declined) {
+                $out[(int)$row['id']]['last_human']=(int)$row['input_id'];
+            }
             if (($actor===null || $now!==null) && !$restricted && ($evidence=Manager3IdeaInterest::evidence($row))!==null) {
                 $out[(int)$row['id']]['evidence']=$evidence;
             }

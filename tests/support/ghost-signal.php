@@ -182,6 +182,14 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
             .$pdo->quote(json_encode($policy,JSON_THROW_ON_ERROR)).",'2024-01-01 10:00:00')");
         preparedReplyCheck('a manager opt-out suppresses the signal wait',ManagerGhostWatch::read(101,1,2,'manager2',true,true)===$idle);
         $pdo->mutate('DELETE FROM manager_personal_workspace_states WHERE manager_id=1');
+        // The preceding waits consume most of a webhook's worker budget.
+        // Bind a fresh pending job before adding its handoff acknowledgement.
+        if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='sqlite') {
+            $pdo->mutate('DELETE FROM manager_prepared_replies');
+            $stamp();
+            preparedReplyCheck('fresh pending input for cross-process wakeups',
+                ManagerAutomaticDraftService::request(101,2)!==null);
+        }
         $ack=ConversationRecordClock::stamp(['has_buttons'=>true,'ghost_handoff_ack_for'=>2]);
         $pdo->mutate("INSERT INTO messages (id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
             SELECT 3,101,'outbound','ai','Менеджер подключится.',created_at,channel,'{}' FROM messages WHERE id=2");
@@ -197,7 +205,7 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
             DiagnosticLogger::setFile($argv[2].'/structured.log');
             $db=new PDO('sqlite:'.$argv[2].'/shared.sqlite');
             $silent=in_array($argv[3],['missed','revoked'],true);
-            if($silent){echo "armed\n";fflush(STDOUT);}
+            echo "armed\n";fflush(STDOUT);
             $slot=$argv[2].'/manager_ghost_signal_slot_0';
             $until=hrtime(true)+1500000000;
             do{
@@ -235,22 +243,20 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
             $shared->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PreparedReplyStatement::class,[WeakReference::create($pdo)]]);
             $connection->setValue(null,$shared);
             try{
-                if(in_array($case,['coarse','replaced','new_clock'],true)){
-                    $now=ManagerGhostTriggerLatency::now();
-                    $meta=$case==='coarse'?ConversationRecordClock::stamp(['type'=>'message']):
-                        ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message'],$now,$now);
-                    $shared->exec('UPDATE messages SET metadata_json='.$shared->quote(json_encode($meta,JSON_THROW_ON_ERROR)).' WHERE id=2');
-                }
                 $proc=proc_open([PHP_BINARY,'-r',$publisher,dirname(__DIR__,2),$dir,$case],
                     [1=>['pipe','w']],$pipes,null,[]);
                 if(!is_resource($proc))throw new RuntimeException('fixture_signal_publisher');
                 $checks=0;
                 try{
-                    $silent=in_array($case,['missed','revoked'],true);
-                    if($silent){
-                        if(fgets($pipes[1])!=="armed\n")throw new RuntimeException('fixture_signal_handshake');
+                    // Never charge PHP/bootstrap latency against the real 700 ms hold.
+                    if(fgets($pipes[1])!=="armed\n")throw new RuntimeException('fixture_signal_handshake');
+                    if(in_array($case,['missed','revoked','coarse','replaced','new_clock'],true)){
                         $now=ManagerGhostTriggerLatency::now();
-                        $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message'],$now-3900,$now-4300);
+                        $meta=match($case){
+                            'missed','revoked'=>ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message'],$now-3900,$now-4300),
+                            'coarse'=>ConversationRecordClock::stamp(['type'=>'message']),
+                            default=>ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message'],$now,$now),
+                        };
                         $shared->exec('UPDATE messages SET metadata_json='.$shared->quote(json_encode($meta,JSON_THROW_ON_ERROR)).' WHERE id=2');
                     }
                     $sql=count($pdo->executed);
@@ -282,8 +288,10 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
                     'revoked','coarse','replaced','new_clock'=>$jobReads($sql)===2,
                     default=>$lag<400,
                 };
-                preparedReplyCheck('cross-process wakeup with fresh authorization '.$case.' '.$cabinet,
-                    $code===0&&$checks===1&&$hint===$expected&&$lag>=0&&$verified);
+                $ok=$code===0&&$checks===1&&$hint===$expected&&$lag>=0&&$verified;
+                if(!$ok)fwrite(STDERR,sprintf("wake case=%s child=%d checks=%d reads=%d lag_ms=%.1f expected_hint=%d\n",
+                    $case,$code,$checks,$jobReads($sql),$lag,(int)($hint===$expected)));
+                preparedReplyCheck('cross-process wakeup with fresh authorization '.$case.' '.$cabinet,$ok);
                 if($case==='ready')preparedReplyCheck('already ready never sleeps or returns draft data',
                     ManagerGhostWatch::read(101,1,3,$cabinet,true,true)===['changed'=>false,'ready'=>true]);
             }finally{$connection->setValue(null,$pdo);unset($shared);unlink($file);}

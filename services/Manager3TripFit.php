@@ -238,8 +238,10 @@ final class Manager3TripFit
         $city=$request['city_key'] ?? null;
         if ($city!==null && (!is_string($city) || !preg_match('/\A[a-f0-9]{64}\z/D',$city))) return [];
         $party=array_filter(array_intersect_key($request,['adults'=>true,'children'=>true]),'is_int');
-        // A lone country or departure can refute an offer, but cannot establish a full match.
-        $enough=($request['unresolved'] ?? false)!==true && ($party || $nights || $budget || ($dates && $wanted!==''));
+        // A form can break at a city clarification and leave just the party.
+        // A conflict still counts. Headcount alone cannot validate a route.
+        $enough=($request['unresolved'] ?? false)!==true && ($nights || $budget || ($dates && $wanted!=='')
+            || ($party && ($dates || $wanted!=='')));
         $best=[];
         $rank=null;
         foreach ($options as $option) {

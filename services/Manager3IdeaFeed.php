@@ -315,14 +315,15 @@ final class Manager3IdeaFeed
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    /** A first send can fail without leaving a manager message. Only inspect
+    /** A send can fail without leaving a manager message. Only inspect
      * admitted rows. Never infer non-delivery or a right to retry from a timeout. */
     private static function deliveryChecks(PDO $pdo,int $actor,array $rows,array $work,int $now): array
     {
         $page=[];
         foreach ($rows as $row) {
             $id=$row['id'];
-            if (empty($row['first_reply']) || $row['status']!=='manager' || !isset($work[$id])
+            if ($row['status']!=='manager' || !isset($work[$id])
+                || (!$row['first_reply'] && ($work[$id]['last_human'] ?? 0)!==(int)$row['latest_message_id'])
                 || isset($work[$id]['task_id']) || ($work[$id]['restricted'] && empty($work[$id]['suspended']))
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
@@ -339,7 +340,11 @@ final class Manager3IdeaFeed
             $query=$pdo->prepare("SELECT c.id,c.manager_id,c.customer_id,c.customer_channel_id,c.channel,
                     c.lead_outcome,c.lead_stage_key,m.id latest_message_id,f.id failure_id,f.actor_id,
                     CASE WHEN LENGTH(f.payload_json)<=8192 THEN f.payload_json END failure_json,
-                    CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END tail_json
+                    CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END tail_json,
+                    (SELECT MAX(a.updated_at) FROM manager_send_attempts a
+                        WHERE a.conversation_id=c.id AND a.state='confirmed') last_confirmation,
+                    EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id
+                        AND e.event_type='manager_message' AND e.id<f.id) previous_send
                 FROM conversations c
                 JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                     AND cc.project_key=c.project_key AND cc.channel=c.channel AND HEX(cc.external_chat_id)=HEX(c.external_chat_id)
@@ -353,13 +358,13 @@ final class Manager3IdeaFeed
                     AND (EXISTS (SELECT 1 FROM messages h WHERE h.conversation_id=c.id AND $human)
                         OR EXISTS (SELECT 1 FROM conversation_events w WHERE w.conversation_id=c.id
                             AND w.event_type='waiting_manager' AND w.actor_type='customer' AND w.id<f.id))
-                    AND NOT EXISTS (SELECT 1 FROM messages s WHERE s.conversation_id=c.id AND s.sender_type='manager')
                     AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id
-                        AND (e.event_type IN ('tour_booking_record','manager_message') OR
-                            (e.id>f.id AND e.event_type IN ('bot_started','waiting_manager','manager_taken','manager_reassigned',
+                        AND (e.event_type='tour_booking_record' OR
+                            (e.id>f.id AND e.event_type IN ('manager_message','bot_started','waiting_manager','manager_taken','manager_reassigned',
                                 'manager_released','ai_resumed','conversation_closed','conversation_reopened'))))
                     AND NOT EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id
-                        AND (a.state IS NULL OR a.state NOT IN ('cancelled','rejected')))");
+                        AND (a.state IS NULL OR a.state NOT IN ('cancelled','rejected','confirmed')
+                            OR (a.state='confirmed' AND a.updated_at IS NULL)))");
             $query->execute(array_keys($page));
             $result=$query->fetchAll(PDO::FETCH_ASSOC);
         } catch (PDOException) {
@@ -381,6 +386,13 @@ final class Manager3IdeaFeed
                 || !in_array($meta['category'] ?? null,['unknown','blocked','suspended','unavailable','temporary',
                     'provider_rejected','connection_unavailable'],true)
                 || !empty($meta['suppressed_retry'])) continue;
+            // Confirmations use UTC in ManagerSendAttemptService. A successful
+            // earlier turn can coexist with a failure only after another input.
+            if ($page[$id]['first_reply'] && ($r['previous_send'] || $r['last_confirmation']!==null)) continue;
+            if ($r['last_confirmation']!==null) {
+                $confirmed=strtotime($r['last_confirmation'].' UTC');
+                if (!$confirmed || gmdate('Y-m-d H:i:s',$confirmed)!==$r['last_confirmation'] || $confirmed>=$tail) continue;
+            }
             $checks[$id]=['id'=>(int)$r['failure_id'],'at'=>$at];
         }
         return $checks;
