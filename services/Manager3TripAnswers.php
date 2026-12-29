@@ -3,9 +3,10 @@ declare(strict_types=1);
 require_once __DIR__.'/ModeledConversionQuestionnaireContext.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/Manager3TripFit.php';
+require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ModeledConversionStream.php';
 
-/** Project adjacent questions and answers for an already admitted live profile.
+/** Project adjacent questions and answers for an already admitted live conversation.
  *  No transcript, customer identity or answer references leave this read. */
 final class Manager3TripAnswers
 {
@@ -137,7 +138,30 @@ final class Manager3TripAnswers
         return $out;
     }
 
-    private static function pairs(array $rows,array $refs): array
+    /** A complete form may establish a pending request and its timing only. */
+    public static function confirmedDates(array $answers): array
+    {
+        if (!isset($answers['adults'],$answers['children'],$answers['min_nights'],$answers['destination'],
+            $answers['from'],$answers['until'])) return [];
+        return ['from'=>$answers['from'],'until'=>$answers['until']];
+    }
+
+    /** Only for an admitted, explicitly acknowledged turn with no profile or
+     * journal at all. Never skip a broken pair to recover earlier dates. */
+    public static function nativeDates(array $list,int $inputAt): array
+    {
+        $rows=[];
+        foreach ($list as $message) {
+            $at=ConversationRecordClock::read($message['meta']);
+            if ($at===null || (!$rows && $at!==$inputAt) || $at>$inputAt || $at<$inputAt-7200
+                || ($message['sender_type']==='ai' && isset($message['sender_id']))
+                || !is_string($message['body'])) break;
+            $rows[]=$message+['at'=>$at];
+        }
+        return self::confirmedDates(self::pairs($rows,null));
+    }
+
+    private static function pairs(array $rows,?array $refs): array
     {
         $out=[];
         $last=PHP_INT_MAX;
@@ -148,11 +172,12 @@ final class Manager3TripAnswers
             $q=$rows[$i+1];
             if (!$a || !$q || $a['sender_type']!=='customer' || $a['direction']!=='inbound'
                 || $q['sender_type']!=='ai' || $q['direction']!=='outbound' || $q['at']>$a['at'] || $a['at']>$last
-                || !isset($refs['message:journal:'.$a['journal_id']])) break;
+                || ($refs!==null && !isset($refs['message:journal:'.$a['journal_id']]))) break;
             $last=$q['at'];
             foreach ([$q,$a] as $message) {
                 $meta=json_decode($message['meta'],true,32);
-                if (!is_array($meta) || !empty($meta['is_deleted']) || isset($meta['edited_at'])
+                if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_spam'])
+                    || !empty($meta['is_hidden']) || isset($meta['edited_at'])
                     || ($message['sender_type']==='customer' && (!empty($meta['is_bot']) || ($meta['type'] ?? 'message')!=='message'))
                     || !empty($meta['linked_message']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
                     || !empty($meta['forward_origin']) || !empty($meta['attachments'])
@@ -178,6 +203,8 @@ final class Manager3TripAnswers
             if (!$field || isset($seen[$field])) break;
             $text=trim($a['body']);
             if (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) break;
+            if (($field==='country' || $field==='city')
+                && Manager3TurnSignals::classify($text,json_decode($a['meta'],true,32))!=='reply') break;
             $seen[$field]=true;
             if ($field==='adults' || $field==='children') $out[$field]=(int)$text;
             elseif ($field==='nights') {

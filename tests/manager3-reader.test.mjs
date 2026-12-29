@@ -583,6 +583,35 @@ test('only explicit review rows can enter the Ideas backlog, including a partial
   assert.equal(await f.reader.refreshIdeas(v=>{assert.equal(v.pagination.backlog,102)},undefined,2),true);
 });
 
+test('sales checks are closed review summaries without reply, Ghost or deferral',async()=>{
+  const checks=[['checkout','check_booking'],['origin','check_offer'],['party','check_offer']];
+  const reviews=checks.map(([sales_check,action],i)=>({...row(i+1),next_action:'review',
+    priority_reason:'recent',idea:{action,reason:'review',ghost:false,sales_check}}));
+  let page=reviews;
+  const f=fixture({ideas:()=>({...list(),conversations:page})});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  for (const [i,[salesCheck,action]] of checks.entries()) {
+    const item=f.rows[i];
+    assert.deepEqual(item.idea,{action,reason:'review',ghost:false,salesCheck});
+    assert.ok(Object.isFrozen(item.idea));
+    assert.equal(item.action,'review');
+    assert.ok(!item.latest && !item.freshQuestion && !item.deferral);
+    const valid=reviews[i];
+    for (const patch of [{action:i?'check_booking':'check_offer'},{action:'reply'},{reason:'waiting'},
+      {ghost:true},{ghost:0},{sales_check:null},{sales_check:['origin']},{sales_check:'unknown'},
+      {offer_at:'2026-12-20T08:03:00Z'},{backlog:true},{long_wait:true},{profit:true},{draft:'PRIVATE'}]) {
+      page=[{...valid,idea:{...valid.idea,...patch}}];
+      assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+    }
+    for (const patch of [{next_action:'reply'},{next_action:'task'},{next_action:undefined},{latest_message_id:20}]) {
+      page=[{...valid,...patch}];
+      assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+    }
+  }
+  page=reviews;
+  assert.equal(await f.reader.refreshIdeas(v=>assert.deepEqual(v.rows,f.rows)),true);
+});
+
 test('sent offers accept a single UTC timestamp only for private review',async()=>{
   const at='2026-12-20T08:03:00Z';
   const sent={action:'check_offer',reason:'review',ghost:false,offer_at:at};

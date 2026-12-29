@@ -24,6 +24,14 @@ final class Manager3IdeaInterest
             && !in_array($out['interest'],['decline','pause','price','ping','courtesy'],true)
             && !in_array(Manager3TurnSignals::classify($text,$meta),['support','declined'],true)) {
             $trip=Manager3TripFit::request($text,$at);
+            // A concrete departure and length answer the manager's date question.
+            // Keep bare dates, incomplete ranges and hypothetical plans neutral.
+            if ($out['interest']===null && isset($trip['from'],$trip['min_nights']) && $trip['from']>$at
+                && empty($trip['unresolved']) && preg_match('~\A\s*с\s+\d{1,2}\s+\pL+(?:\s+20\d\d)?\s+на\s+'
+                    .'\d{1,2}(?:\s*[-–—]\s*\d{1,2})?\s+ноч(?:ь|и|ей)[.! ]*\z~iu',$text)) {
+                $out['interest']='request';
+                $out['end']=$trip['from']+86400;
+            }
             // A reference to a prior quote or request cannot confirm the new dates on its own.
             if (preg_match('~\b(?:те *же|эти *же|такие *же|прежние) (?:дат\pL*|срок\pL*|числ\pL*|услови\pL*)\b~iu',$text)) {
                 $trip['unresolved']=true;

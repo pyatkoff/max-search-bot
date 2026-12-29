@@ -158,6 +158,22 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
     $row+['idea'=>$live],['id'=>9,'idea'=>$offer]+$review,['id'=>10,'idea'=>$old]+$review,
 ]]+$app->page;
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
+$original=$app->page;
+foreach (['origin','party','checkout'] as $check) {
+    $item=['action'=>$check==='checkout'?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$check];
+    $app->page['conversations'][1]['idea']=$item;
+    if ($read($app,true)[0]['conversations'][1]['idea']!==$item) throw new LogicException('sales check lost');
+    foreach ([['sales_check'=>'other'],['sales_check'=>null],['action'=>'reply'],['reason'=>'urgent'],['ghost'=>true],
+        ['backlog'=>true],['offer_at'=>$offer['offer_at']],['profit'=>true],['long_wait'=>true]] as $bad) {
+        $app->page['conversations'][1]['idea']=$bad+$item;
+        try { $read($app,true); throw new LogicException('invalid sales check accepted'); }
+        catch (UnexpectedValueException $expected) {}
+    }
+    $app->page['conversations'][1]=['next_action'=>'reply','idea'=>$item]+$review;
+    try { $read($app,true); throw new LogicException('sales review granted a reply'); }
+    catch (UnexpectedValueException $expected) {}
+    $app->page=$original;
+}
 foreach ([['backlog_total'=>2],['backlog_total'=>'1'],['conversations'=>array_reverse($app->page['conversations'])]] as $bad) {
     $original=$app->page;
     $app->page=$bad+$original;

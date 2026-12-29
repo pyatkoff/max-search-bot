@@ -38,6 +38,19 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         count($burst) === 1 && $burst[0]['latest_message_id'] === 4 &&
         $burst[0]['idea'] === ['action'=>'reply','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true]);
 
+    $image=$pdo->quote(json_encode(ConversationRecordClock::stamp(['attachments'=>[['type'=>'image']]],$now-60)));
+    $pdo->mutate("UPDATE messages SET text='В четверг забронирую. Нужен прямой рейс.' WHERE id=3;
+        UPDATE messages SET text='',metadata_json=$image WHERE id=4");
+    $photo=$read()['conversations'][0];
+    preparedReplyCheck('A dated decision immediately before a plain photo retains priority only',
+        $photo['latest_message_id']===4 && $photo['idea']['reason']==='booking' && !$photo['idea']['ghost']
+        && $oversight()[0]['idea']===$photo['idea']);
+    $pdo->mutate("UPDATE messages SET text='Уже не надо' WHERE id=4");
+    preparedReplyCheck('A real caption supersedes the dated decision',$oversight()[0]['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='' WHERE id=4; UPDATE messages SET metadata_json=".$stamp(-190)." WHERE id=3");
+    preparedReplyCheck('A separate photo cannot recover old intent',$oversight()[0]['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='Другой состав',metadata_json=".$stamp(-90)." WHERE id=3;
+        UPDATE messages SET text='Двое детей',metadata_json=".$stamp(-60)." WHERE id=4");
     $pdo->mutate("INSERT INTO lead_tasks VALUES(1,101,1,'open','".$utc(-300)."'),(2,101,1,'open','".$utc(3600)."');
         INSERT INTO manager_task_promises VALUES(1,101,'send_calculation');
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel) VALUES
@@ -248,6 +261,35 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && $projections[400]['value_rub']>$projections[402]['value_rub']
         && !isset($projections[403]['priced']) && !isset($projections[404]['priced'])
         && empty($projections[403]['contextual']) && empty($projections[404]['contextual']));
+    // Both viewers must see exactly one internal check. An existing booking,
+    // an open task or a later refusal always wins. The old price stays private.
+    $customerAt=$now-7200;
+    $managerAt=$now-3600;
+    foreach ([401,403] as $cid) {
+        $in=$cid*100+2;
+        $boundary=[ManagerReplyQueueService::SEND_BOUNDARY=>['version'=>1,'customer_message_id'=>$in,'request_event_id'=>0]];
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($package)." WHERE id=".($in-1).";
+            UPDATE conversations SET last_message_at='".$utc($managerAt)."' WHERE id=$cid;
+            INSERT INTO messages VALUES
+                ($in,$cid,'inbound','customer','Как купить этот тур?','".$utc($customerAt)."','telegram',"
+                    .$pdo->quote($stamp($customerAt)).",'guest$cid','checkout$cid'),
+                (".($in+1).",$cid,'outbound','manager','Отправлю ссылку на договор','".$utc($managerAt)."','telegram',"
+                    .$pdo->quote($stamp($managerAt,$boundary)).",'1','reply$cid')");
+    }
+    $projections=[];
+    $audit=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$auditMeta,$collect);
+    $check=[401=>['action'=>'check_booking','reason'=>'review','ghost'=>false,'sales_check'=>'checkout']];
+    preparedReplyCheck('Only an unfinished sale appears for both viewers, with no price, turn or shortcut',
+        $read()===$check && array_column($audit,'idea','id')===$check && empty($projections[401]['priced'])
+        && $audit[0]['idea_next']==='review' && $audit[0]['turn']===null);
+    $pdo->mutate("INSERT INTO lead_tasks VALUES(417,401,1,'open','".$utc($now+600)."')");
+    preparedReplyCheck('An existing task still owns the next step',($read()[401]['action'] ?? '')==='task');
+    $pdo->mutate("DELETE FROM lead_tasks WHERE id=417; UPDATE messages SET text='Не пишите мне' WHERE id=40102");
+    preparedReplyCheck('Opt-out blocks the check for both viewers',$read()===[]
+        && Manager3IdeaFeed::page($pdo,2,'admin',$utc($now))===[]);
+    $pdo->mutate("DELETE FROM messages WHERE id IN (40102,40103,40302,40303);
+        UPDATE conversations SET last_message_at='".$utc($now-$day)."' WHERE id=401;
+        UPDATE conversations SET last_message_at='".$utc($now-2*$day)."' WHERE id=403");
     // This format names the inclusions, but has no airport, route or party.
     // The true total informs the projection only. Never grant a new contact.
     $short="Здравствуйте! ☀️\nМеня зовут Анна, менеджер турагентства AnyTour! 🌴\n"

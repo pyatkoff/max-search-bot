@@ -3555,6 +3555,37 @@ for (const width of [320,390,430,768,1440]) {
   });
 }
 
+base('Manager3 Ideas sales checks explain what to verify without offering a reply',async({page})=>{
+  await page.clock.install();
+  const conversations=[
+    ['checkout','check_booking','Порядок оформления отправила.'],
+    ['origin','check_offer','Отправила варианты вылета.'],
+    ['party','check_offer','Пересчитала стоимость тура.']
+  ].map(([sales_check,action,last_preview_text],i)=>({id:7+i,display_name:'Гость '+i,channel:'telegram',
+    project_key:'anytour',priority_reason:'recent',next_action:'review',last_preview_text,
+    idea:{action,reason:'review',ghost:false,sales_check}}));
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations}});
+  const card=page.locator('.m3in-first');
+  await expect(card).toContainText('Проверить, оформлена ли бронь');
+  await expect(card.locator('.m3in-start button')).toHaveText(['Открыть переписку']);
+  await expect(card.locator('.m3in-ready,.m3in-decide')).toHaveCount(0);
+  const entries=page.locator('.m3in-entry');
+  for (const width of [1440,768,430,390]) {
+    await page.setViewportSize({width,height:680});
+    await expect(entries.locator('.m3in-action')).toHaveText([
+      'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы']);
+    await expect(entries.locator('.m3in-date')).toHaveText([
+      'Турист спрашивал о покупке','Турист исключил этот город','В расчёте меньше взрослых']);
+    await expect(entries.locator('.m3in-reply,.m3in-ready,.m3in-decide')).toHaveCount(0);
+    await bounded(page);
+  }
+  await entries.last().locator('.m3in-more').click();
+  await expect(page.locator('.m3in-sheet')).toContainText('Сверить состав группы · В расчёте меньше взрослых');
+  await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas sent offers remain private reviews even next to a fresh price objection',async({page},testInfo)=>{
   await page.clock.install();
   const sent={id:7,display_name:'Оксана',channel:'telegram',project_key:'anytour',priority_reason:'recent',

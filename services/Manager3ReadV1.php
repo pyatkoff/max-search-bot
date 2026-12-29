@@ -56,7 +56,13 @@ final class Manager3ReadV1
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
         $idea = self::fields($value, ['action','reason','ghost'],
-            ['at','since','day','profit','baseline','long_wait','backlog','contextual','offer_at']);
+            ['at','since','day','profit','baseline','long_wait','backlog','contextual','offer_at','sales_check']);
+        if (array_key_exists('sales_check',$idea)) {
+            $check=$idea['sales_check'];
+            if (!in_array($check,['checkout','party','origin'],true) || $idea['reason']!=='review'
+                || $idea['action']!==($check==='checkout'?'check_booking':'check_offer')
+                || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_sales_check');
+        }
         foreach (['profit','baseline','long_wait','backlog','contextual'] as $flag) {
             if (array_key_exists($flag, $idea) && $idea[$flag] !== true) {
                 throw new UnexpectedValueException('invalid_manager3_idea_flag');
@@ -216,7 +222,7 @@ final class Manager3ReadV1
                 $entry = self::inboxEntry($row);
                 if ($action === 'ideas') {
                     $idea = self::idea($row['idea'] ?? null);
-                    if ((isset($idea['backlog']) || isset($idea['offer_at'])) && $entry['next_action']!=='review') {
+                    if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
                     }
                     if ($idea['reason'] === 'urgent' || isset($idea['at'])

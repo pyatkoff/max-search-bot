@@ -2071,7 +2071,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
-    if (ideas) addTripShortcuts(dialog,row,item);
+    if (ideas && !row.idea?.salesCheck) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -2280,6 +2280,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     reprice:'Актуализировать цену и уточнить решение',ask_review:'Узнать, как прошла поездка',
     early_booking:'Проверить раннее бронирование',new_year:'Напомнить о турах на Новый год'
   };
+  const salesChecks={
+    checkout:['Проверить, оформлена ли бронь','Турист спрашивал о покупке'],
+    origin:['Сверить город вылета','Турист исключил этот город'],
+    party:['Сверить состав группы','В расчёте меньше взрослых']
+  };
   function smartReason({reason,at,since,day,longWait,offerAt}) {
     if (offerAt) return 'С '+briefTime(offerAt)+' МСК нет ответа на предложение';
     if (reason==='near_departure' || reason==='later_departure') {
@@ -2321,6 +2326,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const date=stamp?briefTime(stamp)+' МСК':calendarDay(row.day);
       return [ideaLabels.review,date || 'На разбор'];
     }
+    if (row.idea?.salesCheck) return salesChecks[row.idea.salesCheck];
     if (row.idea?.offerAt) return ['Проверить отправленную подборку',smartReason(row.idea)];
     if (row.idea) return [ideaLabels[row.idea.action],smartReason(row.idea)];
     if (row.queueReason) {

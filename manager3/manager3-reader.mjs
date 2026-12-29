@@ -66,6 +66,13 @@ function tripDay(value) {
 function ideaSummary(raw) {
   const {action,reason,ghost} = raw;
   const idea = {action,reason,ghost};
+  if (Object.hasOwn(raw,'sales_check')) {
+    const salesCheck=raw.sales_check;
+    requireValid(Object.keys(raw).length===4 && reason==='review' && ghost===false &&
+      ['checkout','origin','party'].includes(salesCheck) &&
+      action===(salesCheck==='checkout'?'check_booking':'check_offer'));
+    return Object.freeze({...idea,salesCheck});
+  }
   // Only the fact that the estimate contributed. Keep amounts and inputs private.
   if (raw.profit === true) idea.profit = true;
   else if (raw.baseline === true) idea.baseline = true;
@@ -150,7 +157,7 @@ function inbox(result, ideas = false) {
     requireValid(!seen.has(item.id));
     seen.add(item.id);
     if (ideas) item.idea = ideaSummary(row.idea);
-    if (item.idea?.backlog || item.idea?.offerAt) requireValid(row.next_action === 'review');
+    if (item.idea?.backlog || item.idea?.offerAt || item.idea?.salesCheck) requireValid(row.next_action === 'review');
     if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
     if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
         && parseMessageTime(row.message_day+'T00:00:00Z')!==null) item.day=row.message_day;

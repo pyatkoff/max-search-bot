@@ -34,6 +34,7 @@ READ_API = (
     'services/Manager3TripFit.php', 'services/NightsParser.php', 'services/BudgetParser.php', 'services/DestinationHintService.php',
     'services/Manager3TripAnswers.php', 'services/ModeledConversionQuestionnaireContext.php',
     'services/Manager3IdeaBookings.php', 'services/Manager3IdeaFollowUps.php', 'services/Manager3IdeaOutreach.php',
+    'services/Manager3OfferGap.php', 'services/Manager3SaleReview.php',
     'services/ManagerSelectionPackagePrice.php',
     'services/Manager3IdeaReminders.php', 'services/ManagerGhostHandoff.php', 'services/ManagerPreparationPolicy.php',
     'services/ManagerPromiseCalculationService.php', 'services/ManagerRequestProfileService.php',

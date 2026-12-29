@@ -30,7 +30,8 @@ final class Manager3IdeaFeed
     }
 
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
-    public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false): ?array
+    public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false,
+        bool $confirmedRequest=false): ?array
     {
         $assigned = $row['manager_id'] !== null;
         $pending = $work['needed'] && !$work['restricted'];
@@ -71,6 +72,12 @@ final class Manager3IdeaFeed
         $interest=isset($input['idea_preview']) || ($since!==null && $latest!==null && $since>$latest)
             || ($latest!==null && $latest!==($evidence['at'] ?? null))
             ? null : ($evidence['interest'] ?? null);
+        // A verified handoff can start just after the final numeric answer.
+        // Its questionnaire changes only the priority of that same pending turn.
+        if ($confirmedRequest && $pending && isset($input['input_id'],$input['input_at'])
+            && $input['input_id']===($evidence['id'] ?? null) && $latest===($evidence['at'] ?? null)
+            && ($evidence['interest'] ?? null)===null && !isset($input['idea_preview'])
+            && ($input['next_action'] ?? null)!=='no_contact') $interest='request';
         $olderQuestion = $since !== null && $since < ($input['input_at'] ?? 0);
         $acknowledgement = !$olderQuestion && ($interest==='courtesy' || !empty($input['courtesy']));
         if ($latest!==null && $latest<=$now && $since!==null && $latest-$since>=self::DAY) $since=$latest;
@@ -83,7 +90,8 @@ final class Manager3IdeaFeed
         $action = $pending ? ($input['next_action'] ?? null) : null;
         $support = $pending && ($code === 'support' || ($input['support'] ?? false));
         $urgent = $support || $code === 'urgent' || ($sol['priority'] ?? '') === 'high';
-        $booking = $pending && !$support && ($code === 'booking' || ($input['ready_to_book'] ?? false));
+        $booking = $pending && !$support && ($code === 'booking' || ($input['ready_to_book'] ?? false)
+            || (!empty($input['photo_decision']) && $age<self::DAY && !$undated && $action!=='no_contact'));
         // Use the shared full-series category only for ranking. It cannot confer
         // a draft, a new turn ID, financial evidence or a contact permission.
         $series=$pending ? ($work['series_reason']??null) : null;
@@ -320,8 +328,16 @@ final class Manager3IdeaFeed
             $forecast = $values[$id] ?? null;
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
-                ($forecast['source'] ?? null)==='baseline') ?? $reminders[$id] ?? null;
+                ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request'])) ?? $reminders[$id] ?? null;
             if ($entry !== null) {
+                if (isset($entry['idea']['sales_check'])) {
+                    $check=$entry['idea']['sales_check'];
+                    if (isset($settled[$id]) || ($forecast['sales_check'] ?? null)!==$check) continue;
+                    // Same-length keys as a live question. Keep open booking
+                    // instructions, travel support and deadlines ahead of a review.
+                    $entry['sort']=[5,$check==='checkout' ? -1 : 0,-$value,
+                        -$entry['sort'][1],1,PHP_INT_MAX,1,1,1,(int)$id];
+                }
                 if (isset($entry['idea']['offer_at'])) {
                     if (isset($settled[$id]) || !$forecast) continue;
                     $entry['sort']=[8,-$value,$entry['sort'][1],(int)$id];
