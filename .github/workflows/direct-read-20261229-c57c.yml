@@ -1,4 +1,4 @@
-name: Check private storage boundary for a separate Direct profile
+name: Check Direct connection page runtime and remove temporary check
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '67aca937bacf150f06107d3f480d06d3c73dc43b' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'd5279a661003faba3cc5ba944473449297442ca0' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -21,7 +21,7 @@ jobs:
       - name: Create one-time public key
         id: setup
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py prepare
-      - name: Publish only the public key for the encrypted input
+      - name: Publish only the public key for the sealed result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: session-${{ steps.setup.outputs.public }}
@@ -34,8 +34,8 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: 'b5f6998ba57c0fd6b7098b25dce1431d2571728af4f14d8b2c524466cf756d9c'
-          OWNER_PUBLIC: '038c77fbc7f4ece2c026c4d7c5d61ebd6a62aee54ac7f439f9c972a1b047432a'
+          READER_SHA256: '9f962ebfe6383461eaacdbfcb02ed202056ca5b09f8fb7ad88f3f9c9dd1ed390'
+          OWNER_PUBLIC: 'daabb203702f69ac58e861e3c15c8fb803c0938d6a211ceff94e7b945d3a451f'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

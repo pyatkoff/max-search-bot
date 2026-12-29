@@ -1,4 +1,4 @@
-"""Check only the private storage boundary for an extra Direct profile."""
+"""Check the Direct site PHP runtime with one temporary no-credential handler."""
 import json
 import logging
 import os
@@ -61,20 +61,53 @@ def load_local_config(output):
     token = conf('YANDEX_OAUTH_TOKEN')
     if not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token):
         raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
-    home = Path.home()
     base = ROOT.parents[1]
-    output['private_parent'] = str(base) if base == Path('/var/www/anytoour/data') else None
-    output['home_location'] = 'parent' if home == base else 'other'
-    output['parent_owned'] = base.stat().st_uid == os.geteuid()
-    output['parent_secure'] = base.resolve() == base and (base.stat().st_mode & 0o022) == 0
-    output['parent_writable'] = os.access(base, os.W_OK | os.X_OK)
-    output['secure_home'] = (home.is_absolute() and home.is_dir() and home.resolve() == home
-        and home.stat().st_uid == os.geteuid() and (home.stat().st_mode & 0o022) == 0
-        and (home == base or home.parent == Path('/home')) and os.access(home, os.W_OK | os.X_OK))
-    output['profiles_exist'] = os.path.lexists(base / '.anytour-direct-profiles')
-    output['root_owned'] = ROOT.stat().st_uid == os.geteuid()
-    output['existing_environment_private'] = (envfile.stat().st_mode & 0o077) == 0
+    if Path.home() != base or base.resolve() != base or base.stat().st_uid != os.geteuid():
+        raise Stop('UNEXPECTED_BASE')
+    if not os.access(ROOT, os.W_OK) or ROOT.stat().st_uid != os.geteuid():
+        raise Stop('ROOT_NOT_WRITABLE')
     output['status'] = 'observed'
+    output['existing_endpoint'] = os.path.lexists(ROOT / 'direct-connect.php')
+    output['other_web_roots'] = [p for p in ['public','htdocs','web','public_html'] if (ROOT/p).is_dir()]
+    output['site_rules'] = (ROOT / '.htaccess').is_file()
+    marker = os.urandom(16).hex()
+    script = """<?php
+    ini_set('display_errors','0');
+    header('Cache-Control: no-store');
+    header('Content-Type: application/json');
+    $dir=dirname(__DIR__,2);
+    echo json_encode(array('nonce'=>'MARK', 'version'=>PHP_VERSION_ID,
+        'https'=>!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS']!=='off',
+        'proxy_https'=>isset($_SERVER['HTTP_X_FORWARDED_PROTO']) && $_SERVER['HTTP_X_FORWARDED_PROTO']==='https',
+        'curl'=>function_exists('curl_init'), 'crypto'=>function_exists('hash_hmac'),
+        'writable'=>@is_writable($dir), 'readable'=>@is_readable($dir),
+        'own'=>function_exists('posix_geteuid') ? @fileowner($dir)===posix_geteuid() : null,
+        'link'=>function_exists('link'), 'is_root'=>realpath($_SERVER['DOCUMENT_ROOT'])===__DIR__));
+    """.replace('MARK',marker)
+    dest = ROOT / ('direct-connect-check-'+os.urandom(12).hex()+'.php')
+    with dest.open('xb') as f:
+        saved = os.fstat(f.fileno())
+        f.write(script.encode())
+        os.fchmod(f.fileno(),0o644)
+    try:
+        try:
+            opener = urllib.request.build_opener(NoRedirect())
+            with opener.open('https://d.anytoour.ru/'+dest.name,timeout=10) as r:
+                output['http'] = r.getcode()
+                buf = r.read(4096)
+                if buf.startswith(b'<?php'):
+                    output['runtime']='STATIC'
+                elif (v:=json.loads(buf)).get('nonce')==marker:
+                    output['runtime']='PHP'
+                    output['capabilities']={k:x for k,x in v.items() if type(x) in (bool,int,type(None))}
+        except urllib.error.HTTPError as e:
+            output['http']=e.code
+        except Exception as e:
+            output['error_type']=type(e).__name__
+    finally:
+        if os.path.samestat(saved,dest.lstat()):
+            dest.unlink()
+            output['removed']=True
 
 
 if __name__ == '__main__':
