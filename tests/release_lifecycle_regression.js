@@ -347,6 +347,69 @@ async function verifyReleaseSlot() {
       path=>lookup({...native,head_sha:source})(path.replace('?ref='+source,'?ref='+sha))),
       'unclassified_gate','even the same checkout cancellation is not accepted on future sources');
   }
+  // PR2335's original preparation saw a new CI observer after the ten checks.
+  // Its successful job must be proven independently of the deployment gates.
+  {
+    const sha='1f63e34671f69e035bc0201d24d0891808c56a74';
+    const recovery={...c,sha,lateObserverRecovery:true};
+    const late={...observerRun,id:52612697529,head_sha:sha,created_at:'2026-12-29T21:00:10Z',conclusion:'success'};
+    const steps=['Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
+      'Post Run actions/checkout@v4','Complete job'].map(name=>({name,status:'completed',conclusion:'success'}));
+    const job={...observerJob,id:162806799514,runner_id:1000404095,run_id:late.id,head_sha:sha,steps,
+      started_at:'2026-12-29T21:00:39Z',completed_at:'2026-12-29T21:00:54Z',conclusion:'success'};
+    const sample=(advisories=[late])=>({total_count:runs.length+advisories.length,
+      workflow_runs:[...runs.map(run=>({...run,head_sha:sha})),...advisories]});
+    const lookup=(jobs=[job],badPin='')=>async path=>{
+      if(path==='/actions/runs/'+late.id+'/attempts/1/jobs?per_page=100')return {total_count:jobs.length,jobs};
+      const file=await observerRead()(path.replace('?ref='+sha,'?ref='+observerSha));
+      return file.path===badPin?{...file,sha:head}:file;
+    };
+    const accepted=await selectReleaseRuns(sample(),recovery,lookup());
+    check(accepted.waiting,false,'PR2335 completed observer is authenticated');
+    check(accepted.runs.total_count,runs.length,'PR2335 retains the entire original release');
+    check(gateState(accepted.runs,recovery),'ready','PR2335 requires all original checks');
+    const pending=await selectReleaseRuns(sample([late,{...late,id:late.id+1,status:'queued',conclusion:null}]),
+      recovery,lookup());
+    check(pending.waiting,true,'PR2335 still waits for an independent observer');
+    check(gateState(pending.runs,recovery),'ready','pending observer and deployment gates are independent');
+    const changed=copy(accepted.runs);
+    changed.workflow_runs[2].conclusion='failure';
+    await rejects(()=>gateState(changed,recovery),'required_gate_failed','PR2335 cannot replace a failed TLS gate');
+    for(const context of [recovery,{...c,sha}])
+      for(const absent of [[],[{...late,id:late.id+1}]])
+        await rejects(()=>selectReleaseRuns(sample(absent),context,lookup()),'unclassified_gate',
+          'PR2335 original observer remains required on later reads');
+    for(const [changes,reason='unclassified_gate']of [
+      [{run_attempt:2},'untrusted_run'],[{head_sha:source},'untrusted_run'],[{head_branch:'fork'},'untrusted_run'],
+      [{created_at:'2026-12-29T21:00:09Z'}],[{workflow_id:1}],[{display_title:'other'}],
+      [{repository:{...ownerRepo,id:1}}],[{head_repository:{...ownerRepo,id:1}}],
+      [{status:'queued',conclusion:null}],[{status:'in_progress',conclusion:null}],
+      [{conclusion:'skipped'}],[{conclusion:'failure'}],[{conclusion:'cancelled'}]
+    ])await rejects(()=>selectReleaseRuns(sample([{...late,...changes}]),recovery,lookup()),reason,
+      'PR2335 altered observer '+Object.keys(changes).join(','));
+    for(const jobs of [[],[job,{...job,id:job.id+1}]])
+      await rejects(()=>selectReleaseRuns(sample(),recovery,lookup(jobs)),'unclassified_gate','PR2335 job count');
+    for(const changes of [{id:job.id+1},{runner_id:0},{run_id:late.id+1},{run_attempt:2},{name:'release-slot'},
+      {head_sha:source},{status:'in_progress'},{conclusion:'skipped'},{started_at:'2026-12-29T21:00:23Z'},
+      {completed_at:'2026-12-29T21:00:55Z'},{steps:[]},{steps:steps.slice(1)},{steps:[...steps].reverse()}])
+      await rejects(()=>selectReleaseRuns(sample(),recovery,lookup([{...job,...changes}])),'unclassified_gate',
+        'PR2335 altered job '+Object.keys(changes).join(','));
+    for(const [i,step]of steps.entries()){
+      for(const [key,value]of [['name','other'],['status','in_progress'],['conclusion','skipped']]){
+        const changed=copy(job);
+        changed.steps[i][key]=value;
+        await rejects(()=>selectReleaseRuns(sample(),recovery,lookup([changed])),'unclassified_gate',
+          'PR2335 altered '+key+' on '+step.name);
+      }
+    }
+    for(const file of [observerPath,'tools/release_ci_event.js'])
+      await rejects(()=>selectReleaseRuns(sample(),recovery,lookup([job],file)),'unclassified_gate',
+        'PR2335 refuses modified observer source '+file);
+    await rejects(()=>selectReleaseRuns(nextSnapshot,{...otherSource,lateObserverRecovery:true},readNext),
+      'unclassified_gate','PR2335 cannot authorize other revisions');
+    await rejects(()=>selectReleaseRuns(sample(),{...recovery,checkoutObserverRecovery:true},lookup()),
+      'unclassified_gate','PR2335 cannot reuse the PR2193 exception');
+  }
   const otherSelection=await selectReleaseRuns(nextSnapshot,otherSource,readNext);
   check(gateState(otherSelection.runs,otherSource),'ready','verified skipped observer on a subsequent release');
   const queued={...nextSnapshot,workflow_runs:[...runs,{...nextRun,status:'queued',conclusion:null}]};
