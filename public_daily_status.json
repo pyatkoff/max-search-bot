@@ -1,16 +1,16 @@
 {
     "ok": true,
-    "generated_at": "2026-12-29T18:30:14+00:00",
+    "generated_at": "2026-12-29T19:10:35+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 32,
-        "raw_sessions": 32,
+        "sessions": 33,
+        "raw_sessions": 33,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 32,
+            "resolved": 33,
             "unresolved": 0
         },
         "started": 27,
@@ -20,7 +20,7 @@
         "post_tour_manager_cta_shown": 1,
         "manager_requested": 23,
         "manager_replied": 14,
-        "customer_replied_after_manager": 10,
+        "customer_replied_after_manager": 11,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 1,
@@ -31,10 +31,10 @@
             "max_seconds": 55940
         },
         "drop_points": {
-            "customer_replied_after_manager": 10,
+            "customer_replied_after_manager": 11,
             "manager_requested": 9,
-            "started_only": 5,
-            "manager_replied": 4,
+            "started_only": 6,
+            "manager_replied": 3,
             "collecting_needs": 3,
             "tours_opened": 1
         },
@@ -43,18 +43,18 @@
             "excessive_turns": 1
         },
         "calendar_day": {
-            "conversations_started": 19,
+            "conversations_started": 20,
             "needs_collected_from_started": 1,
             "tours_opened_from_started": 1,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
             "manager_requested": 14,
             "manager_replied": 6,
-            "customer_replied_after_manager": 5
+            "customer_replied_after_manager": 6
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-29T18:30:14Z",
+        "sampled_at": "2026-12-29T19:10:35Z",
         "available": true,
         "error": null,
         "mode": "send",
