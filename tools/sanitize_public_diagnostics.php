@@ -9,6 +9,56 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 function publicManager3Feed(mixed $value): array
 {
     if (!is_array($value) || !is_bool($value['ok'] ?? null)) return ['ok'=>false];
+    if (!array_key_exists('checks',$value)) return publicManager3Inventory($value);
+    if (!is_array($value['checks'])) return ['ok'=>false];
+    $checks=[];
+    $extra=[];
+    $groups=publicManager3OutcomeGroups();
+    foreach (['inventory'=>[]]+$groups as $probe=>$keys) {
+        $check=$value['checks'][$probe] ?? null;
+        if (!is_array($check) || !array_is_list($check) || count($check)!==2
+            || !in_array($check[0],['complete','invalid','database','changed','type','json','limit','access','unavailable'],true)
+            || !is_int($check[1]) || $check[1]<0 || $check[1]>60000) return ['ok'=>false];
+        $checks[$probe]=$check;
+        if ($probe==='inventory') continue;
+        $group=array_intersect_key($value,array_flip($keys));
+        $value=array_diff_key($value,$group);
+        if ($check[0]!=='complete') continue;
+        if (count($group)!==count($keys)
+            || array_filter($group,static fn($n)=>!is_int($n) || $n<0)
+            || ($probe==='crm' && !publicManager3ComparisonValid($group))
+            || ($probe==='dialogue' && !publicManager3DialogueValid($group))) {
+            $checks[$probe][0]='invalid';
+            continue;
+        }
+        $extra+=$group;
+    }
+    // Unknown or incomplete inventory never becomes zero. Outcomes remain
+    // separately readable even when the all-conversation scan timed out.
+    $core=['ok'=>false];
+    if ($checks['inventory'][0]==='complete') {
+        $core=publicManager3Inventory($value);
+        if (!isset($core['open'])) $checks['inventory'][0]='invalid';
+    }
+    return $core+['checks'=>$checks]+$extra;
+}
+
+function publicManager3OutcomeGroups(): array
+{
+    return [
+        'collect'=>['validation_recorded','validation_observations','validation_matched','validation_sales'],
+        'retrospective'=>['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
+        'crm'=>['crm_total','crm_total_sales','crm_closed','crm_sales','crm_priced_sales',
+            'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
+            'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
+        'dialogue'=>publicManager3DialogueCounters(),
+    ];
+}
+
+/** Unversioned reports use a single strict projection. Preserve field order. */
+function publicManager3Inventory(array $value): array
+{
+    $groups=publicManager3OutcomeGroups();
     $summary = ['ok'=>$value['ok']];
     foreach (['open','eligible','forecasted','baseline','missing_forecast','pending','covered_pending',
         'active','deferred','excluded','assigned_pending','owner_missing','missing','duplicates','pages'] as $name) {
@@ -30,8 +80,7 @@ function publicManager3Feed(mixed $value): array
         ['priced_reviews','top_priced_offers','top_requests'],
         ['departure_estimates','fit_matches','fit_partial','fit_mismatches','top_departures','top_fit_checked','top_individual'],
         ['delivery_checks'],
-        ['validation_recorded','validation_observations','validation_matched','validation_sales'],
-        ['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
+        $groups['collect'],$groups['retrospective'],
         ['recent14_open','recent14_eligible','recent14_forecasted','recent14_individual',
             'recent14_behavioural','recent14_general','recent14_missing','recent14_valued',
             'recent14_departures','recent14_compared','recent14_customers','recent14_customer_individual',
@@ -43,10 +92,7 @@ function publicManager3Feed(mixed $value): array
         ['all_individual','all_general','all_behavioural','all_history_only',
             'all_general_no_input','all_general_clock','all_general_blocked',
             'all_general_receipt','all_general_profile','all_general_other'],
-        ['crm_total','crm_total_sales','crm_closed','crm_sales','crm_priced_sales',
-            'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
-            'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
-        publicManager3DialogueCounters(),
+        $groups['crm'],$groups['dialogue'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {

@@ -176,6 +176,10 @@ final class Manager3ForecastValidation
     {
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $index=$mysql ? ' FORCE INDEX (ix_profile_scope_time)' : '';
+        // Most historical outcomes have no event. Bound each ordered lookup
+        // to the current conversation even when no matching row exists.
+        $messages=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
+        $events=$mysql ? ' FORCE INDEX (idx_conversation_events_conversation)' : '';
         $scalar=static function(string $alias,string $path)use($mysql):string{
             $get="JSON_EXTRACT(CASE WHEN LENGTH($alias.profile_json)<=131072 AND JSON_VALID($alias.profile_json)
                 THEN $alias.profile_json ELSE '{}' END,'$.$path')";
@@ -186,7 +190,7 @@ final class Manager3ForecastValidation
         $access=$scalar('f','access_status');
         $anchor=$scalar('f','semantic_prediction.current_request_anchor');
         $human=ManagerReplyQueueService::humanSql('h',$mysql).' AND '.Manager3TurnSignals::notRestartSql('h');
-        $turn="SELECT h.id FROM messages h WHERE h.conversation_id=c.id AND $human
+        $turn="SELECT h.id FROM messages h$messages WHERE h.conversation_id=c.id AND $human
             AND (r.id IS NULL OR h.id<r.id) ORDER BY h.id LIMIT 1";
         $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1000) */ a.latest,c.id,c.customer_id,c.customer_channel_id,
                 c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
@@ -202,11 +206,11 @@ final class Manager3ForecastValidation
                 j.source_id anchor_id,($turn) first_id,($turn OFFSET 1) second_id,($turn OFFSET 2) third_id,
                 r.id reply_id,r.channel reply_channel,SUBSTR(r.metadata_json,1,16385) reply_meta
             FROM ($sample) a JOIN conversations c ON c.id=a.id
-            LEFT JOIN conversation_events e ON e.id=(SELECT t.id FROM conversation_events t WHERE t.conversation_id=c.id
+            LEFT JOIN conversation_events e ON e.id=(SELECT t.id FROM conversation_events t$events WHERE t.conversation_id=c.id
                 AND t.event_type='sales_pipeline_outcome_observed' ORDER BY t.id LIMIT 1)
             LEFT JOIN lead_outcome_trip_bindings b ON b.id=(SELECT t.id FROM lead_outcome_trip_bindings t
                 WHERE t.conversation_id=c.id ORDER BY t.id LIMIT 1)
-            LEFT JOIN messages r ON r.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id
+            LEFT JOIN messages r ON r.id=(SELECT m.id FROM messages m$messages WHERE m.conversation_id=c.id
                 AND m.direction='outbound' AND m.sender_type='manager' ORDER BY m.id LIMIT 1)
             LEFT JOIN modeled_conversion_profile_versions v ON v.id=a.latest
             LEFT JOIN modeled_conversion_profile_versions f ON f.id=(SELECT q.id FROM modeled_conversion_profile_versions q$index
