@@ -24,8 +24,14 @@ final class GhostEventsQualityReader
     private const MODES_FROM=1797788478;
     private const READY='qh.prepared.ghost_events.ready_since2187';
     private const READY_FROM=1797767240; // #2187, 2026-12-20 11:47:20 UTC
-    // Historical reads only. #2201 and #2207 used the same automatic contract before the prompt changed.
-    private const CONTRACT_2201_2207='2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9';
+    // Historical reads only, newest first. Prompt changes rotate the automatic job key.
+    // Keep the outgoing contract while its jobs are in the reporting window.
+    private const HISTORICAL_CONTRACTS=[
+        '474c6906ef4059ccb80e645ed19dd3d2f95736fc678804a3f99f4c52c12243b3', // #2251 through #2318
+        '60e6057ebc0d19ecebd6bea3bab339d35393a5a12fc1224f15bdb4ab7f94c977', // #2243
+        '94ec80c963248e7b8fedbe035bf32953c305c27ff73d21d9c106d3ab0498c77e', // #2206, including #2226
+        '2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9', // #2201 and #2207
+    ];
     private const ACTIONS=['no_contact','check_offer','prepare_selection','clarify','answer_question'];
     private const STOPS=['input_unavailable','quiet_window_limit','job_lookup_failed','job_unavailable',
         'claim_not_acquired','generation_lock_busy','model_slot_busy','quiet_window_open'];
@@ -299,10 +305,13 @@ final class GhostEventsQualityReader
         return $counts;
     }
 
-    private static function previousJob(int $cid,int $input): string
+    private static function automaticJobs(int $cid,int $input): array
     {
         $prefix=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX;
-        return $prefix.substr(hash('sha256',serialize([$cid,$input,self::CONTRACT_2201_2207])),strlen($prefix));
+        $ids=[ManagerPreparedReplyService::automaticJobId($cid,$input)];
+        foreach(self::HISTORICAL_CONTRACTS as $contract)
+            $ids[]=$prefix.substr(hash('sha256',serialize([$cid,$input,$contract])),strlen($prefix));
+        return array_unique($ids);
     }
 
     private function immediateStamp(string $json): string
@@ -327,6 +336,7 @@ final class GhostEventsQualityReader
         $native=$this->immediateStamp($json);
         return 'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[0]').' END AS received_ms,'
             .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms,'
+            ."CASE WHEN $native THEN 1 ELSE 0 END AS immediate_input,"
             ."CASE WHEN t.queue_lane='waiting' AND $native THEN CASE
                 WHEN $type='contact' THEN 'contact'
                 WHEN $type='message' AND $early THEN 'handoff_message'
@@ -376,10 +386,13 @@ final class GhostEventsQualityReader
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
                 t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,t.claimed_ms,t.sol_request_ms,
+                t.job_lookup_started_ms,t.job_lookup_finished_ms,g.decided_ms,m.fallback_attempted,m.ttfb_ms,m.total_ms,
                 g.result_kind,g.requested_tier,c.id AS cid,$clock AS recorded,
                 r.prepared_at,".$this->actionProjection().",".$this->webhookProjection()."
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
             LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
+            LEFT JOIN manager_ghost_sol_metrics m ON g.result_kind='failed' AND m.job_id=t.job_id
+                AND m.request_started_ms=t.sol_request_ms
             LEFT JOIN manager_prepared_replies r ON t.has_draft=0 AND r.job_id=t.job_id AND r.conversation_id=s.conversation_id
                 AND r.project_key='anytour' AND r.status='ready' AND r.purpose='background' AND r.ghost_id IS NULL
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
@@ -395,30 +408,27 @@ final class GhostEventsQualityReader
         $inputs=[];$n=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
-            $id=ManagerPreparedReplyService::automaticJobId((int)$row['cid'],(int)$row['incoming_message_id']);
+            $id=(int)$row['incoming_message_id'];
+            $inputs[$id]['candidates']??=self::automaticJobs((int)$row['cid'],$id);
             if($row['trigger_source']==='event')$inputs[$id]['event']??=$row;
-            if($row['job_id']===$id||($row['job_id']!==null&&$row['job_id']===self::previousJob((int)$row['cid'],(int)$row['incoming_message_id'])))
+            if(in_array($row['job_id'],$inputs[$id]['candidates'],true))
                 $inputs[$id]['claims'][$row['job_id']]=$row;
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
         $q->closeCursor();
         $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],
-            'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[]]);
+            'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[],'failed_by_trace'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
-        // A rollout can leave two valid job keys for one input. Either may commit before its trace.
-        $selected=$previous=[];
-        foreach($inputs as $id=>$input){
-            $event=$input['event'];
-            $selected[]=$id;
-            $selected[]=$previous[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
-        }
+        // A rollout can leave several valid keys for one input. Text may commit before its trace.
+        $selected=[];
+        foreach($inputs as $input)foreach($input['candidates'] as $candidate)$selected[]=$candidate;
         $jobs=$inputs?$this->generated($period,true,$selected):[];
         $samples=$webhook=$slow=$dispatch=$late=$paths=$latePaths=[];
-        foreach($inputs as $key=>$input){
+        foreach($inputs as $input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
             $claims=$input['claims']??[];
             $id=null;
-            foreach([$key,$previous[$key]] as $candidate){
+            foreach($input['candidates'] as $candidate){
                 if(!isset($jobs[$candidate])||$jobs[$candidate]['cid']!==(int)$event['cid']
                     ||$jobs[$candidate]['at']<gmdate('Y-m-d H:i:s',(int)$event['recorded']))continue;
                 // Prefer the first verified text. Current key breaks same-second ties.
@@ -482,6 +492,9 @@ final class GhostEventsQualityReader
                 $bucket=&$lanes[$lane]['failed_by_stage_and_tier'][$stage];
                 $bucket[$tier]=($bucket[$tier]??0)+1;
                 unset($bucket);
+                if(in_array($stage,['deadline_before_request','deadline_after_request','provider_unavailable'],true)){
+                    self::countFailure($lanes[$lane]['failed_by_trace'],$stage,$event,$claim,$period['t']*1000);
+                }
             }
             if($reason==='no_draft'){
                 $valid=(int)$claim['trigger_attempt_ms']>=max((int)$event['trigger_attempt_ms'],(int)$event['recorded']*1000)
@@ -510,8 +523,58 @@ final class GhostEventsQualityReader
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
             'dispatch_scope'=>'Save to first event for all registered inputs, including no draft. Slow subset uses measured save to ready over 5s. Waiting paths split attempts before #2194 from native receipts after sync. Handoff means input stamped in AI. Contact identifies the input type only. Rollout and missing evidence remain unverified.',
             'slow_scope'=>'Saved to ready over 5s. Complete traces use first event and the attempt that prepared the text. Request to ready includes fallback and saving. Stage percentiles are independent.',
+            'failure_scope'=>'Confirmed deadline stages and provider_unavailable only. Source and #2240 sync period use the claimed attempt. Before request, first stamp at or past 3500 ms from receipt. After request, age at Sol request plus reported transfer ms. Fallback records the path only. No TTFB means no recorded first byte.',
             'coverage'=>'Text inputs with recorded event lanes in this window. Original routing only. Excludes untracked inputs. Reasons can include unfinished work. Readiness is independent of display.',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private static function countFailure(array &$counts,string $stage,array $event,array $claim,int $until): void
+    {
+        // APP sync #2240, run 51366470130. Include both boundary seconds in the uncertain interval.
+        // Attempt time alone cannot identify the worker binary.
+        $attempt=(int)$claim['trigger_attempt_ms'];
+        $era=$attempt<1798039555000?'before_2240':($attempt<1798039663000?'sync_2240':'after_2240');
+        $bucket=&$counts[$stage][$claim['trigger_source']][$era];
+        $before=$stage==='deadline_before_request';
+        [$phase,$path]=self::failureTrace($event,$claim,$before,$until)??['unverified','unverified'];
+        if(!$before)$bucket=&$bucket[$phase];
+        $key=$before?$phase:$path;
+        $bucket[$key]=($bucket[$key]??0)+1;
+    }
+
+    /** The first observed threshold crossing does not identify a lock, a slow query or a provider fault. */
+    private static function failureTrace(array $event,array $claim,bool $before,int $until): ?array
+    {
+        $received=(int)$event['received_ms'];$recorded=(int)$event['recorded_ms'];
+        if(!$event['immediate_input']||$received<=0||$recorded-$received>120000
+            ||intdiv($recorded,1000)!==(int)$event['recorded']||$claim['ready_ms']!==null||$claim['has_draft']!==null)return null;
+        $marks=['recorded'=>$recorded,'saved'=>$event['saved_ms'],'first_event'=>$event['trigger_attempt_ms'],
+            'attempt'=>$claim['trigger_attempt_ms'],'worker'=>$claim['worker_enter_ms']];
+        if($claim['trigger_source']==='event'){
+            $marks+=['lookup_start'=>$claim['job_lookup_started_ms'],'lookup_end'=>$claim['job_lookup_finished_ms']];
+        }
+        $marks+=['claim'=>$claim['claimed_ms'],'decision'=>$claim['decided_ms']];
+        $last=$received;$phase=null;
+        foreach($marks as $name=>$stamp){
+            $lastStamp=(int)$stamp;
+            if($lastStamp<$last||$lastStamp>=$until)return null;
+            if($lastStamp-$received>=3500)$phase??=$name;
+            $last=$lastStamp;
+        }
+        if($before)return [$phase??'after_decision',null];
+
+        // The join binds one exact request on this job. Never substitute metrics of a retry or a ready text.
+        $request=(int)$claim['sol_request_ms'];
+        $fallback=$claim['fallback_attempted'];$ttfb=$claim['ttfb_ms'];$total=$claim['total_ms'];
+        if(!in_array($claim['requested_tier'],['fast','default'],true)||$request<$last||$request>=$until
+            ||!in_array($fallback,[0,1,'0','1'],true)
+            ||($ttfb!==null&&(!ctype_digit((string)$ttfb)||$total===null||(int)$ttfb>(int)$total)))return null;
+        $path=((int)$fallback?'fallback':'primary').($ttfb===null?'_no_ttfb':'_ttfb');
+        // A matched path flag can survive an unavailable transfer measurement.
+        if($total===null)return ['unverified',$path];
+        if(!ctype_digit((string)$total)||(int)$total>=$until-$request)return null;
+        $age=$request-$received+(int)$total;
+        return [$age<3500?'lt_3500':($age<6000?'3500_to_5999':'ge_6000'),$path];
     }
 
     // Keep the original event clock even after a retry. Only the successful attempt owns the remaining stamps.
@@ -649,8 +712,7 @@ final class GhostEventsQualityReader
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
             if($input>0&&$saved>0&&$ready>=$saved&&($input===(int)$row['latest_message_id']
-                ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input)
-                ||$id===self::previousJob((int)$row['conversation_id'],$input))){
+                ||in_array($id,self::automaticJobs((int)$row['conversation_id'],$input),true))){
                 $jobs[$id]['saved_ms']=$saved;
                 $jobs[$id]['duration_ms']=$ready-$saved;
                 $trigger=(int)$row['trigger_attempt_ms'];$worker=(int)$row['worker_enter_ms'];$request=(int)$row['sol_request_ms'];

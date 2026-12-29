@@ -83,6 +83,7 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
     $correction='Нет, нужен вылет со 2 января.';
     foreach([
         [$intro,$booking,'второму варианту'],
+        [$intro,'Как проходит покупка?','отдельное подтверждение туроператора'],
         [$intro,$price,'первому варианту'],
         ['Предложение отправлено.',$transfer,'трансфер'],
         [$departure,$correction,'со 2 января'],
@@ -124,6 +125,34 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
     };
     $ask=static fn(array $p)=>ManagerGhostQuickReply::proposal($p,$p['as_of_message_id']);
     foreach([
+        [$intro,['Как купить?'],'Какой вариант'],
+        [$intro,['Как проходит покупка тура?'],'Какой вариант'],
+        [$intro,['Как можно купить этот тур?'],'Какой вариант'],
+        [$intro,['Как забронировать второй вариант?'],'второму варианту'],
+        [$intro,['Первый вариант.','Как его купить?'],'первому варианту'],
+        ['Тур на 7 ночей, цена 115 000 ₽',['Как забронировать тур?'],null],
+        [$intro,['Бронируем!'],'Какой вариант'],
+        [$intro,['Готовы бронировать вариант №3.'],'третьему варианту'],
+        [$intro,['Готов купить тур.'],'Какой вариант'],
+        [$intro,[$booking],'второму варианту'],
+    ] as $i=>[$prompt,$seq,$choice]){
+        $p=$packet($prompt,...$seq);
+        $candidate=ManagerGhostQuickReply::candidate($p,$p['as_of_message_id']);
+        $reply=$candidate['proposal']??[];
+        $draft=$reply['draft']??'';
+        preparedReplyCheck("purchase steps are grounded in the offer and stay fallback-only $i",
+            ($candidate['immediate']??null)===false&&$reply['next_action']==='check_offer'
+            &&$reply['evidence_message_ids']===range(1,count($seq)+1)
+            &&($choice===null||str_contains($draft,$choice))&&substr_count($draft,'?')===(int)($choice==='Какой вариант')
+            &&preg_match('/состав.*мест.*итогов.*цен.*доплат/iu',$draft)
+            &&str_contains($draft,'договор')&&str_contains($draft,'оплаты и отмены')
+            &&str_contains($draft,'отдельное подтверждение туроператора')&&str_contains($draft,'сверьте документы')
+            &&!preg_match('/у нас|пришлите|паспорт|переведите|оплатите|забронирую|места есть|₽|https?:/iu',$draft));
+    }
+    $payment=$ask($packet($intro,'Как оплатить?'))['draft']??'';
+    preparedReplyCheck('payment alone keeps the existing payment guidance',
+        str_contains($payment,'способ оплаты и реквизиты')&&!str_contains($payment,'туроператора'));
+    foreach([
         [$intro,['Готовы бронировать второй вариант.','Как оплатить?'],'второму варианту'],
         [$intro,['Хочу забронировать вариант №3'],'третьему варианту'],
         [$intro,['Бронируем!'],'мест'],
@@ -141,6 +170,10 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         [$intro,'Не готовы бронировать второй вариант'],[$intro,'Готовы бронировать второй вариант, если есть скидка'],
         [$intro,'Как оплатить? Нужна рассрочка'],[$intro,'Цена актуальна? Не пишите мне'],[$intro,'Готовы бронировать первый или второй вариант'],
         [$intro,'Уже оплатили второй вариант. Как оплатить?'],[$intro,'Пришлите реквизиты'],[$intro,'Бронируем?'],
+        [$intro,'Как купить только билет?'],[$intro,'Как забронировать тур, если цена снизится?'],
+        [$intro,'Как купить первый или второй вариант?'],[$intro,'Не пишите мне.','Как купить?'],
+        [$intro,'Как купить тур в рассрочку?'],[$intro,'Как проходит покупка? А возврат?'],
+        ['Здравствуйте!','Как забронировать тур?'],['Бронь подтверждена.','Как купить?'],
         [$departure,'Нет, нужен вылет со 31 февраля.'],[$departure,'Нужен вылет с 02.01 или 04.01'],
         [$departure,'А вылет со 2 января?'],['Когда возвращаетесь?','С 02.01'],[$intro,'Трансфер включён в эту стоимость? И багаж?'],
         ['Уже оформили возврат.','Когда придёт возврат предоплаты за отменённый тур?'],

@@ -62,8 +62,20 @@ $ordinary=ManagerDraftClient::requestBody(ManagerAiDraftService::instructions(),
 foreach (['ordinary'=>$ordinary,'author'=>$author,'reviewer'=>$reviewer] as $role=>$request) {
     $system=$request['input'][0]['content'][0]['text'];
     virtualCheck($role.' provider envelope consumes the exact shared policy once',substr_count($system,$policy)===1);
+    virtualCheck($role.' shares the same quote, selection and purchase guidance',
+        str_contains($policy,'пересчёт тех же вариантов') && str_contains($policy,'по приоритету туриста')
+        && substr_count($system,'На «как купить» дай общий порядок и ближайший шаг')===1);
+    virtualCheck($role.' applies no_contact ahead of any sales advice after refusal',
+        str_contains($policy,'После просьбы прекратить общение')
+        && str_contains($policy,'без нового явного запроса') && str_contains($policy,'next_action=no_contact'));
     virtualCheck($role.' policy is not injected into source data',json_decode($request['input'][1]['content'][0]['text'],true)===($role==='reviewer'?['context'=>$payload,'answer'=>virtualAuthor()]:$payload));
 }
+$assessment=$reviewer['input'][0]['content'][0]['text'];
+virtualCheck('only the reviewer grades missed sales steps while preserving safe abstention',
+    str_contains($assessment,'Продажи оцени в usefulness')
+    && str_contains($assessment,'срыв существенного шага — major')
+    && str_contains($assessment,'уместное молчание')
+    && !str_contains($author['input'][0]['content'][0]['text'],'Продажи оцени в usefulness'));
 foreach (['author','reviewer'] as $role) {
     $contract=['role'=>$role,'instructions'=>VirtualReplyProtocol::instructions($role),'profile'=>VirtualReplyProtocol::profile($role),'schema'=>VirtualReplyProtocol::schema($role)];
     $encode=static fn(array $value):string=>json_encode($value,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);

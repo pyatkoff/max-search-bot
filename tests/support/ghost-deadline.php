@@ -5,11 +5,11 @@ declare(strict_types=1);
 (static function():void {
     $unknown='Какие исключения есть в моём договоре страхования?';
     $optional='Подберите тур в Турцию из Москвы в июне на двоих на 7 ночей';
-    $fixture=static function(string $text,int $age):array {
+    $fixture=static function(string $text,int $age,string $prompt='Здравствуйте!'):array {
         $pdo=preparedReplyFixture();
         $now=ManagerGhostTriggerLatency::now();
         $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-$age);
-        $pdo->mutate("UPDATE messages SET sender_type='ai',text='Здравствуйте!' WHERE id=1;
+        $pdo->mutate("UPDATE messages SET sender_type='ai',text=".$pdo->quote($prompt)." WHERE id=1;
             UPDATE messages SET metadata_json=".$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR)).",text=".$pdo->quote($text)." WHERE id=2");
         return [$pdo,ManagerAutomaticDraftService::request(101,2),$now-$age+3500];
     };
@@ -37,6 +37,58 @@ declare(strict_types=1);
         $run=ManagerAutomaticDraftService::run($job,true,$phase==='sol'?$stall:static fn()=>null,$stall);
         preparedReplyCheck($phase.' shares the same webhook deadline and no later model starts',
             $cancelled&&$run===['state'=>'failed','calls'=>$phase==='sol'?1:2,'fallback'=>(int)($phase==='qwen')]);
+    }
+
+    // End obsolete work during transfer, before it burns the rest of the slot or starts a backup.
+    foreach(['manager_reply','closed','bot_reply','unrelated'] as $case){
+        [$pdo,$job]=$fixture($unknown,10);
+        $stopped=null;
+        $sol=static function(...$args)use($pdo,$case,&$stopped):array{
+            if($case==='closed')$pdo->mutate("UPDATE conversations SET status='closed',closed_at=CURRENT_TIMESTAMP WHERE id=101");
+            else{
+                $role=$case==='bot_reply'?'ai':'manager';
+                $cid=$case==='unrelated'?102:101;
+                $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel)
+                    SELECT 3,$cid,'outbound','$role','Ответ',created_at,channel FROM messages WHERE id=2");
+            }
+            $stopped=end($args)();
+            return ['_error'=>'provider_timeout'];
+        };
+        $run=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['event',ManagerGhostTriggerLatency::now()]);
+        $obsolete=in_array($case,['manager_reply','closed'],true);
+        preparedReplyCheck('only a closed or human-answered chat cancels the occupied slot '.$case,
+            $stopped===$obsolete&&(!$obsolete||($run===['state'=>'stale','calls'=>1,'fallback'=>0]
+            &&ManagerPreparedReplyService::automaticQuietRemaining($job)===null))
+            &&ManagerPreparedReplyService::tryGeneration(101));
+        ManagerPreparedReplyService::releaseGeneration(101);
+    }
+
+    // If the providers cannot help, only the precise adult-count turn can use the local follow-up.
+    foreach(['expired','timeout','unavailable','refused','answered','no_contact','ambiguous'] as $case){
+        [$pdo,$job]=$fixture($case==='ambiguous'?'2 взрослых без детей':'2 взрослых',$case==='expired'?3600:5,
+            'Сколько будет взрослых туристов?');
+        $before=preparedReplySourceState($pdo);
+        $sol=static fn()=>match($case){
+            'no_contact'=>['next_action'=>'no_contact','draft'=>null],
+            'answered'=>['next_action'=>'clarify','draft'=>'Откуда планируете вылететь?'],
+            'refused'=>['_error'=>'provider_refused'],
+            'unavailable'=>['_error'=>'provider_unavailable'],
+            default=>['_error'=>'provider_timeout'],
+        };
+        $run=ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null,['event',ManagerGhostTriggerLatency::now()]);
+        $draft=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
+        $kind=$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn();
+        preparedReplyCheck('bounded local advice after a technical failure '.$case,
+            $before===preparedReplySourceState($pdo)&&!$pdo->sourceWriteAttempts
+            &&ManagerAutomaticDraftService::run($job,true,$sol,static fn()=>null)['calls']===0
+            &&match($case){
+                'answered'=>$kind==='sol'&&$draft==='Откуда планируете вылететь?',
+                'no_contact'=>$kind==='no_draft'&&$draft===null,
+                'refused','ambiguous'=>$kind==='failed'&&$draft===null,
+                default=>$kind===($case==='expired'?'local':'fallback')&&str_contains($draft??'','дети')
+                    &&$run['calls']===($case==='expired'?0:1)
+                    &&ManagerPreparedInputService::linked($pdo,$job)===null,
+            });
     }
 
     // Let an admitted Standard request finish, but never start a second request on borrowed time.
