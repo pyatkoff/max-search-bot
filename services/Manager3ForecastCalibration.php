@@ -141,7 +141,8 @@ final class Manager3ForecastCalibration
             $zone=new DateTimeZone('Europe/Moscow');
             $when=DateTimeImmutable::createFromFormat('!Y-m-d',(string)$date,$zone);
             $day=static fn(int $t)=>(new DateTimeImmutable('@'.$t))->setTimezone($zone)->format('Y-m-d');
-            if (!$when || $when->format('Y-m-d')!==$date || $date<$day($start) || $date>$day($at)) return null;
+            // CRM stores a calendar day. A sale on the forecast day may predate the forecast.
+            if (!$when || $when->format('Y-m-d')!==$date || $date<=$day($start) || $date>$day($at)) return null;
             // CRM sale amount is a proxy for commission. A missing amount has no monetary label.
             $commission=is_numeric($amount) && (float)$amount>0
                 ? (int)min(ModeledConversionDealValue::CAP,round((float)$amount*ModeledConversionDealValue::COMMISSION_RATE))

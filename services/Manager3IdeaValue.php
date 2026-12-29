@@ -10,6 +10,7 @@ require_once __DIR__.'/ModeledConversionStream.php';
 require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/Manager3TripAnswers.php';
+require_once __DIR__.'/Manager3DialogueActivity.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
 
@@ -174,6 +175,7 @@ final class Manager3IdeaValue
                     // An unsuitable price cannot be borrowed for its forecast.
                     if (in_array($package['sales_check'],['origin','party'],true)) $out[$id]['fit']='mismatch';
                 }
+                if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
                 if ($gaps!==null) {
@@ -511,7 +513,7 @@ final class Manager3IdeaValue
             THEN t.metadata_json END AS reply_meta,CASE WHEN LENGTH(s.metadata_json)<=4096
             THEN s.metadata_json END AS input_meta," : '';
         $sql = "SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.manager_id,c.status,c.source_id,$stage stage,
-                s.id input_id,$clock input_at,__PROFILE__,$tail
+                last_turn.inbound_id AS inbound_id,s.id input_id,$clock input_at,__PROFILE__,$tail
                 t.id latest_message_id,
                 CASE WHEN t.channel=c.channel AND t.sender_type='manager' AND t.direction='outbound' THEN 1 ELSE 0 END manager_tail
             FROM conversations c
@@ -1085,7 +1087,8 @@ final class Manager3IdeaValue
         foreach ($permitted as $id=>$item) {
             $answers=$details[$id] ?? [];
             if (isset($item['handoff_sources']) || isset($item['form_dispatch'])) {
-                if (!($dates=Manager3TripAnswers::confirmedDates($answers))) continue;
+                $dates=isset($item['handoff_sources']) ? $answers : Manager3TripAnswers::confirmedDates($answers);
+                if (!$dates) continue;
                 $item['context']['interest']='request';
                 $item['context']['trip']=$dates;
                 $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now,false);

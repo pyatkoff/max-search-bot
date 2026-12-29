@@ -89,6 +89,10 @@ For an ordinary delivered package with empty observations, require a complete co
 
 ### Forecast coverage
 
+A verified family handoff can establish a single departure day even if a customer wrote the day next to the month or attached a word to the child count. Match each answer to its own prompt, require a known origin and consistent headcount and ages, and permit one immediate repeated affirmative answer before the count. Only the day is carried forward. The bot's summary cannot establish a destination, a price, or a matching offer.
+
+The final fallback for a general MAX or Telegram estimate examines at most six messages per conversation. It checks sender, delivery, subject, journal and current permissions again. It uses only participation, direction and verified elapsed time. An undated exchange receives no recency credit. A one-sided confirmed manager send is weaker evidence than an exchange. These conservative weights can only reduce the general estimate. They do not measure observed conversion. Expired forecasts cannot supply their old amount, probability or trip facts. Unverified evidence still leaves a general estimate. No new reminder or permission follows from this calculation.
+
 An outbound system notice can interrupt an unanswered question. When the signal clock, message, permissions and journal still agree, keep only the customer's participation and its age. The notice cannot refresh the customer's clock, carry forward a price or grant contact rights. Keep the general estimate when the evidence cannot be verified.
 
 An interrupted questionnaire can leave just the number of adults and children. A conflicting count still warrants a check. A matching count by itself cannot establish trip fit.
@@ -136,6 +140,10 @@ The count `priced_reviews` covers reviews whose baseline used an itinerary amoun
 Incomplete reads, even a change during the scan, are not proof of coverage. A failed or over-budget scan can yield just `ok=false`. Check the next normal snapshot before diagnosing a persistent gap. Do not repair business records to make a counter green.
 
 ### Offline validation against CRM
+
+The snapshot splits the entire inventory into `all_individual`, `all_general` and missing forecasts. `all_behavioural` and its narrower `all_history_only` group distinguish participation from stronger evidence. Compare this inventory with the rolling 14-day window. Do not treat a general estimate as individual or a history-only estimate as a priced tour.
+
+An independent read-only check counts all permitted native MAX and Telegram CRM results and wins (`crm_total`, `crm_total_sales`). It inspects the latest 100 results for a unique bound trip, a live V3 value frozen on the initial input before the result and a contemporaneous manager confirmation within a completed 30-day horizon. A sale dated on the forecast day is ambiguous and excluded. An unknown outcome is never a loss. This tests the saved V3 source only. The optional Brier score in millionths requires at least ten matched sales and ten losses. Aggregate absolute commission error uses the larger of forecast and proxy totals as denominator, expressed in basis points. It requires ten priced sales and ten losses. With a zero readiness flag the corresponding score is unavailable. Neither check writes forecasts or updates calibration.
 
 Run the private CLI from an AnyTour installation. The feed works without this job. The repository does not enable a production schedule.
 

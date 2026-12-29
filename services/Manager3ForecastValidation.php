@@ -34,6 +34,186 @@ final class Manager3ForecastValidation
     }
 
     /**
+     * Independent, read-only audit of frozen V3 values on CRM results. It measures the saved
+     * source, not a reconstruction of today's ranking or net profit. All outcomes in scope
+     * are counted. The latest hundred are checked for a single verified trip and result.
+     */
+    public static function crm(PDO $pdo,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $now<1) throw new LogicException('cli_only');
+        $start=microtime(true);
+        $out=['crm_total'=>0,'crm_total_sales'=>0,'crm_closed'=>0,'crm_sales'=>0,'crm_priced_sales'=>0,
+            'crm_bound'=>0,'crm_bound_sales'=>0,'crm_forecasted'=>0,'crm_matched'=>0,'crm_matched_sales'=>0,
+            'crm_amount_pairs'=>0,'crm_quality_ready'=>0,'crm_brier_ppm'=>0,'crm_proxy_ready'=>0,'crm_proxy_error_bps'=>0,'crm_limited'=>0];
+        $squared=$forecast=$commission=$pricedWins=0;
+        foreach (self::crmRows($pdo) as $row) {
+            if (microtime(true)-$start>2 || $out['crm_closed']>=100) throw new RuntimeException('validation_limit');
+            $out['crm_total']=(int)$row['total'];
+            $out['crm_total_sales']=(int)$row['total_sales'];
+            $sold=(int)($row['lead_outcome']==='won');
+            $amount=$row['lead_sale_amount'];
+            $priced=$sold && preg_match('/\A(?:0|[1-9][0-9]{0,9})\.[0-9]{2}\z/D',(string)$amount) && (float)$amount>0;
+            ++$out['crm_closed'];
+            $out['crm_sales']+=$sold;
+            $out['crm_priced_sales']+=(int)$priced;
+            if (!$row['input_id'] || !self::bound($pdo,$row)) continue;
+            ++$out['crm_bound'];
+            $out['crm_bound_sales']+=$sold;
+            try {
+                $prediction=self::firstValue($row);
+            } catch (JsonException) {
+                continue;
+            }
+            if (!$prediction) continue;
+            $at=strtotime($row['result_time'].' UTC'); // SalesOutcomeTripBinding::append writes UTC.
+            $frozen=strtotime($prediction['frozen_at']);
+            if (!$at || gmdate('Y-m-d H:i:s',$at)!==$row['result_time'] || $at>$now || $frozen>=$at
+                || ($sold && !self::saleAfter($row['lead_sale_date'],$frozen,$at))) continue;
+            ++$out['crm_forecasted'];
+            $end=$frozen+30*86400;
+            if ($end>$now || $at>$end || !self::confirmedResult($row,$at,min($now,$end))) continue;
+            if ($sold ? ($row['lead_close_reason']!==null || ($amount!==null && !$priced))
+                : ($amount!==null || $row['lead_sale_date']!==null
+                    || !preg_match('/\A[a-z0-9_-]{1,64}\z/D',(string)$row['lead_close_reason']))) continue;
+            ++$out['crm_matched'];
+            $out['crm_matched_sales']+=$sold;
+            $squared+=($prediction['estimated_probability']-$sold)**2;
+            if ($sold && !$priced) continue;
+            ++$out['crm_amount_pairs'];
+            $forecast+=$prediction['value_rub'];
+            if ($sold) {
+                ++$pricedWins;
+                $commission+=min(ModeledConversionDealValue::CAP,round((float)$amount*ModeledConversionDealValue::COMMISSION_RATE));
+            }
+        }
+        if (microtime(true)-$start>2 || $out['crm_closed']!==min(100,$out['crm_total'])) throw new RuntimeException('validation_limit');
+        $out['crm_limited']=(int)($out['crm_total']>100);
+        // Keep both classes large enough. A missing sale amount never becomes a zero-ruble sale.
+        $losses=$out['crm_matched']-$out['crm_matched_sales'];
+        if ($losses>=10 && $out['crm_matched_sales']>=10) {
+            $out['crm_quality_ready']=1;
+            $out['crm_brier_ppm']=(int)round(1000000*$squared/$out['crm_matched']);
+        }
+        if ($losses>=10 && $pricedWins>=10) {
+            $out['crm_proxy_ready']=1;
+            $out['crm_proxy_error_bps']=(int)round(10000*abs($forecast-$commission)/max(1,$forecast,$commission));
+        }
+        return $out;
+    }
+
+    private static function crmRows(PDO $pdo): PDOStatement
+    {
+        [$join,$access]=Manager3ForecastObservations::accessSql($pdo);
+        if (!$join) throw new RuntimeException('journal_unavailable');
+        $owner=InternalOwnerDialogueScope::conversationSql('c');
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        if (!$mysql) new ModeledConversionStream($pdo);
+        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $index=$mysql ? ' FORCE INDEX (ix_profile_scope_time)' : '';
+        $status="JSON_EXTRACT(CASE WHEN LENGTH(f.profile_json)<=131072 AND JSON_VALID(f.profile_json)
+            THEN f.profile_json ELSE '{}' END,'$.access_status')";
+        if ($mysql) $status="JSON_UNQUOTE($status)";
+        // Window counts precede the limit. Only the bounded sample touches the evidence tables.
+        // Never skip an invalid/denied/repair first profile to pick a more favourable later one.
+        return $pdo->query("SELECT /*+ MAX_EXECUTION_TIME(1250) */ a.total,a.total_sales,c.id,c.customer_id,
+                c.customer_channel_id,c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
+                c.lead_close_reason,c.lead_outcome_note,c.lead_outcome_updated_at,c.lead_outcome_manager_id,
+                b.id result_id,b.created_at result_time,b.trip_id,b.profile_version,p.boundary_message_id input_id,
+                CASE WHEN LENGTH(e.payload_json)<=4096 THEN e.payload_json END receipt,
+                $hash input_hash,SUBSTR(s.metadata_json,1,16385) input_meta,
+                j.id journal_id,j.observed_at_unix journal_at,CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END snapshot,
+                f.journal_cursor,f.observed_at_unix,
+                CASE WHEN f.assessment_kind='live' AND HEX($status)=HEX('allowed') THEN f.profile_json END packet
+            FROM (SELECT c.id,v.id latest,COUNT(*) OVER () total,SUM(c.lead_outcome='won') OVER () total_sales
+                FROM conversations c
+                JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                    AND HEX(cc.project_key)=HEX(c.project_key) AND HEX(cc.channel)=HEX(c.channel)
+                    AND HEX(cc.external_chat_id)=HEX(c.external_chat_id) AND cc.external_chat_id<>'' AND cc.external_user_id<>''
+                $join
+                WHERE c.project_key='anytour' AND c.channel IN ('max','telegram') AND c.lead_outcome IN ('won','lost')
+                    AND HEX(c.project_key)=HEX('anytour') AND HEX(c.channel) IN (HEX('max'),HEX('telegram'))
+                    AND HEX(c.lead_outcome) IN (HEX('won'),HEX('lost')) AND c.customer_id>0 AND c.is_test=0 AND NOT $owner $access
+                ORDER BY c.lead_outcome_updated_at DESC,c.id DESC LIMIT 100) a
+            JOIN conversations c ON c.id=a.id
+            LEFT JOIN modeled_conversion_profile_versions v ON v.id=a.latest
+            LEFT JOIN lead_outcome_trip_bindings b ON b.conversation_id=c.id AND b.trip_id IS NOT NULL
+                AND b.manager_id=c.lead_outcome_manager_id AND b.manager_id>0
+                AND NOT EXISTS (SELECT 1 FROM lead_outcome_trip_bindings t WHERE t.conversation_id=c.id AND t.id<>b.id)
+            LEFT JOIN manager_request_profiles p ON p.conversation_id=b.conversation_id AND p.version=b.profile_version AND p.trip_id=b.trip_id
+                AND NOT EXISTS (SELECT 1 FROM manager_request_profiles t WHERE t.conversation_id=c.id AND t.trip_id<>b.trip_id)
+            LEFT JOIN conversation_events e ON e.conversation_id=p.conversation_id AND e.event_type='sales_pipeline_outcome_observed'
+                AND e.actor_type='manager' AND HEX(e.actor_id)=HEX(CAST(b.manager_id AS CHAR))
+                AND NOT EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id AND t.event_type=e.event_type AND t.id<>e.id)
+            LEFT JOIN messages s ON s.id=p.boundary_message_id AND s.conversation_id=c.id AND s.channel=c.channel
+                AND s.direction='inbound' AND s.sender_type='customer'
+            LEFT JOIN modeled_conversion_profile_sources x ON x.project_key='anytour' AND x.source_kind='message'
+                AND x.source_id=s.id AND x.source_status='present' AND x.platform=v.platform
+                AND x.customer_key=v.customer_key AND x.conversation_id=v.conversation_id AND x.journal_id<=v.journal_cursor
+            LEFT JOIN modeled_conversion_stream_versions j ON j.id=x.journal_id AND j.project_key=x.project_key
+                AND j.source_kind=x.source_kind AND j.source_id=s.id AND j.version_no=1
+                AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions n WHERE n.project_key=j.project_key
+                    AND n.source_kind=j.source_kind AND n.source_id=s.id AND n.version_no>1)
+            LEFT JOIN modeled_conversion_profile_versions f ON f.id=(SELECT q.id FROM modeled_conversion_profile_versions q$index
+                WHERE q.project_key=x.project_key AND q.platform=x.platform AND q.customer_key=x.customer_key
+                    AND q.conversation_id=x.conversation_id AND q.journal_cursor>=j.id ORDER BY q.id LIMIT 1)");
+    }
+
+    private static function firstValue(array $r): ?array
+    {
+        $packet=json_decode($r['packet'] ?? '',true,64);
+        $input=ConversationRecordClock::read($r['input_meta']);
+        if (!$input || !is_array($packet) || ($packet['access_status'] ?? null)!=='allowed') return null;
+        $subject=['project_key'=>'anytour','platform'=>$r['channel'],'customer_key'=>(string)$r['customer_id'],
+            'conversation_id'=>(string)$r['id']];
+        $checked=ModeledConversionValueRegistry::predictionFields($packet);
+        $p=$checked['semantic_prediction']['value'];
+        $journal=(int)$r['journal_id'];
+        $available=(int)$r['journal_at'];
+        if ($checked['prediction_subject']!==$subject || !$p || $p['status']!=='predicted'
+            || $p['journal_cursor']!==(string)$r['journal_cursor'] || $p['current_request_anchor']!=='journal:'.$journal
+            || $p['anchor_source_version_no']!==1 || strtotime($p['profile_prediction_at'])!==(int)$r['observed_at_unix']
+            || $available<$input || $available>strtotime($p['input_cutoff_at'])) return null;
+        $refs=Manager3TripAnswers::sourceRefs(json_encode($packet['source_references'] ?? [],JSON_THROW_ON_ERROR),
+            (int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
+        if (!Manager3TripAnswers::matchesSource($refs,$journal,(int)$r['input_id'],$available,$r['snapshot'])) return null;
+        $snapshot=json_decode($r['snapshot'],true,8);
+        foreach ($subject as $k=>$value) {
+            $actual=$snapshot[$k] ?? null;
+            if ((!is_string($actual) && !is_int($actual)) || (string)$actual!==$value) return null;
+        }
+        if (($snapshot['source_created_at_unix'] ?? null)!==$input || ($snapshot['payload_sha256'] ?? null)!==$r['input_hash']) return null;
+        $money=ModeledConversionDealValue::saved($packet);
+        return $money && $money['version']===ModeledConversionDealValue::VERSION && $money['status']==='estimated'
+            && !$money['payment_hold_observed'] ? $money : null;
+    }
+
+    /** A binding may have been added to an older outcome. Require one contemporaneous manager assertion. */
+    private static function confirmedResult(array $r,int $at,int $end): bool
+    {
+        $receipt=json_decode($r['receipt'] ?? '',true,16);
+        $when=ConversationRecordClock::read($r['receipt']);
+        if (!$when || $when<$at || $when>$end || $when>$at+60) return false;
+        $subject=['project_key'=>'anytour','platform'=>$r['channel'],'customer_key'=>(string)$r['customer_id'],
+            'conversation_id'=>(string)$r['id']];
+        foreach (['version'=>1,'origin'=>'existing_sales_pipeline','producer'=>'sales_pipeline_manager_assertion',
+            'evidence_basis'=>'manager_operational_assertion','scope'=>$subject,'actor_role'=>'manager',
+            'outcome'=>$r['lead_outcome'],'sale_date'=>$r['lead_sale_date'],'sale_amount'=>$r['lead_sale_amount'],
+            'reason_key'=>$r['lead_close_reason']] as $key=>$value) {
+            if (!array_key_exists($key,$receipt) || $receipt[$key]!==$value) return false;
+        }
+        return true;
+    }
+
+    private static function saleAfter(?string $date,int $start,int $result): bool
+    {
+        $zone=new DateTimeZone('Europe/Moscow');
+        $day=static fn(int $at)=>(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d');
+        $sale=DateTimeImmutable::createFromFormat('!Y-m-d',(string)$date,$zone);
+        // Only a date is known. A same-day sale might have preceded the message.
+        return $sale && $sale->format('Y-m-d')===$date && $date>$day($start) && $date<=$day($result);
+    }
+
+    /**
      * Separate retrospective on the latest 100 CRM records. Compare a fixed message rule
      * on resolved cases only. These are not historical predictions or an all-lead rate.
      */
@@ -86,22 +266,7 @@ final class Manager3ForecastValidation
         foreach ($rows as $row) {
             if (microtime(true)-$start>2) throw new RuntimeException('validation_limit');
             $evidence=self::earlyInput($row,$now);
-            if (!$evidence) continue;
-            try {
-                $id=(int)$row['id'];
-                $head=SalesOutcomeTripBinding::head($pdo,$id);
-                $profile=SalesOutcomeTripBinding::profile($pdo,$id,$row['trip_id'],(int)$row['profile_version']);
-            } catch (JsonException) {
-                continue;
-            } catch (RuntimeException $error) {
-                if (!in_array($error->getMessage(),['outcome_profile_invalid','outcome_binding_invalid'],true)) throw $error;
-                continue;
-            }
-            if (!$head || !$profile || $head['id']!==$row['result_id'] || $head['trip_id']!==$row['trip_id']
-                || $head['profile_version']!==$row['profile_version'] || $profile['boundary_message_id']!==$row['input_id']
-                || !hash_equals($head['profile_sha256'],$profile['profile_sha256'])
-                || !hash_equals(Manager3ForecastObservations::scopeHash($row),hash('sha256',$head['scope_json']))
-                || !hash_equals($head['outcome_sha256'],SalesOutcomeTripBinding::hash(SalesOutcomeTripBinding::outcome($row)))) continue;
+            if (!$evidence || !self::bound($pdo,$row)) continue;
             $sold=(int)($row['lead_outcome']==='won');
             ++$out['retro_matched'];
             $out['retro_sales']+=$sold;
@@ -112,6 +277,25 @@ final class Manager3ForecastValidation
         }
         if (microtime(true)-$start>2) throw new RuntimeException('validation_limit');
         return $out;
+    }
+
+    private static function bound(PDO $pdo,array $row): bool
+    {
+        try {
+            $id=(int)$row['id'];
+            $head=SalesOutcomeTripBinding::head($pdo,$id);
+            $profile=SalesOutcomeTripBinding::profile($pdo,$id,$row['trip_id'],(int)$row['profile_version']);
+        } catch (JsonException) {
+            return false;
+        } catch (RuntimeException $error) {
+            if (!in_array($error->getMessage(),['outcome_profile_invalid','outcome_binding_invalid'],true)) throw $error;
+            return false;
+        }
+        return $head && $profile && $head['id']===$row['result_id'] && $head['trip_id']===$row['trip_id']
+            && $head['profile_version']===$row['profile_version'] && $profile['boundary_message_id']===$row['input_id']
+            && hash_equals($head['profile_sha256'],$profile['profile_sha256'])
+            && hash_equals(Manager3ForecastObservations::scopeHash($row),hash('sha256',$head['scope_json']))
+            && hash_equals($head['outcome_sha256'],SalesOutcomeTripBinding::hash(SalesOutcomeTripBinding::outcome($row)));
     }
 
     private static function earlyInput(array $row,int $now): ?array
@@ -139,12 +323,7 @@ final class Manager3ForecastValidation
             'source_timestamp_basis'=>'canonical_recording_unix_v1','source_created_at_unix'=>$start,
             'payload_sha256'=>$row['input_hash']] as $key=>$value) if (($j[$key] ?? null)!==$value) return null;
         if ($row['lead_outcome']==='won') {
-            $date=(string)$row['lead_sale_date'];
-            $zone=new DateTimeZone('Europe/Moscow');
-            $day=static fn(int $at)=>(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d');
-            $sale=DateTimeImmutable::createFromFormat('!Y-m-d',$date,$zone);
-            // Only a date is known. A same-day sale might have preceded the message.
-            if (!$sale || $sale->format('Y-m-d')!==$date || $date<=$day((int)$row['journal_at']) || $date>$day($result)) return null;
+            if (!self::saleAfter($row['lead_sale_date'],(int)$row['journal_at'],$result)) return null;
         } elseif ($row['lead_sale_date']!==null || $row['lead_sale_amount']!==null || trim((string)$row['lead_close_reason'])==='') return null;
         return $input;
     }
