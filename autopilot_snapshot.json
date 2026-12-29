@@ -1,16 +1,16 @@
 {
     "ok": true,
     "schema_version": 1,
-    "generated_at": "2026-12-29T16:22:20+00:00",
+    "generated_at": "2026-12-29T16:52:28+00:00",
     "production": {
-        "sha": "d4a2edcb8fc76d457c4a8b7a158d421caa712406",
+        "sha": "c2918628c5de4bb3fc368fe114baf0b2db9cb2ea",
         "branch": "main"
     },
     "manager_mcp_discovery": {
         "sampled_count": 20,
         "recent_attempts": [
             {
-                "at": "2026-12-29T19:21:30+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -24,7 +24,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:30+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -38,7 +38,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:29+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -52,7 +52,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:29+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -66,7 +66,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:28+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -80,7 +80,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:22+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -94,7 +94,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:21:19+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -108,7 +108,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:20:57+03:00",
+                "at": "2026-12-29T19:51:52+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -122,7 +122,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:20:54+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -136,7 +136,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:59+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -150,7 +150,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:59+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -164,7 +164,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:59+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -178,49 +178,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:59+03:00",
-                "surface": "hotels",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "header_probe",
-                "rpc_method": "absent",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "absent",
-                "http_status": 401,
-                "stage": "credentials",
-                "rpc_error": -32001
-            },
-            {
-                "at": "2026-12-29T19:19:59+03:00",
-                "surface": "replies",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "header_probe",
-                "rpc_method": "absent",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "absent",
-                "http_status": 401,
-                "stage": "credentials",
-                "rpc_error": -32001
-            },
-            {
-                "at": "2026-12-29T19:19:58+03:00",
-                "surface": "development",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "header_probe",
-                "rpc_method": "absent",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "absent",
-                "http_status": 401,
-                "stage": "credentials",
-                "rpc_error": -32001
-            },
-            {
-                "at": "2026-12-29T19:19:58+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -234,21 +192,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:58+03:00",
-                "surface": "legacy",
-                "http_method": "POST",
-                "credential_header": "bearer",
-                "client_kind": "header_probe",
-                "rpc_method": "absent",
-                "event_name": "absent",
-                "requested_version": "absent",
-                "header_version": "absent",
-                "http_status": 401,
-                "stage": "credentials",
-                "rpc_error": -32001
-            },
-            {
-                "at": "2026-12-29T19:19:58+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -262,7 +206,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:57+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -276,7 +220,63 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-29T19:19:57+03:00",
+                "at": "2026-12-29T19:51:51+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-29T19:51:51+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-29T19:51:50+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-29T19:51:50+03:00",
+                "surface": "legacy",
+                "http_method": "POST",
+                "credential_header": "bearer",
+                "client_kind": "other",
+                "rpc_method": "tools/call",
+                "event_name": "absent",
+                "requested_version": "absent",
+                "header_version": "2026-07-28",
+                "http_status": 200,
+                "stage": "complete",
+                "rpc_error": null
+            },
+            {
+                "at": "2026-12-29T19:51:50+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -295,12 +295,12 @@
         "tick": {
             "available": true,
             "stale": false,
-            "age_seconds": 43,
+            "age_seconds": 49,
             "state": "ok",
             "stage": "complete",
-            "last_started_at": "2026-12-29T16:21:01Z",
-            "last_finished_at": "2026-12-29T16:21:02Z",
-            "last_success_at": "2026-12-29T16:21:02Z",
+            "last_started_at": "2026-12-29T16:51:02Z",
+            "last_finished_at": "2026-12-29T16:51:03Z",
+            "last_success_at": "2026-12-29T16:51:03Z",
             "last_error_at": "2026-10-21T16:39:01Z",
             "last_error_stage": "bootstrap",
             "counts": {
@@ -374,7 +374,7 @@
             "pending_count": 25,
             "overdue_count": 25,
             "stuck_count": 25,
-            "oldest_wait_seconds": 6703178,
+            "oldest_wait_seconds": 6704985,
             "routing_blocked_count": 0
         },
         "push": {
@@ -406,9 +406,9 @@
                 "waiting": 1,
                 "assigned_to_others": 98,
                 "load_ms": {
-                    "all": 195.1,
-                    "mine": 17.5,
-                    "waiting": 16
+                    "all": 247.8,
+                    "mine": 22.6,
+                    "waiting": 16.2
                 },
                 "sample_check": {
                     "ok": true,
@@ -428,9 +428,9 @@
                 "waiting": 1,
                 "assigned_to_others": 98,
                 "load_ms": {
-                    "all": 180.5,
-                    "mine": 7.8,
-                    "waiting": 8.2
+                    "all": 286.1,
+                    "mine": 9,
+                    "waiting": 9.4
                 },
                 "sample_check": {
                     "ok": true,
@@ -450,9 +450,9 @@
                 "waiting": 3,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 66.7,
-                    "mine": 40.4,
-                    "waiting": 29.9
+                    "all": 85.9,
+                    "mine": 50.3,
+                    "waiting": 37.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -472,9 +472,9 @@
                 "waiting": 4,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 119.4,
-                    "mine": 569,
-                    "waiting": 950.9
+                    "all": 154.3,
+                    "mine": 813.9,
+                    "waiting": 1015.8
                 },
                 "sample_check": {
                     "ok": true,
@@ -494,9 +494,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 130.4,
-                    "mine": 88.2,
-                    "waiting": 51
+                    "all": 116.3,
+                    "mine": 91.7,
+                    "waiting": 52.7
                 },
                 "sample_check": {
                     "ok": true,
@@ -516,9 +516,9 @@
                 "waiting": 4,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 74.9,
-                    "mine": 16.9,
-                    "waiting": 30.4
+                    "all": 72.5,
+                    "mine": 17.2,
+                    "waiting": 37.1
                 },
                 "sample_check": {
                     "ok": true,
@@ -538,9 +538,9 @@
                 "waiting": 3,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 171.5,
-                    "mine": 447.7,
-                    "waiting": 373.9
+                    "all": 223.6,
+                    "mine": 473,
+                    "waiting": 413.8
                 },
                 "sample_check": {
                     "ok": true,
@@ -560,7 +560,7 @@
                 "waiting": 0,
                 "assigned_to_others": 98,
                 "load_ms": {
-                    "all": 191.4,
+                    "all": 339,
                     "mine": 8,
                     "waiting": 5.8
                 },
@@ -582,9 +582,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 295.3,
-                    "mine": 6,
-                    "waiting": 7.1
+                    "all": 307.7,
+                    "mine": 5.9,
+                    "waiting": 6.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -604,9 +604,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 377,
-                    "mine": 6.1,
-                    "waiting": 6.5
+                    "all": 469.1,
+                    "mine": 6.9,
+                    "waiting": 9.4
                 },
                 "sample_check": {
                     "ok": true,
@@ -626,9 +626,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 75.8,
-                    "mine": 33.1,
-                    "waiting": 34
+                    "all": 77.4,
+                    "mine": 32.8,
+                    "waiting": 58.2
                 },
                 "sample_check": {
                     "ok": true,
@@ -648,9 +648,9 @@
                 "waiting": 0,
                 "assigned_to_others": 98,
                 "load_ms": {
-                    "all": 188.6,
-                    "mine": 4.5,
-                    "waiting": 5.6
+                    "all": 196.9,
+                    "mine": 4.8,
+                    "waiting": 5.7
                 },
                 "sample_check": {
                     "ok": true,
@@ -675,7 +675,7 @@
     },
     "live": {
         "window_hours": 1,
-        "since_utc": "2026-12-29 15:22:01",
+        "since_utc": "2026-12-29 15:52:12",
         "summary": {
             "sessions": 13,
             "raw_sessions": 13,
@@ -716,7 +716,7 @@
         "summary": []
     },
     "ops": {
-        "sha": "d4a2edcb8fc76d457c4a8b7a158d421caa712406",
+        "sha": "c2918628c5de4bb3fc368fe114baf0b2db9cb2ea",
         "migration": "success",
         "snapshot": "success",
         "live_sessions": "success",
@@ -725,7 +725,7 @@
         "architecture_inventory": "success",
         "website_smoke": "success",
         "health": "success",
-        "reported_at": "2026-12-29T16:22:20Z"
+        "reported_at": "2026-12-29T16:52:28Z"
     },
     "artifacts": {
         "ops": "ops_status.json",
@@ -821,7 +821,7 @@
     },
     "paid_daily": {
         "ok": true,
-        "generated_at": "2026-12-29T16:21:46+00:00",
+        "generated_at": "2026-12-29T16:51:52+00:00",
         "timezone": "Europe/Kaliningrad",
         "channel": "max",
         "attribution_basis": "current_saved_traffic_yclid",
@@ -903,9 +903,9 @@
             {
                 "date": "2026-12-29",
                 "partial": true,
-                "all_new": 5,
+                "all_new": 9,
                 "paid_new": 0,
-                "without_saved_yclid": 5,
+                "without_saved_yclid": 9,
                 "needs_collected": 0,
                 "tours_opened": 0,
                 "site_opened": 0,
@@ -916,7 +916,7 @@
     },
     "channel_daily": {
         "ok": true,
-        "generated_at": "2026-12-29T16:21:45+00:00",
+        "generated_at": "2026-12-29T16:51:52+00:00",
         "timezone": "Europe/Kaliningrad",
         "basis": "recorded_conversation_activity",
         "reply_basis": "any_recorded_outbound_manager_message_in_day",
@@ -1214,26 +1214,26 @@
                 "date": "2026-12-29",
                 "partial": true,
                 "since_utc": "2026-12-28 22:00:00",
-                "until_utc": "2026-12-29 16:21:45",
+                "until_utc": "2026-12-29 16:51:52",
                 "channels": [
                     {
                         "channel": "max",
-                        "active_conversations": 16,
-                        "new_conversations": 5,
+                        "active_conversations": 20,
+                        "new_conversations": 9,
                         "continued_conversations": 11,
-                        "inbound_conversations": 12,
-                        "manager_requested_conversations": 7,
-                        "manager_replied_conversations": 4,
+                        "inbound_conversations": 16,
+                        "manager_requested_conversations": 10,
+                        "manager_replied_conversations": 6,
                         "missing_source_conversations": 0
                     },
                     {
                         "channel": "telegram",
-                        "active_conversations": 17,
-                        "new_conversations": 10,
+                        "active_conversations": 18,
+                        "new_conversations": 11,
                         "continued_conversations": 7,
-                        "inbound_conversations": 14,
-                        "manager_requested_conversations": 3,
-                        "manager_replied_conversations": 5,
+                        "inbound_conversations": 15,
+                        "manager_requested_conversations": 4,
+                        "manager_replied_conversations": 6,
                         "missing_source_conversations": 0
                     },
                     {
@@ -1266,10 +1266,10 @@
         "draft_limit_reached": false,
         "message_limit_reached": false,
         "error": null,
-        "generated_at": "2026-12-29T16:21:45Z",
+        "generated_at": "2026-12-29T16:51:52Z",
         "window": {
-            "since": "2026-12-22 16:21:45",
-            "until": "2026-12-29 16:21:45",
+            "since": "2026-12-22 16:51:52",
+            "until": "2026-12-29 16:51:52",
             "timezone": "UTC",
             "days": 7,
             "basis": "persisted_generation_cohort"
@@ -1296,9 +1296,9 @@
             "prepared_same_messages": 0,
             "prepared_changed_messages": 0,
             "edited_messages": 0,
-            "manager_message_rows": 226,
-            "manager_text_messages": 226,
-            "unlinked_manager_text_messages": 226,
+            "manager_message_rows": 232,
+            "manager_text_messages": 232,
+            "unlinked_manager_text_messages": 232,
             "unresolved_reference_messages": 0,
             "invalid_reference_messages": 0,
             "unclassifiable_message_rows": 0,
@@ -1357,12 +1357,12 @@
         }
     },
     "architecture": {
-        "generated_at": "2026-12-29T16:22:16+00:00",
+        "generated_at": "2026-12-29T16:52:25+00:00",
         "areas": {
             "handlers": {
                 "files": 11,
-                "bytes": 120495,
-                "code_lines": 2223
+                "bytes": 120626,
+                "code_lines": 2224
             },
             "actions": {
                 "files": 11,
@@ -1371,8 +1371,8 @@
             },
             "services": {
                 "files": 585,
-                "bytes": 8044932,
-                "code_lines": 116353
+                "bytes": 8058198,
+                "code_lines": 116537
             },
             "integrations": {
                 "files": 20,
@@ -1401,8 +1401,8 @@
             },
             "tests": {
                 "files": 877,
-                "bytes": 19013546,
-                "code_lines": 191455
+                "bytes": 19034967,
+                "code_lines": 191693
             },
             "tools": {
                 "files": 253,
@@ -1443,8 +1443,8 @@
             },
             {
                 "path": "tests/run_dialogue_controller_regression.php",
-                "lines": 3187,
-                "bytes": 255621,
+                "lines": 3264,
+                "bytes": 263150,
                 "severity": "high"
             },
             {
@@ -1477,7 +1477,7 @@
             "schema_infrastructure_ddl": 1,
             "direct_sql_writes": 109,
             "authorization_mentions": 238,
-            "validation_mentions": 104
+            "validation_mentions": 105
         },
         "signals": {
             "runtime_ddl": [],
@@ -1921,6 +1921,7 @@
                 "services/Max2CommonValueRepositoryV2.php",
                 "services/Max2CommonValueWorkerV2.php",
                 "services/MaxTrackerLookupProtocol.php",
+                "services/MissingFieldQuestionService.php",
                 "services/ModeledConversionForecastStatusReader.php",
                 "services/ModeledConversionLatencyReader.php",
                 "services/ModeledConversionProfiles.php",
