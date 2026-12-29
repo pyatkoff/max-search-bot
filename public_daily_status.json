@@ -1,6 +1,6 @@
 {
     "ok": true,
-    "generated_at": "2026-12-29T10:14:42+00:00",
+    "generated_at": "2026-12-29T11:27:19+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
@@ -20,7 +20,7 @@
         "post_tour_manager_cta_shown": 0,
         "manager_requested": 13,
         "manager_replied": 8,
-        "customer_replied_after_manager": 5,
+        "customer_replied_after_manager": 6,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
@@ -31,9 +31,9 @@
             "max_seconds": 55940
         },
         "drop_points": {
-            "customer_replied_after_manager": 5,
+            "customer_replied_after_manager": 6,
             "manager_requested": 5,
-            "manager_replied": 3,
+            "manager_replied": 2,
             "tours_opened": 1
         },
         "flags": {
@@ -47,11 +47,11 @@
             "post_tour_manager_cta_shown": 0,
             "manager_requested": 7,
             "manager_replied": 2,
-            "customer_replied_after_manager": 1
+            "customer_replied_after_manager": 2
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-29T10:14:42Z",
+        "sampled_at": "2026-12-29T11:27:19Z",
         "available": true,
         "error": null,
         "mode": "send",
