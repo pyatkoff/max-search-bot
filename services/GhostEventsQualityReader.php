@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/GhostDelivery.php';
 
-/** Private aggregate inside the quality reader's bounded, authorized read-only snapshot. */
+/** Private Ghost reports inside the quality reader's bounded, authorized read-only snapshot. */
 final class GhostEventsQualityReader
 {
     private const WEEK='qh.prepared.ghost_events.start';
@@ -660,6 +660,26 @@ final class GhostEventsQualityReader
             'has_more'=>false,'next_cursor'=>null];
     }
 
+    /** Only the prepared page's verified sends. Never expose the event, actor or version key. */
+    public function comparisons(array $period,array $selected): array
+    {
+        // An empty selection means all jobs to generated(), so never forward an empty page.
+        if(!$selected)return [];
+        if(count($selected)>25)throw new DialogueReviewReadException('source_limit');
+        require_once __DIR__.'/ManagerPreparedReplyService.php';
+        $jobs=$this->generated($period,false,$selected);
+        $this->events($period,$jobs,comparisons:true);
+        $links=[];
+        foreach($jobs as $id=>$job){
+            $sent=$job['sent'];
+            if($sent===null)continue;
+            $cabinet=$sent['cabinet'];
+            $links[$id]=['cabinet'=>$cabinet,'result'=>$sent['result'],'message_id'=>$sent['message_id'],
+                'shown_at_utc'=>gmdate(DATE_ATOM,$job['shown'][$cabinet]),'sent_at_utc'=>gmdate(DATE_ATOM,$sent['recorded'])];
+        }
+        return $links;
+    }
+
     private function generated(array $period,bool $markedOnly,array $selected=[],bool $sol=false): array
     {
         // The proposal is VARBINARY in production. Project only eligibility in
@@ -738,7 +758,7 @@ final class GhostEventsQualityReader
         return $this->mysql?"JSON_TYPE(JSON_EXTRACT($json,'$.$key'))":"JSON_TYPE($json,'$.$key')";
     }
 
-    private function events(array $period,array &$jobs,bool $delivery=false): void
+    private function events(array $period,array &$jobs,bool $delivery=false,bool $comparisons=false): void
     {
         if(!$jobs)return;
         $ids=array_values(array_unique(array_column($jobs,'cid')));
@@ -746,6 +766,9 @@ final class GhostEventsQualityReader
         $clock=ConversationRecordClock::sql('s.payload_json',$this->mysql);
         $json="CASE WHEN JSON_VALID(s.payload_json) THEN s.payload_json ELSE '{}' END";
         $job=$this->field($json,'job_id');
+        // A busy conversation's unrelated jobs must not exhaust the page's event budget.
+        $selected=$comparisons?array_keys($jobs):[];
+        $filter=$selected?' AND '.$job.' IN ('.implode(',',array_fill(0,count($selected),'?')).')':'';
         $message=$this->field($json,'message_id');
         $integer=$this->mysql?'SIGNED':'INTEGER';
         $ready=$this->mysql?$this->type($json,'ready')."='BOOLEAN' AND ".$this->field($json,'ready')."='true'"
@@ -777,23 +800,23 @@ final class GhostEventsQualityReader
             FROM conversation_events s JOIN conversations c ON c.id=s.conversation_id
             LEFT JOIN messages m ON s.event_type='manager_ghost_sent_diff' AND m.id=$message
                 AND m.conversation_id=c.id AND m.channel=c.channel AND m.direction='outbound' AND m.sender_type='manager'
-            WHERE s.conversation_id IN ($scope) AND s.actor_type='manager'
+            WHERE s.conversation_id IN ($scope) AND s.actor_type='manager' $filter
                 AND s.event_type IN ('manager_waiting_ghost_at_take','manager_ghost_shown',$stages)
                 AND $clock>=CAST(? AS $integer) AND $clock<CAST(? AS $integer)
             ORDER BY s.id LIMIT ".($this->limit+1);
-        $q=($this->query)($sql,[...$ids,$period['f'],$period['t']]);
+        $q=($this->query)($sql,[...$ids,...$selected,$period['f'],$period['t']]);
         $n=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
             $id=$row['job_id'];
             if(!is_string($id)||!isset($jobs[$id])||$jobs[$id]['cid']!==(int)$row['conversation_id']
                 ||($row['event_type']!=='manager_ghost_observed'&&gmdate('Y-m-d H:i:s',(int)$row['recorded'])<$jobs[$id]['at']))continue;
-            self::apply($jobs[$id],$row);
+            self::apply($jobs[$id],$row,$comparisons);
         }
         $q->closeCursor();
     }
 
-    private static function apply(array &$job,array $row): void
+    private static function apply(array &$job,array $row,bool $comparisons): void
     {
         $actor=(int)$row['actor_id'];
         if($actor<1||(string)$actor!==(string)$row['actor_id'])return;
@@ -845,5 +868,6 @@ final class GhostEventsQualityReader
         // the observed cabinet for a direct manual reply. Late clicks are separate.
         if(in_array($row['accepted'],['true',1,'1'],true)&&($job['accepted'][$cabinet]??PHP_INT_MAX)>$at)return;
         $job['sent']=['cabinet'=>$cabinet,'result'=>$row['outcome']];
+        if($comparisons)$job['sent']+=['message_id'=>(string)$row['outbound_id'],'recorded'=>$at];
     }
 }

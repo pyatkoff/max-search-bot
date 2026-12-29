@@ -797,6 +797,15 @@ footer and editing stay with the constructor owner.
 
 В быстрой подсказке Ghost для Manager2 и Manager3 общее число туристов не определяет число взрослых и не меняет длительность поездки. Если ответ модели предлагает выбрать между явно указанным составом и тем же числом ночей, локальная проверка заменяет этот вопрос уточнением о взрослых и детях. При смене маршрута она также учитывает однозначно указанный возраст единственного ребёнка в текущей поездке. Проверка сохраняет остальную часть ответа и пропускает спорные случаи, неполную историю и решения без текста. Обработанный текст учитывается отдельно от исходного ответа модели как резервный вариант. Ручные черновики и отправленные сообщения не меняются.
 
+В автоматическом запросе Сола поле `ghost_trip_state.customer_turn` отмечает
+начало последних последовательных реплик туриста (`from`). Если перед ними
+есть проверенная реплика менеджера в той же поездке, `after_manager` указывает
+на неё. При полной истории без сообщений менеджера `first_manager_reply`
+позволяет добавить приветствие к содержательному ответу. Это поле не даёт
+разрешения на контакт. При нехватке места оно уступает исходным сведениям
+о поездке. Для сравнения версий проверяйте наличие поля и правил в сохранённом
+входе Сола. Базовая ревизия и ключ автоматического задания остаются прежними.
+
 ### Manager2 and Manager3 Ghost Text copilot and audit pairs
 
 The AnyTour MAX/Telegram webhook detaches the existing preparation worker for
@@ -975,6 +984,19 @@ message text, read acknowledgements or generation requests are needed.
   `received_to_visible_seconds` measures elapsed browser time through the first
   successful visibility check, capped at one hour. Retries keep the first value.
   Do not add these two distributions or apply the open-chat target to either.
+
+To compare a shown draft with the first verified manager send, use
+`quality_history.lanes.prepared.ghost_comparisons.start_cursor` under
+`quality:read`. Follow every `next_cursor`, including empty pages, until
+`has_more=false`. The inventory scans retained automatic drafts. To reproduce
+a report within that retention period, filter `saved_at` (UTC),
+`ghost_comparison.shown_at_utc` in the sending cabinet and
+`ghost_comparison.sent_at_utc` (event receipt) to the same UTC `[from,until)`.
+Read the signed prepared reference for the draft and match `conversation_id`
+and `ghost_comparison.message_id` to the native dialogue and outbound message.
+Do not substitute the next message in time. A deleted or edited message may
+leave the original wording unverifiable. The recorded result measures text
+reuse. Even a complete rewrite can preserve the advice.
 
 For readiness use `quality_history.lanes.prepared.ghost_events.ready_since_2187_cursor`.
 This private aggregate covers up to seven days of recorded text inputs with

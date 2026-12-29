@@ -15,6 +15,7 @@ final class MonthlyReplyQualityReadService
     private const MAX_INPUT=1048576;
     private const FRAGMENT_BYTES=16384;
     private const GHOST_USAGE_CURSOR='qh.prepared.ghost_usage.start';
+    private const GHOST_COMPARISONS_CURSOR='qh.prepared.ghost_comparisons.start';
     private const GHOST_PENDING_CURSOR='qh.prepared.ghost_pending.start';
     private const GHOST_DIFFERENCES_CURSOR='qh.prepared.ghost_differences.start';
     private const GHOST_ANALYSIS_CURSOR='qh.prepared.ghost_analysis_pending.start';
@@ -41,6 +42,9 @@ final class MonthlyReplyQualityReadService
             'operation'=>'quality_history_ghost_usage','window_seconds'=>self::GHOST_USAGE_SECONDS,
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_events']=GhostEventsQualityReader::descriptor();
+        $lanes['prepared']['ghost_comparisons']=['start_cursor'=>self::GHOST_COMPARISONS_CURSOR,
+            'meaning'=>'First verified manager send per retained Ghost version. Filter UTC saved_at, shown_at_utc in that cabinet and sent_at_utc (send event receipt) to [from,until). Match native dialogue_id to conversation_id, then message_id. Follow empty pages. Retained texts may change.',
+            'max_inventory_limit'=>25,'text_materialized'=>false,'required_scopes'=>['quality:read']];
         $lanes['prepared']['ghost_pending']=['start_cursor'=>self::GHOST_PENDING_CURSOR,
             'meaning'=>'retained Sol Ghost candidates missing a grade; check review_source_available on the first answer page. Import revalidates both projections',
             'text_materialized'=>false,'required_scopes'=>['quality:read']];
@@ -100,11 +104,13 @@ final class MonthlyReplyQualityReadService
             $directRecent=$cursor==='qh.archive.recent.start';
             $pending=$cursor===self::GHOST_PENDING_CURSOR;
             $differences=$cursor===self::GHOST_DIFFERENCES_CURSOR||$cursor===self::GHOST_ANALYSIS_CURSOR;
-            if($directRecent||$pending||$differences||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
+            $comparisons=$cursor===self::GHOST_COMPARISONS_CURSOR;
+            if($directRecent||$pending||$differences||$comparisons||preg_match('/\Aqh\.(native|archive|manual|prepared|virtual)\.start\z/D',$cursor,$m)){
                 $until=$this->now();$date=(new DateTimeImmutable('@'.$until))->setTimezone(new DateTimeZone('Europe/Moscow'));
                 $previous=$date->modify('first day of last month')->setTime(0,0);
                 $from=$previous->setDate((int)$previous->format('Y'),(int)$previous->format('m'),min((int)$date->format('d'),(int)$previous->format('t')))->getTimestamp();
-                $s=['k'=>'inventory','l'=>$directRecent?'archive':($pending||$differences?'prepared':$m[1]),'f'=>$from,'t'=>$until];
+                $s=['k'=>'inventory','l'=>$directRecent?'archive':($pending||$differences||$comparisons?'prepared':$m[1]),'f'=>$from,'t'=>$until];
+                if($comparisons)$s['comparisons']=true;
                 if($pending)$s['pending']=true;
                 if($differences)$s['differences']=true;
                 if($cursor===self::GHOST_ANALYSIS_CURSOR)$s['analysis_pending']=true;
@@ -128,6 +134,7 @@ final class MonthlyReplyQualityReadService
                 return$r;
             }
             $differences=$lane==='prepared'&&!empty($s['differences']);
+            $comparisons=$lane==='prepared'&&!empty($s['comparisons']);
             if($differences){
                 // One full set of comments per page, within the private response budget.
                 require_once __DIR__.'/ManagerGhostReviewService.php';
@@ -142,6 +149,7 @@ final class MonthlyReplyQualityReadService
             }
             $records=[];$skipped=0;$proofs=[];
             foreach($rows as $row){
+                if($comparisons&&!isset($row['ghost_comparison']))continue;
                 $proof=$this->sourceProof($lane,$row);
                 if($proof===null){$skipped++;continue;}
                 $revision=$this->revision($lane,$row);
@@ -152,6 +160,10 @@ final class MonthlyReplyQualityReadService
                     if($analysisPending&&$feedback['analysis_ready'])continue;
                 }
                 $reference=['k'=>'record','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'id'=>(string)$row['id'],'rev'=>$revision,'proof'=>$proof,'section'=>'answer'];
+                if($comparisons){
+                    $reference['comparisons']=true;
+                    $feedback['ghost_comparison']=$row['ghost_comparison'];
+                }
                 if(!empty($s['pending']))$reference['pending']=true;
                 if($differences){
                     $reference['case_revision']=$feedback['case_revision'];
@@ -165,16 +177,21 @@ final class MonthlyReplyQualityReadService
                     'source_kind'=>$row['source_kind']??'conversation','proposal_bytes'=>(int)$row['payload_bytes']]+$feedback;
                 $proofs[]=[$row,$proof];
             }
+            if($comparisons&&$records){
+                $fresh=$this->readOnly(fn():array=>$this->metadataRows($lane,$s,null,$limit+1));
+                if(array_slice($fresh,0,$limit)!==$rows)self::fail('source_changed');
+            }
             foreach($proofs as [$row,$proof])if($this->sourceProof($lane,$row)!==$proof)self::fail('source_changed');
             $next=null;
             if($more&&$last){
                 $page=['k'=>'inventory','l'=>$lane,'f'=>$s['f'],'t'=>$s['t'],'at'=>$last['at'],'after'=>(string)$last['id']];
                 if(!empty($s['pending']))$page['pending']=true;
+                if($comparisons)$page['comparisons']=true;
                 if($differences)$page['differences']=true;
                 if($analysisPending)$page['analysis_pending']=true;
                 $next=$this->encode($page,$key,$admin,$connection);
             }
-            return $this->base('inventory',$s)+['records'=>$records,'returned'=>count($records),'examined_records'=>count($rows),
+            return $this->base('inventory',$s)+($comparisons?['bounds'=>'[from,until)']:[])+['records'=>$records,'returned'=>count($records),'examined_records'=>count($rows),
                 'skipped_source_scope_records'=>$skipped,'has_more'=>$more,'next_cursor'=>$next];
         });
     }
@@ -353,6 +370,7 @@ final class MonthlyReplyQualityReadService
     private function metadataRows(string $lane,array $s,?string $id,int $limit): array
     {
         if(!in_array($lane,['manual','prepared','virtual'],true))self::fail('invalid_arguments');
+        $comparisons=$lane==='prepared'&&!empty($s['comparisons']);
         if($lane==='virtual'){
             $sampling=new VirtualReplySampling($this->pdo,fn():int=>$this->now());
             if(!$sampling->available())self::fail('unavailable');
@@ -371,9 +389,14 @@ final class MonthlyReplyQualityReadService
                 .' JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id AND cc.project_key=c.project_key AND cc.channel=c.channel'
                 .' JOIN projects p ON p.project_key=c.project_key';
             $where="r.project_key=? AND p.is_active=1 AND c.channel IN ('max','telegram') AND c.is_test=0 AND NOT ".InternalOwnerDialogueScope::conversationSql('c')
-                .' AND r.proposal_json IS NOT NULL AND '.$at.'>=? AND '.$at.'<=?';
+                .' AND r.proposal_json IS NOT NULL AND '.$at.'>=? AND '.$at.($comparisons?'<?':'<=?');
         }
         $bindings=['anytour',gmdate('Y-m-d H:i:s',$s['f']),gmdate('Y-m-d H:i:s',$s['t'])];
+        if($comparisons){
+            require_once __DIR__.'/ManagerPreparedReplyService.php';
+            $where.=" AND r.status='ready' AND r.purpose='background' AND r.job_id LIKE ?";
+            $bindings[]=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX.'%';
+        }
         if($lane==='prepared'&&$id===null&&!empty($s['pending'])){
             require_once __DIR__.'/ManagerGhostReviewService.php';
             $where.=' AND EXISTS (SELECT 1 '.ManagerGhostReviewService::archive().' AND p.job_id=r.job_id
@@ -391,7 +414,16 @@ final class MonthlyReplyQualityReadService
             if(!is_string($s['at']??null)||!is_string($s['after']))self::fail('stale_cursor');
             $where.=' AND ('.$at.'>? OR ('.$at.'=? AND '.$idColumn.'>?))';array_push($bindings,$s['at'],$s['at'],$s['after']);
         }
-        return $this->q($select.' WHERE '.$where.' ORDER BY '.$at.','.$idColumn.' LIMIT '.$limit,$bindings)->fetchAll(PDO::FETCH_ASSOC);
+        $rows=$this->q($select.' WHERE '.$where.' ORDER BY '.$at.','.$idColumn.' LIMIT '.$limit,$bindings)->fetchAll(PDO::FETCH_ASSOC);
+        if($comparisons&&$rows){
+            // Exclude the inventory lookahead. Include this evidence in the signed revision and
+            // recheck on every answer/input read, in the same snapshot as the prepared metadata.
+            $selected=array_slice(array_column($rows,'id'),0,$id===null?$limit-1:1);
+            $reader=new GhostEventsQualityReader($this->mysql,$this->q(...),self::GHOST_EVENT_LIMIT);
+            $links=$reader->comparisons($s,$selected);
+            foreach($rows as $i=>$row)if(isset($links[$row['id']]))$rows[$i]['ghost_comparison']=$links[$row['id']];
+        }
+        return $rows;
     }
 
     private function sourceProof(string $lane,array $row): ?string

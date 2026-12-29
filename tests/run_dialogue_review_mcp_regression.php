@@ -583,6 +583,31 @@ try{
         &&!array_filter($effects,static fn($k)=>($delivery[$k]??null)!==0)
         &&!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$ghostJob)&&!str_contains($wire,'manager_id')
         &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$beforeDelivery);
+    $comparisonArgs=['cursor'=>'qh.prepared.ghost_comparisons.start'];
+    $denied=$nativeCall($native,$pairContext,'list_current_dialogues',$comparisonArgs);
+    dialogueMcpCheck('Ghost comparisons require quality consent before any source read',
+        str_contains(dialogueMcpChallenge($denied),$qualityScope)&&!isset($denied['result']['structuredContent']['records']));
+    $pdo->exec("ALTER TABLE manager_prepared_replies ADD COLUMN context_revision TEXT;
+        ALTER TABLE manager_prepared_replies ADD COLUMN instruction_revision TEXT;
+        UPDATE messages SET sender_id='1' WHERE id=501");
+    $pdo->prepare('UPDATE manager_prepared_replies SET prepared_at=? WHERE job_id=?')
+        ->execute([gmdate('Y-m-d H:i:s',$now-20),$ghostJob]);
+    $version=ManagerPreparedReplyService::ghostId($ghostJob,hash('sha256',$proposal));
+    foreach(['shown'=>[],'sent_diff'=>['result'=>'replaced','accepted'=>false,'message_id'=>501]] as $kind=>$fields){
+        $receipt=ConversationRecordClock::stamp($fields+['job_id'=>$ghostJob,'cabinet'=>'manager2','ghost_id'=>$version],$now-1);
+        $pdo->prepare("INSERT INTO conversation_events VALUES(?,10,?,'manager','1',?)")
+            ->execute([$kind==='shown'?502:503,'manager_ghost_'.$kind,json_encode($receipt,JSON_THROW_ON_ERROR)]);
+    }
+    $beforeComparisons=(int)$pdo->query('SELECT total_changes()')->fetchColumn();
+    $response=$nativeCall($native,$contexts[$qualityScope],'list_current_dialogues',$comparisonArgs);
+    $comparison=$response['result']['structuredContent']??[];
+    $link=$comparison['records'][0]['ghost_comparison']??[];
+    dialogueMcpCheck('quality-only comparison exposes a retained native link without new text or sender identity',
+        ($link['message_id']??null)==='501'&&$link['result']==='replaced'&&$comparison['has_more']
+        &&$comparison['returned']===1&&$comparison['examined_records']===25
+        &&json_decode($response['result']['content'][0]['text'],true)===$comparison
+        &&!preg_match('/PRIVATE_|manager_id|sender_id|actor_id|ghost_id/',json_encode($response,JSON_THROW_ON_ERROR))
+        &&(int)$pdo->query('SELECT total_changes()')->fetchColumn()===$beforeComparisons);
     $sourceRef=$nativeInventory['result']['structuredContent']['dialogues'][0]['dialogue_ref']??null;
     dialogueMcpCheck('actual dual grant reaches a canonical current source reference',is_string($sourceRef));
     DialogueSelectionGrantStatement::$payloadRead=false;

@@ -24,6 +24,23 @@ declare(strict_types=1);
     $party=[['ai','Куда хотите поехать?'],['callback','g1_cafed00d_pick_country_9'],['ai','Сколько взрослых?'],
         ['callback','adults_2'],['ai','Введите возраст ребёнка'],['customer','8 лет']];
     $current=$wire($party);
+    preparedReplyCheck('a complete bot intake leaves the first human turn on the latest customer message',
+        ($current['ghost_trip_state']['customer_turn']??null)===['from'=>10,'first_manager_reply'=>true]);
+    $pdo->mutate("UPDATE messages SET id=8 WHERE id=1");
+    $turns=[['manager','Какой возраст будет у ребёнка на поездку?'],['customer','Восемь лет.'],
+        ['customer','Сумма была за всю семью?']];
+    $follow=$wire($turns);
+    preparedReplyCheck('keep consecutive corrections and questions together after a real manager turn',
+        ($follow['ghost_trip_state']['customer_turn']??null)===['from'=>9,'after_manager'=>8]
+        &&array_column($follow['messages'],'text')===array_column($turns,1));
+    foreach([['ai','Подбор передан'],['callback','adults_2'],['customer','/start']] as $interrupt){
+        $split=$wire([$turns[0],$interrupt,$turns[2]]);
+        preparedReplyCheck('a reply anchor cannot cross another speaker, entry or callback',
+            !isset($split['ghost_trip_state']['customer_turn']));
+    }
+    $pdo->mutate("UPDATE messages SET id=1 WHERE id=8");
+    preparedReplyCheck('a projected speaker alone cannot establish the previous outbound',
+        !isset($wire($turns)['ghost_trip_state']['customer_turn']));
     preparedReplyCheck('Ghost keeps a named country click through subsequent party steps without claiming acceptance',
         ($current['messages'][1]['click']??null)===['kind'=>'callback','basis'=>'recorded_click','action'=>'pick_country','country'=>'ОАЭ']
         &&!str_contains(json_encode($current),'cafed00d'));
@@ -115,6 +132,14 @@ declare(strict_types=1);
         return ['next_action'=>'check_offer','draft'=>'В первом варианте есть описание отеля.'];
     });
     $state=$seen['context']['ghost_trip_state']??[];
+    preparedReplyCheck('immediate Sol links the question to the card and keeps the response focused',
+        ($state['customer_turn']??null)===['from'=>4,'after_manager'=>3]
+        &&str_contains($seen['instructions'],'customer_turn')
+        &&str_contains($seen['instructions'],'один решающий вопрос')
+        &&str_contains($seen['instructions'],'на кого была указана сумма')
+        &&str_contains($seen['instructions'],'сверка исходного предложения')
+        &&str_contains($seen['instructions'],'не доказывает текущую цену и наличие')
+        &&!str_contains(ManagerAiDraftService::instructions(),'customer_turn'));
     preparedReplyCheck('immediate Ghost sees CRM stage, prices on enabled drafts and actual sent cards separately',
         $run['state']==='ready'&&$run['calls']===1&&($state['crm_stage']??null)==='offer_sent'
         &&$state['priced_draft_variants']===[1]&&$state['sent_card_message_ids']===[3]
@@ -136,8 +161,40 @@ declare(strict_types=1);
     $base=['instructions'=>ManagerAiDraftService::instructions([],true),'context'=>array_diff_key($seen['context'],['ghost_trip_state'=>1])];
     $project=static fn(array $p)=>ManagerGhostTripState::enrich($pdo,$p,4)['context']['ghost_trip_state']??[];
     $max=$base;
+    $partial=$base;
+    $partial['context']['messages']=array_slice($partial['context']['messages'],-1);
+    $partial['context']['history_incomplete']=true;
+    preparedReplyCheck('an incomplete history cannot establish a first greeting',
+        !isset($project($partial)['customer_turn']));
+    $laterTail=$base;
+    $laterTail['context']['messages'][]=['id'=>5,'sender_type'=>'customer','event_type'=>'message','text'=>'Уточню ещё одно условие'];
+    $laterTail['context']['as_of_message_id']=5;
+    preparedReplyCheck('a future message cannot be part of a previous turn',
+        !isset($project($laterTail)['customer_turn']));
+    $truncated=$base;
+    $truncated['context']['messages'][2]['text_truncated']=true;
+    $truncated['context']['history_incomplete']=true;
+    preparedReplyCheck('a fragment of a correction cannot anchor a customer turn',
+        !isset($project($truncated)['customer_turn']));
     $size=static fn(array $p):int=>strlen(json_encode(ManagerDraftClient::automaticBody(
         $p['instructions'],$p['context'],[],true),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    $near=$base;
+    $near['instructions'].=str_repeat('x',ManagerDraftClient::MAX_REQUEST_BYTES-$size(ManagerGhostTripState::enrich($pdo,$base,4))+1);
+    $limited=ManagerGhostTripState::enrich($pdo,$near,4);
+    preparedReplyCheck('turn hints yield to the previous trip evidence even one byte over the wire limit',
+        $size($limited)<=ManagerDraftClient::MAX_REQUEST_BYTES
+        &&$limited['context']['ghost_trip_state']===array_diff_key($state,['customer_turn'=>1])
+        &&!str_contains($limited['instructions'],'customer_turn')
+        &&$limited['context']['messages']===$base['context']['messages']);
+    foreach([true,false] as $foreground){
+        $body=ManagerDraftClient::automaticBody($seen['instructions'],$seen['context'],[],true,$foreground);
+        $payload=json_decode(end($body['input'])['content'][0]['text'],true,64,JSON_THROW_ON_ERROR);
+        preparedReplyCheck('foreground and background use the same anchored customer turn and no new provider call',
+            $body['service_tier']===($foreground?'fast':'default')
+            &&$payload['ghost_trip_state']['customer_turn']===$state['customer_turn']
+            &&str_contains($body['input'][1]['content'][0]['text'],'customer_turn')
+            &&$payload['ghost_trip_state']['current_price_verified']===false);
+    }
     $max['instructions'].=str_repeat('x',ManagerDraftClient::MAX_REQUEST_BYTES-$size($max));
     preparedReplyCheck('a full packet can omit the live suffix without dropping the input or exceeding the wire limit',
         $size($max)===ManagerDraftClient::MAX_REQUEST_BYTES&&ManagerGhostTripState::enrich($pdo,$max,4)===$max);
@@ -154,7 +211,8 @@ declare(strict_types=1);
     $withLinks['context']['request_profile']['saved_at']='2026-10-19 11:00:00';
     $later=$project($withLinks);
     preparedReplyCheck('trip boundary excludes older deliveries, links and working prices',
-        $later['sent_card_message_ids']===[]&&$later['sent_link_message_ids']===[]&&$later['priced_draft_variants']===[]);
+        $later['sent_card_message_ids']===[]&&$later['sent_link_message_ids']===[]&&$later['priced_draft_variants']===[]
+        &&!isset($later['customer_turn']));
     $newEntry=$base;
     $newEntry['context']['messages'][2]['event_type']='unknown';
     $entry=$project($newEntry);

@@ -310,6 +310,91 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     });
     $reject(fn()=>$revoked->inventory(1,$connection,$args),'forbidden');
     $check(!$pdo->inTransaction()&&$before===$fingerprint(),'ghost_events_authorization_rechecked_without_writes');
+
+    // Reconcile individual retained versions through the same inventory and context permissions.
+    $start='qh.prepared.ghost_comparisons.start';
+    $pairs=static fn(string $cursor,int $limit=25)=>$service->inventory(1,$connection,['cursor'=>$cursor,'limit'=>$limit]);
+    DialogueReviewTraceStatement::$payloadBytes=0;
+    $page=$pairs($start);
+    $lane=MonthlyReplyQualityReadService::descriptor()['lanes']['prepared']['ghost_comparisons']??[];
+    $check(($lane['start_cursor']??null)===$start&&$lane['required_scopes']===['quality:read']&&!$lane['text_materialized']
+        &&$page['quality_period']===$cases['quality_period']&&$page['bounds']==='[from,until)'
+        &&!array_column($cases['records'],'ghost_comparison'),'comparisons_are_opt_in_monthly_prepared_only');
+    $byJob=array_column($page['records'],null,'record_id');
+    $results=array_count_values(array_column(array_column($page['records'],'ghost_comparison'),'result'));
+    $check(!$page['has_more']&&count($byJob)===3&&$results['exact']===$counts['sent_exact']
+        &&$results['edited']===$counts['sent_edited']&&$results['replaced']===$counts['sent_replaced']
+        &&$byJob[$job(3)]['ghost_comparison']['result']==='exact'
+        &&$byJob[$job(3)]['ghost_comparison']['shown_at_utc']===gmdate(DATE_ATOM,$t+2)
+        &&$byJob[$job(4)]['ghost_comparison']['result']==='edited',
+        'comparisons_share_first_send_cabinet_impression_version_take_and_actor_checks_with_aggregate');
+    $replacement=$byJob[$job(6)];
+    $link=$replacement['ghost_comparison'];
+    $wire=json_encode($page,JSON_THROW_ON_ERROR);
+    $check($link===['cabinet'=>'manager3','result'=>'replaced','message_id'=>'13000003',
+            'shown_at_utc'=>gmdate(DATE_ATOM,$t+1),'sent_at_utc'=>gmdate(DATE_ATOM,$t+2)]
+        &&$replacement['saved_at']===gmdate('Y-m-d H:i:s',$t)&&$replacement['conversation_id']==='9001'
+        &&!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$versions[6])
+        &&!preg_match('/"(?:actor_id|manager_id|sender_id|ghost_id|payload_json|text|draft)":/',$wire)
+        &&DialogueReviewTraceStatement::$payloadBytes===0&&$before===$fingerprint(),
+        'comparison_metadata_is_text_free_without_manager_identifiers_or_writes');
+    $refArgs=['dialogue_ref'=>$replacement['record_ref']];
+    $prepared=$service->context(1,$connection,$refArgs);
+    $cursor='qh.native.start';
+    do{
+        $native=$service->inventory(1,$connection,['cursor'=>$cursor]);
+        $nativeRef=array_column($native['records'],'record_ref','dialogue_id')[$replacement['conversation_id']]??null;
+        $cursor=$native['next_cursor'];
+    }while(!$nativeRef&&$cursor);
+    $nativePage=$service->context(1,$connection,['dialogue_ref'=>$nativeRef,'limit'=>100]);
+    $message=array_column($nativePage['messages'],null,'message_id')[$link['message_id']];
+    $ordinary=$service->inventory(1,$connection,['cursor'=>'qh.prepared.start']);
+    $ordinaryRef=array_column($ordinary['records'],'record_ref','record_id')[$job(6)];
+    $check($prepared['content']===$service->context(1,$connection,['dialogue_ref'=>$ordinaryRef])['content']
+        &&$message['role']==='manager'&&$message['text']==='PRIVATE_REPLY_CANARY'&&$message['text_minimized']
+        &&$prepared['generation_evidence']['result_kind']==='local','comparison_uses_existing_prepared_and_native_projections');
+    $reject(fn()=>$wrong->inventory(1,$connection,['cursor'=>$start]),'invalid_arguments');
+    $reject(fn()=>$wrong->context(1,$connection,$refArgs),'invalid_arguments');
+    $reject(fn()=>$service->inventory(2,$connection,['cursor'=>$start]),'forbidden');
+    $calls=0;
+    $reject(fn()=>$revoked->inventory(1,$connection,['cursor'=>$start]),'forbidden');
+    $pdo->exec('DELETE FROM messages WHERE id=13000003');
+    $reject(fn()=>$service->context(1,$connection,$refArgs),'source_changed');
+    $check(!in_array($job(6),array_column($pairs($start)['records'],'record_id'),true)
+        &&$service->context(1,$connection,['dialogue_ref'=>$ordinaryRef])['availability']==='available',
+        'deleted_send_disappears_without_invalidating_ordinary_prepared_access');
+    $pdo->exec("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
+        VALUES(13000003,9001,'outbound','manager','3','max','PRIVATE_REPLY_CANARY')");
+    $lower=strtotime($page['quality_period']['from']);
+    $firstEvent=$id;
+    $boundaries=[80=>$lower-1,81=>$lower,82=>$now-2,83=>$now]+array_fill(84,24,$lower+1);
+    foreach($boundaries as $i=>$at){
+        $prepare($i,$at,2,$i!==81); // Versioned evidence can exist for an unmarked preparation.
+        $pdo->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,channel,text)
+            VALUES(?,9001,'outbound','manager','2','max','PRIVATE_BOUNDARY')")->execute([13100000+$i]);
+        $event($i,'shown',max($at,$lower));
+        $event($i,'sent_diff',$at+2,'manager2',2,['result'=>'replaced','message_id'=>13100000+$i,'accepted'=>false]);
+    }
+    $prepare(108,$lower+2);$prepare(109,$lower+2);
+    $page=$pairs($start,50);
+    $check($page['examined_records']===25&&$page['returned']===25&&$page['has_more']&&$page['records'][0]['record_id']===$job(81)
+        &&strlen(json_encode($page,JSON_THROW_ON_ERROR))<=65536
+        &&$page['records'][0]['ghost_comparison']['shown_at_utc']===gmdate(DATE_ATOM,$lower),
+        'comparison_includes_exact_month_start_caps_page_and_keeps_impression_clock');
+    $next=$page['next_cursor'];
+    $reject(fn()=>$pairs($next.'x'),'stale_cursor');
+    $reject(fn()=>$service->inventory(1,str_repeat('e',32),['cursor'=>$next]),'stale_cursor');
+    $reject(fn()=>$wrong->inventory(1,$connection,['cursor'=>$next]),'invalid_arguments');
+    $gap=$pairs($next,2);
+    $laterReader=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+60,static fn()=>$key);
+    $tail=$laterReader->inventory(1,$connection,['cursor'=>$gap['next_cursor']]);
+    $check($gap['has_more']&&!$gap['records']&&!$tail['has_more']&&$tail['quality_period']===$page['quality_period']
+        &&array_column($tail['records'],'ghost_comparison','record_id')===array_column($byJob,'ghost_comparison','record_id'),
+        'comparison_signed_pagination_crosses_empty_pages_and_excludes_upper_send_and_save');
+    $pdo->exec('DELETE FROM messages WHERE id BETWEEN 13100080 AND 13100107');
+    $pdo->exec('DELETE FROM conversation_events WHERE id>'.$firstEvent.' AND id<='.$id);
+    for($i=80;$i<110;++$i)$pdo->prepare('DELETE FROM manager_prepared_replies WHERE job_id=?')->execute([$job($i)]);
+    DialogueReviewTraceStatement::$payloadBytes=0;
     $check(isset($descriptor['delivery_cursor'],$descriptor['delivery_last_hour_cursor']),'ghost_delivery_cursors');
     $inbound($now-7200,'PRIVATE_STAMPED',['_ghost_quiet_ms'=>0]);
     $inbound($now-7200,'PRIVATE_FALSE',['_ghost_quiet_ms'=>false]);
@@ -388,9 +473,14 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     }
     $pdo->prepare('UPDATE manager_prepared_replies SET ghost_id=? WHERE job_id=?')->execute([$versions[4],$job(3)]);
     $reject(fn()=>$read(),'source_changed');
+    $reject(fn()=>$pairs($start),'source_changed');
     $pdo->prepare('UPDATE manager_prepared_replies SET ghost_id=? WHERE job_id=?')->execute([$versions[3],$job(3)]);
     for($i=0;$i<2001;$i++)$event(3,'shown',$t+10);
     $reject(fn()=>$read(),'source_limit');
+    $reject(fn()=>$pairs($start),'source_limit');
+    $check($service->context(1,$connection,$refArgs)['availability']==='available',
+        'comparison_budget_is_per_selected_jobs_even_with_a_noisy_conversation');
+    DialogueReviewTraceStatement::$payloadBytes=0;
 
     $which='ready_since_2187_cursor';$cut=1797767240;$ms=$cut*1000;
     $check(isset($descriptor[$which])&&$read($which)['by_lane']['mine']['ready_per_registered']===null,'ghost_ready_window_descriptor');
