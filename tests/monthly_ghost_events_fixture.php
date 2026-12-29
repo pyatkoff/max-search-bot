@@ -12,10 +12,11 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $pdo->exec('ALTER TABLE manager_prepared_replies ADD COLUMN ghost_id CHAR(64)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_trigger_latency(job_id CHAR(64) UNIQUE,incoming_message_id BIGINT,
         has_draft INTEGER,saved_ms BIGINT,ready_ms BIGINT,trigger_source VARCHAR(5),trigger_attempt_ms BIGINT,
-        queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT,sol_request_ms BIGINT,claimed_ms BIGINT)');
+        queue_lane VARCHAR(7),stop_stage VARCHAR(24),worker_enter_ms BIGINT,sol_request_ms BIGINT,claimed_ms BIGINT,
+        job_lookup_started_ms BIGINT,job_lookup_finished_ms BIGINT)');
     $pdo->exec('CREATE INDEX manager_ghost_trigger_window ON manager_ghost_trigger_latency(trigger_attempt_ms)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_modes(job_id CHAR(64) PRIMARY KEY,
-        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8),output_tokens INTEGER)');
+        requested_tier VARCHAR(7),served_tier VARCHAR(12),result_kind VARCHAR(12),focus_cabinet VARCHAR(8),output_tokens INTEGER,decided_ms BIGINT)');
     $pdo->exec('CREATE TEMPORARY TABLE manager_ghost_sol_metrics(job_id CHAR(64) PRIMARY KEY,
         request_started_ms BIGINT,input_tokens INTEGER,cached_tokens INTEGER,fallback_attempted INTEGER,
         ttfb_ms INTEGER,total_ms INTEGER)');
@@ -393,7 +394,8 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check(isset($descriptor[$which])&&$read($which)['by_lane']['mine']['ready_per_registered']===null,'ghost_ready_window_descriptor');
     $attempt=static function(?string $lane,int $delay,?string $stop=null,?int $ready=null,?int $draft=null,string $source='event')
         use($pdo,$job,&$inputId,$ms):void{
-        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency VALUES (?,?,?,?,?,?,?,?,?,?,NULL,NULL)')->execute([
+        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,has_draft,saved_ms,ready_ms,
+            trigger_source,trigger_attempt_ms,queue_lane,stop_stage,worker_enter_ms) VALUES (?,?,?,?,?,?,?,?,?,?)')->execute([
             $draft===null?null:$job($inputId),$inputId,$draft,$source==='event'?$ms:null,$ready===null?null:$ms+$ready,
             $source,$ms+$delay,$lane,$stop,$ms+$delay]);
     };
@@ -657,6 +659,73 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $both=$read('ready_last_hour_cursor')['by_lane']['ai'];
     $check($both['registered']===6&&$both['ready']===4&&$both[$timing]===$history[$timing],
         'ghost_earliest_historical_text_never_borrows_a_later_retry_clock');
+    // A separate hour spanning #2240. Move the original receipt, not the measured worker intervals.
+    $traceReader=new MonthlyReplyQualityReadService($pdo,static fn()=>1798040000,static fn()=>$key);
+    $traceArgs=['cursor'=>$descriptor['ready_last_hour_cursor']];
+    $trace=static function(int $stamp,int $age=20,?array $metrics=null,string $stop='model_deadline_exceeded',
+        bool $cron=false,array $meta=[])use($inbound,&$inputId,$pdo,$job,$sample):void{
+        $inbound(intdiv($stamp,1000),'PRIVATE_FAILURE_TEST',$meta+['_ghost_quiet_ms'=>0,'_webhook_clock_ms'=>[$stamp-$age,$stamp]]);
+        $id=$job($inputId);
+        $request=$metrics===null?null:$stamp+80;
+        if($cron)$pdo->prepare("INSERT INTO manager_ghost_trigger_latency(incoming_message_id,trigger_source,
+            trigger_attempt_ms,queue_lane,saved_ms,stop_stage) VALUES(?,'event',?,'ai',?,'model_slot_busy')")
+            ->execute([$inputId,$stamp+15,$stamp+10]);
+        $pdo->prepare('INSERT INTO manager_ghost_trigger_latency(job_id,incoming_message_id,trigger_source,
+            trigger_attempt_ms,queue_lane,saved_ms,worker_enter_ms,job_lookup_started_ms,job_lookup_finished_ms,
+            claimed_ms,sol_request_ms,stop_stage) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)')->execute([
+                $id,$inputId,$cron?'cron':'event',$stamp+20,$cron?'mine':'ai',$cron?null:$stamp+10,
+                $stamp+30,$cron?null:$stamp+40,$cron?null:$stamp+50,$stamp+60,$request,$stop]);
+        $pdo->prepare("INSERT INTO manager_ghost_modes(job_id,requested_tier,result_kind,decided_ms)
+            VALUES(?,?,'failed',?)")->execute([$id,$metrics===null?'none':'default',$stamp+70]);
+        if($metrics)$sample->execute([$id,$request+($metrics[3]??0),null,null,$metrics[0],$metrics[1],$metrics[2]]);
+    };
+    $inputId=18000000;$stamp=1798039700000;
+    foreach([0,10,20,30,40,50,60,70,80] as $offset)$trace($stamp,3500-$offset);
+    $trace($stamp,3480,cron:true);
+    $trace($stamp,3480,meta:['_ghost_quiet_ms'=>'0']);
+    $trace($stamp,3480,meta:['_webhook_clock_ms'=>[$stamp-3480,$stamp+11]]);
+    $trace($stamp,3480);
+    $pdo->exec('UPDATE manager_ghost_trigger_latency SET job_lookup_finished_ms=claimed_ms+1 WHERE incoming_message_id='.$inputId);
+    $trace($stamp,3480);
+    $pdo->exec('UPDATE manager_ghost_trigger_latency SET job_lookup_started_ms=NULL WHERE incoming_message_id='.$inputId);
+    $trace($stamp,metrics:[0,100,3399]);
+    $trace($stamp,metrics:[1,null,3400]);
+    $trace($stamp,metrics:[0,null,5900]);
+    $trace($stamp,metrics:[0,10,5899],stop:'provider_unavailable');
+    $trace($stamp,metrics:[1,10,100,1],stop:'provider_unavailable');
+    $trace($stamp,metrics:[],stop:'provider_unavailable');
+    $trace($stamp,metrics:[0,101,100],stop:'provider_unavailable');
+    $trace($stamp,metrics:[2,1,100],stop:'provider_unavailable');
+    $trace($stamp,metrics:[1,null,null],stop:'provider_unavailable');
+    $trace($stamp,metrics:[1,10,120],stop:'provider_unavailable');
+    $trace($stamp,metrics:[1,10,120],stop:'provider_unavailable');
+    $pdo->exec('UPDATE manager_ghost_modes SET decided_ms=decided_ms+20 WHERE job_id='.$pdo->quote($job($inputId)));
+    $trace(1798039554979,metrics:[0,null,3400]);
+    $trace(1798039554980,metrics:[0,null,3400]);
+    $trace(1798039662979,metrics:[0,null,3400]);
+    $trace(1798039662980,metrics:[0,null,3400]);
+    DialogueReviewTraceStatement::$payloadBytes=0;
+    $traceReport=$traceReader->inventory(1,$connection,$traceArgs);
+    $failures=$traceReport['by_lane']['ai']['failed_by_trace']??[];
+    $early=$failures['deadline_before_request']??[];
+    $check(($early['event']['after_2240']??[])==array_fill_keys(['recorded','saved','first_event','worker',
+        'lookup_start','lookup_end','claim','decision','after_decision'],1)+['unverified'=>4]
+        &&($early['cron']['after_2240']??[])===['attempt'=>1]&&empty($traceReport['by_lane']['mine']['failed_by_trace']),
+        'ghost_deadline_first_observed_crossing_on_claimed_attempt_keeps_original_lane');
+    $late=$failures['deadline_after_request']['event']??[];
+    $check(($late['after_2240']??[])==['lt_3500'=>['primary_ttfb'=>1],'3500_to_5999'=>['fallback_no_ttfb'=>1,'primary_no_ttfb'=>1],
+            'ge_6000'=>['primary_no_ttfb'=>1]]
+        &&($late['before_2240']['3500_to_5999']['primary_no_ttfb']??null)===1
+        &&($late['sync_2240']['3500_to_5999']['primary_no_ttfb']??null)===2,
+        'ghost_failed_transport_elapsed_from_receipt_and_attempt_sync_boundary_seconds');
+    $check(($failures['provider_unavailable']['event']['after_2240']??[])==['3500_to_5999'=>['primary_ttfb'=>1],
+            'lt_3500'=>['fallback_ttfb'=>1],'unverified'=>['unverified'=>5,'fallback_no_ttfb'=>1]]
+        &&$traceReport['by_lane']['ai']['failed_by_stage_and_tier']['provider_unavailable']===['default'=>8],
+        'ghost_failed_metrics_require_exact_job_request_valid_fallback_and_first_byte');
+    $wire=json_encode($traceReport,JSON_THROW_ON_ERROR);
+    $check(strlen($wire)<=65536&&!str_contains($wire,'PRIVATE_')&&!str_contains($wire,$job($inputId))
+        &&!str_contains($wire,(string)$stamp)&&DialogueReviewTraceStatement::$payloadBytes===0,
+        'ghost_failure_breakdown_is_bounded_and_aggregate_only');
     $future=new MonthlyReplyQualityReadService($pdo,static fn()=>$now+8*86400,static fn()=>$key);
     $args=['cursor'=>$descriptor[$which]];
     $check($future->inventory(1,$connection,$args)['from_utc']===gmdate(DATE_ATOM,$now+86400),'ghost_trigger_window_clipped_to_week');

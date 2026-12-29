@@ -86,6 +86,16 @@ function preparedReplyGhostRecovery(): void
 /** Hold the real global locks and observe each admission attempt. */
 function preparedReplyGhostSlots(): void
 {
+    // At +400 ms worker entry, the previous backoff checked at +2900 and then +3500,
+    // when the slot could no longer be taken. A release at +3050 must be observed.
+    $elapsed=400;$probes=[];
+    foreach((new ReflectionClass(ManagerAutomaticDraftService::class))->getConstant('SLOT_RETRY_MS') as $delay){
+        if($elapsed>=3500)break;
+        $probes[]=$elapsed;
+        $elapsed+=$delay;
+    }
+    preparedReplyCheck('live contention leaves an admission probe before the deadline',
+        max($probes)>=3050&&max($probes)<3500&&$elapsed>=3500&&count($probes)<=15);
     $dir=sys_get_temp_dir().'/ghost-slots-'.bin2hex(random_bytes(8));
     if(!mkdir($dir,0700))throw new RuntimeException('fixture slot directory');
     $previous=(new ReflectionProperty(DiagnosticLogger::class,'file'))->getValue();
