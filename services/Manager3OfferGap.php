@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ManagerSelectionPackagePrice.php';
+require_once __DIR__.'/TravelNames.php';
 
 /** Private current-quote check. The caller owns admission, opt-outs, receipts
  * and complete future package parsing. These hints never grant contact. */
@@ -22,6 +23,60 @@ final class Manager3OfferGap
     private static function normalized(string $text): string
     {
         return str_replace('ё','е',mb_strtolower(trim(preg_replace('~\s+~u',' ',$text) ?? ''),'UTF-8'));
+    }
+
+    /** A complete field, not a city found inside a sentence or a choice of airports. */
+    public static function cityKey(string $text): ?string
+    {
+        if (strlen($text)>128) return null;
+        $city=TravelNames::field(preg_replace('~\Aиз ~u','',self::normalized($text)));
+        return ($city['kind'] ?? null)==='city' ? hash('sha256',$city['catalog']) : null;
+    }
+
+    /** A short run of answers is only a prefilter. The journal must independently
+     * confirm the exact city question, all other answers and the latest turn. */
+    public static function observeForm(array &$answers,array $row,int $at,array $meta): void
+    {
+        if ($row['sender_type']!=='customer' || $row['direction']!=='inbound'
+            || ($meta['type'] ?? 'message')!=='message' || strlen($row['body'])>128 || trim($row['body'])===''
+            || str_starts_with(ltrim($row['body']),'/') || !empty($meta['is_deleted']) || !empty($meta['is_bot'])
+            || !empty($meta['is_spam']) || !empty($meta['is_hidden']) || isset($meta['edited_at'])
+            || !empty($meta['linked_message']) || !empty($meta['attachments'])
+            || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])) {
+            $answers=[];
+            return;
+        }
+        $answers[]=['at'=>$at,'city'=>self::cityKey($row['body'])];
+        if (count($answers)>7) array_shift($answers);
+    }
+
+    public static function formCandidate(array $answers,string $body,array $options,int $at,int $now,array $meta): ?string
+    {
+        if (count($answers)<6 || $at<=$now-86400 || $at>$now || $at-$answers[0]['at']>86400
+            || end($answers)['at']-$answers[0]['at']>7200 || !empty($meta['attachments'])
+            || !empty($meta['is_spam']) || !empty($meta['is_hidden']) || ($meta['type'] ?? 'message')!=='message') return null;
+        $cities=array_filter(array_column($answers,'city'));
+        if (count($cities)!==1 || !self::allRoutes($body,count($options))) return null;
+        $city=reset($cities);
+        return self::otherCity($options,$city,$now) ? $city : null;
+    }
+
+    private static function allRoutes(string $body,int $count): bool
+    {
+        return $count>0 && substr_count($body,'🔥')===$count && substr_count($body,'📅')===$count
+            && preg_match_all('~→|↔|⇄|➜|➡|->~u',$body)===$count && preg_match_all('~\bиз\h+~iu',$body)===$count;
+    }
+
+    private static function otherCity(array $options,string $requested,int $now): bool
+    {
+        $first=null;
+        foreach ($options as $option) {
+            if (($option['departure'] ?? 0)<=$now || ($option['amount'] ?? 0)<10000 || !is_string($option['origin'] ?? null)) return false;
+            $key=self::cityKey($option['origin']);
+            if ($key===null || $key===$requested || ($first!==null && $key!==$first)) return false;
+            $first=$key;
+        }
+        return $first!==null;
     }
 
     /** A copied chat footer can invalidate the final price. For origin review
@@ -70,6 +125,9 @@ final class Manager3OfferGap
                 $state=['adults'=>(int)$m[1],'since'=>$at,'step'=>'request'];
             } elseif (($rejected=self::rejected($text))!==null) {
                 $state=['origin'=>$rejected,'since'=>$at,'step'=>'request'];
+            } elseif (preg_match('~\A(?:вылет )?только (из '.self::CITY.')[.!]?\z~u',$text,$m)
+                && ($city=self::cityKey($m[1]))!==null) {
+                $state=['requested'=>$city,'since'=>$at,'step'=>'request'];
             } elseif (isset($previous['adults']) && $previous['step']==='city'
                 && preg_match('~\Aиз '.self::CITY.'[.!]?\z~u',$text)) {
                 $state=$previous;
@@ -79,7 +137,7 @@ final class Manager3OfferGap
         }
         if ($media || $row['sender_type']!=='manager' || $row['direction']!=='outbound'
             || (string)$row['sender_id']!==(string)$row['manager_id'] || !trim((string)$row['external_message_id'])
-            || $at<$previous['since'] || $at-$previous['since']>(isset($previous['origin']) ? 86400 : 7200)
+            || $at<$previous['since'] || $at-$previous['since']>(isset($previous['adults']) ? 7200 : 86400)
             || !in_array($previous['step'],['request','route','replacement'],true)) return;
         if ($row['mid']!==$row['latest_message_id']) {
             // A previously delivered selection is not itself a mistake. Only a
@@ -97,11 +155,11 @@ final class Manager3OfferGap
         if (isset($previous['adults']) && preg_match('~\b(?:номер(?:а|ов)?|отдельно|раздельно|по \d|на двоих)\b~iu',$body)) return;
         $count=substr_count($body,'🔥');
         if ($count && $count===substr_count($body,'📅')) {
-            if (isset($previous['origin'])) {
+            if (!isset($previous['adults'])) {
                 // An additional route, even without a complete price, can give
                 // the customer a usable alternative. Do not ignore that line.
-                if (preg_match_all('~→|↔|⇄|➜|➡|->~u',$body)!==$count || preg_match_all('~\bиз\h+~iu',$body)!==$count) return;
-                $previous['stamped']=self::stampedRoutes($body,$at,$count,$previous['origin']);
+                if (!self::allRoutes($body,$count)) return;
+                if (isset($previous['origin'])) $previous['stamped']=self::stampedRoutes($body,$at,$count,$previous['origin']);
             }
             $state=$previous+['sent'=>$at,'count'=>$count];
         }
@@ -114,6 +172,7 @@ final class Manager3OfferGap
         if (!isset($state['sent']) || $state['sent']>$now || $now-$state['sent']>=3*86400 || !$options) return null;
         $missing=$state['count']-count($options);
         if ($missing!==0 && !($missing===1 && !empty($state['stamped']))) return null;
+        if (isset($state['requested'])) return self::otherCity($options,$state['requested'],$now) ? 'origin' : null;
         $count=null;
         foreach ($options as $option) {
             if (($option['departure'] ?? 0)<=$now || ($option['amount'] ?? 0)<10000) return null;

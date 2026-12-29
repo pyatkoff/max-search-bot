@@ -2,6 +2,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
+require_once __DIR__.'/../services/Manager3IdeaReminders.php';
 
 // Synthetic conversations. Exercise the same native send, veto and option parser as the feed.
 $db=new PDO('sqlite::memory:');
@@ -31,7 +32,7 @@ $read=static function(array $turns,int $age=30,bool $forecast=true) use($db,$ins
     $db->exec('PRAGMA query_only=ON');
     $result=Manager3IdeaOutreach::read($db,7,[$row],$now,0,$forecast);
     $db->exec('PRAGMA query_only=OFF');
-    if (isset($result[1]['gap_state'])) throw new RuntimeException('private state escaped');
+    if (isset($result[1]['gap_state']) || isset($result[1]['form_state'])) throw new RuntimeException('private state escaped');
     return $result[1] ?? [];
 };
 $check=static function(array $turns,?string $expected,string $name,int $age=30) use($read):void {
@@ -50,6 +51,16 @@ $check([[$no[0],$no[1],[],4*3600],['manager',$two]],'origin','same-day answer af
 $check([[$no[0],$no[1],[],86400],['manager',$two]],null,'stale route correction');
 $check([$no,['manager',$other]],null,'corrected origin');
 $check([$no,['manager',$two."\n".$other]],null,'one usable origin');
+$fixed=['customer','Вылет только из Самары.'];
+$check([$fixed,['manager',$two]],'origin','only requested origin differs');
+$check([$fixed,['manager',$other]],null,'requested origin matches');
+$check([$fixed,['manager',$other."\n".$two]],null,'one requested origin in a mixed selection');
+$check([$fixed,['customer','Можно из Казани'],['manager',$two]],null,'later choice overrides the origin');
+$check([['customer','Только из СПб'],['manager',str_replace('из Казани','из Санкт-Петербурга',$two)]],
+    null,'equivalent city names');
+foreach (['Мы живём в Самаре','Вылет из Самары?','Только из Самары или Москвы','Вылет только из Неведомого'] as $i=>$text) {
+    $check([['customer',$text],['manager',$two]],null,'no unambiguous city requirement '.$i);
+}
 $timetable="\nAir Test 15 янв 02:20 Казань ➙ 11:10 Хургада\nAir Test 22 янв 04:10 Хургада ➙ 12:40 Казань";
 $stamp=$timetable."\n25.12 · 11:49";
 $second=str_replace(['Test Bay','175 000'],['North Beach & Spa','183 000'],$two);
@@ -100,6 +111,13 @@ foreach (['is_deleted','is_bot','is_spam','forwarded','is_forwarded','forward_or
 }
 $check([['customer','4 взрослых',['type'=>'callback']],['manager',$two]],null,'callback is not the requester');
 $navigation=['customer','Вернуться',['type'=>'callback','is_bot'=>true]];
+$request=['customer','Мы территориально находимся в Омске. Из Москвы вообще не вариант)) Подойдут только завтраки',[],13860];
+$fromMoscow=str_replace('из Казани','из Москвы',$stamped);
+$route=$read([[$navigation[0],$navigation[1],$navigation[2],13860],$request,['manager',$fromMoscow,
+    ['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>2,'request_event_id'=>0]]]]);
+if (($route['offer_gap'] ?? null)!=='origin' || empty($route['estimate_only']) || empty($route['contact_blocked'])
+    || isset($route['selection_sent']) || count($route['options'])!==1) throw new RuntimeException('MAX receipt and route');
+echo "PASS MAX navigation, explicit rejected city, two offers with a chat footer and a native receipt\n";
 $blocked=$read([$navigation,$adults,['manager',$two]]);
 if (($blocked['offer_gap'] ?? null)!=='party' || empty($blocked['contact_blocked'])
     || empty($blocked['estimate_only']) || isset($blocked['selection_sent']) || isset($blocked['options'][0]['origin'])) {
@@ -112,3 +130,47 @@ $check([$adults,['manager',$two,[],0,'8']],null,'wrong last sender');
 $check([$adults,['manager',$two]],'party','a single confirmed current send is sufficient');
 $check([$adults,['manager',$two],['manager','Готово']],null,'no promotion after a subsequent message');
 if (isset($read([$adults,['manager',$two]],30,false)['offer_gap'])) throw new RuntimeException('legacy reminder changed');
+
+// The preliminary test cannot authorize a review. Only a second independent
+// read matching each admitted question and answer can confirm its city.
+$itinerary=['Какая ориентировочная дата вылета?','15.01.2027','Куда хотите поехать?','Египет',
+    'Из какого города вам удобно вылететь?','Самара','Сколько будет взрослых туристов?','2',
+    'Будут дети? Если да — сколько?','Нет','На сколько ночей планируете поездку?','7'];
+$questionnaire=$verifiedRows=$verifiedRefs=[];
+foreach ($itinerary as $index=>$body) {
+    $who=$index%2 ? 'customer' : 'ai';
+    $questionnaire[]=[$who,$body];
+    $verifiedRows[]=['at'=>$now-1800+$index*120,'journal_id'=>$index+1,'body'=>$body,'meta'=>'{}',
+        'sender_type'=>$who,'direction'=>$index%2 ? 'inbound' : 'outbound'];
+    if ($index%2) $verifiedRefs['message:journal:'.($index+1)]=true;
+}
+$provisional=$read([...$questionnaire,['manager',$two."\n".$second]]);
+if (empty($provisional['form_city']) || isset($provisional['offer_gap']) || isset($provisional['options'][0]['origin'])) {
+    throw new RuntimeException('form requires independent validation');
+}
+$review=(new ReflectionMethod(Manager3IdeaReminders::class,'salesCheck'))->invoke(null,['id'=>1,'latest_message_id'=>13],$provisional);
+$pairs=new ReflectionMethod(Manager3TripAnswers::class,'pairs');
+$verified=$pairs->invoke(null,array_reverse($verifiedRows),$verifiedRefs);
+if (($verified['city_key'] ?? null)!==$provisional['form_city'] || ($review['package']['form_city'] ?? null)!==$verified['city_key']
+    || ($review['package']['sales_check'] ?? null)!=='origin' || isset($review['package']['rub']) || isset($review['idea']['form_city'])) {
+    throw new RuntimeException('form key is private and a mismatched quote never supplies a price');
+}
+echo "PASS city from complete verified questionnaire compared with every offered route\n";
+unset($verifiedRefs['message:journal:6']);
+if (isset($pairs->invoke(null,array_reverse($verifiedRows),$verifiedRefs)['city_key'])
+    || isset($pairs->invoke(null,array_reverse($verifiedRows),null)['city_key'])) throw new RuntimeException('removed city');
+echo "PASS absent or revoked city evidence cannot confirm a form\n";
+foreach ([$other,$other."\n".$two,$stamped,$two."\n".str_replace('RUB','USD',$second),
+    str_replace('из Казани','из Неведомого',$two),$two."\n✈️ из Самары → Египет"] as $i=>$selection) {
+    if (isset($read([...$questionnaire,['manager',$selection]])['form_city'])) throw new RuntimeException('inconclusive routes '.$i);
+    echo "PASS no form candidate for matching, incomplete or uncertain routes $i\n";
+}
+$oldForm=$questionnaire;
+$oldForm[1][3]=7201;
+foreach ([$oldForm,[...$questionnaire,['customer','Казань']], [...$questionnaire,$navigation],
+    [...$questionnaire,['manager','Вылет из Казани?'],['customer','Да']],array_slice($questionnaire,4)] as $i=>$messages) {
+    if (isset($read([...$messages,['manager',$two]])['form_city'])) throw new RuntimeException('changed answer '.$i);
+    echo "PASS no stale or changed answer $i\n";
+}
+if (isset($read([...$questionnaire,['manager',$two]],86400)['form_city'])
+    || isset($read([...$questionnaire,['manager',$two]],30,false)['form_city'])) throw new RuntimeException('legacy form candidate');

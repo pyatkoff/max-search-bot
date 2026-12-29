@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/ModeledConversionQuestionnaireContext.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/Manager3TripFit.php';
+require_once __DIR__.'/Manager3OfferGap.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ModeledConversionStream.php';
 
@@ -10,6 +11,49 @@ require_once __DIR__.'/ModeledConversionStream.php';
  *  No transcript, customer identity or answer references leave this read. */
 final class Manager3TripAnswers
 {
+    /** The journal adapter records message identities independently of the
+     * semantic extractor. An identity alone never admits a body or a price. */
+    public static function sourceRefs(?string $json,int $cursor,int $cutoff): array
+    {
+        $list=json_decode($json ?? '',true,8);
+        if (!is_array($list) || !array_is_list($list) || count($list)>50) return [];
+        $refs=$ids=[];
+        foreach ($list as $ref) {
+            if (($ref['source_kind'] ?? null)!=='message') continue;
+            $id=$ref['source_id'] ?? null;
+            $journal=$ref['journal_id'] ?? null;
+            $at=$ref['observed_at'] ?? null;
+            $hash=$ref['snapshot_sha256'] ?? null;
+            if (!is_string($id) || (int)$id<1 || (string)(int)$id!==$id
+                || !is_string($journal) || (int)$journal<1 || (string)(int)$journal!==$journal
+                || isset($refs[$journal]) || isset($ids[$id]) || (int)$journal>$cursor
+                || ($ref['progress_journal_id'] ?? null)!==$journal || ($ref['source_status'] ?? null)!=='present'
+                || ($ref['source_version_no'] ?? null)!==1 || !is_string($hash)
+                || !preg_match('/\A[a-f0-9]{64}\z/D',$hash) || !is_string($at)
+                || !($unix=strtotime($at)) || gmdate('Y-m-d\TH:i:s\Z',$unix)!==$at || $unix>$cutoff) return [];
+            $ids[$id]=true;
+            $refs[$journal]=['id'=>(int)$id,'at'=>$unix,'hash'=>$hash];
+        }
+        return $refs;
+    }
+
+    /** Recheck a message already matched to its native subject, clock and
+     * payload by the query. Match build_conversion_observations.digest. */
+    public static function matchesSource(array $refs,int $journal,int $id,int $observed,?string $snapshot): bool
+    {
+        $ref=$refs[$journal] ?? null;
+        if (!$ref || $ref['id']!==$id || $ref['at']!==$observed || $snapshot===null || strlen($snapshot)>16384) return false;
+        $doc=json_decode($snapshot,true,8);
+        if (!is_array($doc) || ($doc['source_kind'] ?? null)!=='message'
+            || (string)($doc['source_id'] ?? '')!==(string)$id || ($doc['source_status'] ?? null)!=='present'
+            || ($doc['payload_status'] ?? null)!=='copied' || !is_array($doc['payload'] ?? null)
+            || ($doc['source_timestamp_basis'] ?? null)!=='canonical_recording_unix_v1') return false;
+        // A message snapshot is flat except for payload. Metadata stays an opaque string.
+        ksort($doc,SORT_STRING);
+        ksort($doc['payload'],SORT_STRING);
+        return hash_equals($ref['hash'],hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)));
+    }
+
     /** Journal identity and payload verification fields for the joined message j. */
     public static function journalFields(bool $mysql): string
     {
@@ -30,15 +74,20 @@ final class Manager3TripAnswers
         if (!$permitted) return [];
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
-        $parts=$params=[];
+        $parts=$params=$sourceOnly=[];
         foreach ($permitted as $id=>$item) {
-            $parts[]='SELECT * FROM (SELECT id FROM messages WHERE conversation_id=? AND id<=? ORDER BY id DESC LIMIT 16) recent';
-            array_push($params,$id,$item['input_id']);
+            $handoff=isset($item['handoff_sources']);
+            if ($handoff || isset($item['reply_sources'])) $sourceOnly[]=(int)$id;
+            $limit=$handoff ? 17 : 16;
+            $parts[]="SELECT * FROM (SELECT id FROM messages WHERE conversation_id=? AND id<=? ORDER BY id DESC LIMIT $limit) recent";
+            array_push($params,$id,$handoff ? $item['latest_message_id'] : $item['input_id']);
         }
         // Keep an invalid row as a barrier. Filtering it out could join an old
         // questionnaire to a new answer. Never search behind the first broken pair.
         $batch=implode(' UNION ALL ',$parts);
         $fields=self::journalFields($mysql);
+        $snapshot=$sourceOnly ? 'CASE WHEN s.conversation_id IN ('.implode(',',$sourceOnly).')
+            AND LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END' : 'NULL';
         $body=$from===null ? 'CASE WHEN LENGTH(s.text)<=1024 THEN s.text END'
             : "CASE WHEN TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' THEN '1' END";
         $rows=[];
@@ -47,7 +96,7 @@ final class Manager3TripAnswers
                 $body AS body,
                 CASE WHEN LENGTH(s.metadata_json)<=4096 THEN s.metadata_json END meta,
                 y.customer_key customer,y.conversation_id scope_id,y.platform source_channel,y.journal_id,j.observed_at_unix,
-                $hash digest,$fields
+                $hash digest,$snapshot source_snapshot,$fields
                 FROM ($batch) turns JOIN messages s ON s.id=turns.id
                 LEFT JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
                     AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
@@ -63,7 +112,8 @@ final class Manager3TripAnswers
                 if (!isset($permitted[$id])) continue;
                 $item=$permitted[$id];
                 $at=ConversationRecordClock::read($r['meta']);
-                $valid=$at!==null && $at<=$item['input_at'] && $at>=($from ?? $item['input_at']-7200)
+                $ack=isset($item['handoff_sources']) && (int)$r['id']===(int)$item['latest_message_id'];
+                $valid=$at!==null && ($ack ? $at===$item['handoff_at'] : $at<=$item['input_at']) && $at>=($from ?? $item['input_at']-7200)
                     && $r['journal_id']<=$item['cursor'] && $r['observed_at_unix']>=$at
                     && $r['observed_at_unix']<=$item['cutoff'] && $r['source_status']==='present'
                     && $r['payload_status']==='copied' && $r['source_kind']==='message' && $r['project_key']==='anytour'
@@ -73,6 +123,12 @@ final class Manager3TripAnswers
                     && (string)$r['customer_key']===(string)$item['customer_id'] && (int)$r['scope_id']===$id
                     && (string)$r['conversation_id']===(string)$id && (int)$r['source_created_at_unix']===$at
                     && $r['digest']===$r['payload_sha256'] && is_string($r['body']);
+                $sources=$item['handoff_sources'] ?? $item['reply_sources'] ?? null;
+                if ($valid && $sources!==null) {
+                    $valid=self::matchesSource($sources,(int)$r['journal_id'],(int)$r['id'],
+                        (int)$r['observed_at_unix'],$r['source_snapshot']);
+                }
+                unset($r['source_snapshot']);
                 $rows[$id][]=$valid ? $r+['at'=>$at] : null;
             }
         } catch (PDOException $unavailable) {
@@ -112,6 +168,18 @@ final class Manager3TripAnswers
         $rows=self::rows($pdo,$permitted);
         $out=[];
         foreach ($rows as $id=>$list) {
+            if (isset($permitted[$id]['handoff_sources'])) {
+                $item=$permitted[$id];
+                $ack=array_shift($list);
+                if (!$ack || (int)$ack['id']!==(int)$item['latest_message_id'] || $ack['sender_type']!=='ai'
+                    || $ack['direction']!=='outbound' || (int)$ack['journal_id']!==(int)$item['package_journal']
+                    || (int)($list[0]['id'] ?? 0)!==(int)$item['input_id'] || $list[0]['at']!==(int)$item['input_at']) continue;
+                // Every usable pair and the handoff above were independently
+                // verified. Partial forms never supply facts or participation.
+                $answers=self::pairs($list,null);
+                if (self::confirmedDates($answers)) $out[$id]=$answers;
+                continue;
+            }
             if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
             // A short answer such as "7" may still represent a substantial
             // verified exchange. Count participation separately from trip facts.
@@ -183,7 +251,17 @@ final class Manager3TripAnswers
                     || !empty($meta['forward_origin']) || !empty($meta['attachments'])
                     || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
             }
-            $question=trim($q['body']);
+            // Only owned question templates can disambiguate a short answer.
+            // Do not infer a field from a phrase embedded in arbitrary HTML.
+            $question=trim(str_replace("\r\n","\n",$q['body']));
+            if (preg_match('~\A<b>([^<>]+)</b>\z~uD',$question,$plain)) $question=trim($plain[1]);
+            $question=match($question) {
+                "🌍 <b>Куда хотите поехать?</b>\n\nШаг 2 из 7 · Выберите популярное направление или введите своё."=>'Куда хотите поехать?',
+                "👥 <b>Кто едет?</b>\n\nШаг 3 из 7 · Сколько будет взрослых туристов?"=>'Сколько будет взрослых туристов?',
+                "👨‍👩‍👧 <b>Будут дети?</b>\n\nЕсли да — укажите количество. Возраст спросим следующим сообщением."=>'Будут дети? Если да — сколько?',
+                'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'=>'Из какого города планируете вылет?',
+                default=>$question,
+            };
             $field=ModeledConversionQuestionnaireContext::field($question);
             if (!$field && $question==='Из какого города вам удобно вылететь?') $field='city';
             // Count an exact age list only to reconcile the adjacent explicit
@@ -213,11 +291,14 @@ final class Manager3TripAnswers
                 $out['max_nights']=(int)end($n[0]);
             } elseif ($field==='date') {
                 $out+=Manager3TripFit::request($text,$a['at']);
+            } elseif ($field==='city' && $refs!==null) {
+                $city=Manager3OfferGap::cityKey($text);
             } elseif ($field==='country') {
                 $country=Manager3TripFit::destination($text);
                 if ($country!==null) $out['destination']=$country;
             }
         }
+        if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
     }
 }

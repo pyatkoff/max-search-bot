@@ -83,6 +83,15 @@ function ideaSummary(raw) {
     requireValid(action === 'review' && reason === 'review' && ghost === false && !idea.longWait);
     idea.backlog = true;
   }
+  if (Object.hasOwn(raw,'unanswered')) {
+    requireValid(raw.unanswered===true && idea.backlog && Object.keys(raw).length===5);
+    idea.unanswered=true;
+  }
+  if (Object.hasOwn(raw,'departure_soon')) {
+    requireValid(raw.departure_soon===true && reason==='urgent' && ghost===false &&
+      ['prepare_selection','assign'].includes(action));
+    idea.departureSoon=true;
+  }
   const hasDay = Object.hasOwn(raw,'day');
   if (Object.hasOwn(raw,'offer_at')) {
     requireValid(action === 'check_offer' && reason === 'review' && ghost === false && !idea.longWait &&
@@ -158,6 +167,7 @@ function inbox(result, ideas = false) {
     seen.add(item.id);
     if (ideas) item.idea = ideaSummary(row.idea);
     if (item.idea?.backlog || item.idea?.offerAt || item.idea?.salesCheck) requireValid(row.next_action === 'review');
+    if (item.idea?.departureSoon) requireValid(row.next_action===(item.idea.action==='assign'?'assign':'reply'));
     if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
     if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
         && parseMessageTime(row.message_day+'T00:00:00Z')!==null) item.day=row.message_day;
@@ -180,8 +190,8 @@ function inbox(result, ideas = false) {
         item.due=row.task_due_at;
         if (row.fresh_deadline===true) item.freshDeadline=true;
       }
-      if (row.fresh_question===true && ['task','reply'].includes(item.action)) item.freshQuestion=true;
-      if (row.latest_message_id !== undefined) {
+      if (!item.idea?.departureSoon && row.fresh_question===true && ['task','reply'].includes(item.action)) item.freshQuestion=true;
+      if (!item.idea?.departureSoon && row.latest_message_id !== undefined) {
         requireValid(item.action === 'reply' || item.action === 'task');
         item.latest = positiveId(row.latest_message_id);
         if (item.action==='reply' && item.priority==='recent' && (!ideas || (

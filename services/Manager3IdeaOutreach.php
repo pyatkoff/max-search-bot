@@ -46,7 +46,7 @@ final class Manager3IdeaOutreach
             if (($forecast && isset($item['checkout'])) || (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))
                 || ($forecast && !empty($item['estimate_only']))) {
                 $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,
-                    'estimate_only'=>true,'offer_gap'=>true,'checkout'=>true]);
+                    'estimate_only'=>true,'offer_gap'=>true,'form_city'=>true,'checkout'=>true]);
             }
         }
         return $offers;
@@ -80,12 +80,12 @@ final class Manager3IdeaOutreach
                         // A historical navigation event remains a hard stop
                         // for every reminder, including reprice and seasonal.
                         if (isset($item['package_rub'],$item['options'])) {
-                            $out[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,'offer_gap'=>true])
+                            $out[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,'offer_gap'=>true,'form_city'=>true])
                                 + ['estimate_only'=>true,'contact_blocked'=>true];
                         }
                         continue;
                     }
-                    unset($item['customer'], $item['previous'], $item['after_decline'], $item['gap_state'], $item['sale_state']);
+                    unset($item['customer'], $item['previous'], $item['after_decline'], $item['gap_state'], $item['sale_state'], $item['form_state']);
                     $out[$id] = $item;
                 }
             }
@@ -265,6 +265,10 @@ final class Manager3IdeaOutreach
         $text = $row['body'];
         if (!is_string($text) || preg_match('//u',$text)!==1) return false;
         if ($forecast && !$sold && $at>$now-4*86400 && !isset($item['after_decline'])) {
+            if ($row['mid']!==$row['latest_message_id'] && $at>$now-2*86400) {
+                $item['form_state'] ??= [];
+                Manager3OfferGap::observeForm($item['form_state'],$row,$at,$meta);
+            }
             $item['gap_state'] ??= [];
             Manager3OfferGap::observe($item['gap_state'],$row,$at,$meta);
             $item['sale_state'] ??= [];
@@ -294,6 +298,9 @@ final class Manager3IdeaOutreach
                         if ($forecast) {
                             $gap=Manager3OfferGap::detect($item['gap_state'] ?? [],$options,$now);
                             if ($gap!==null) $item['offer_gap']=$gap;
+                            elseif (($city=Manager3OfferGap::formCandidate($item['form_state'] ?? [],$body,$options,$at,$now,$meta))!==null) {
+                                $item['form_city']=$city;
+                            }
                         }
                         foreach ($options as &$option) unset($option['origin']);
                         unset($option);

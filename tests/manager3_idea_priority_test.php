@@ -29,6 +29,30 @@ $help=$rank(null,10,['support'=>true]);
 $booking=$rank(100000,20,['ready_to_book'=>true]);
 $promise=$rank(null,0,[],60,false);
 priorityCheck($higher($help,$booking) && $higher($booking,$promise) && $higher($promise,$a),'guarded operational priorities');
+$today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+$leaving=static function(?int $days,array $trip=[],array $signal=[],bool $form=false,?int $owner=2)use($now,$today) {
+    $start=$today+($days ?? 1)*86400;
+    return Manager3IdeaFeed::rank(['id'=>15,'manager_id'=>$owner],
+        ['needed'=>true,'restricted'=>false,'task_id'=>null,'since'=>$now-90000,'promise'=>false,'due'=>null],
+        $signal+['input_id'=>51,'input_at'=>$now-90000,'ghost_ready'=>true,
+            'evidence'=>['id'=>51,'at'=>$now-90000,'interest'=>$form ? null : 'request',
+            'trip'=>$trip ?: ($form ? [] : ['from'=>$start,'until'=>$start])]],$now,750,true,$form,$days);
+};
+foreach ([0,1,3] as $days) {
+    $near=$leaving($days);
+    priorityCheck($near['sort'][0]===3 && $higher($promise,$near) && $higher($near,$a)
+        && !empty($near['idea']['departure_soon']) && !$near['idea']['ghost']
+        && $near['idea']['action']==='prepare_selection','concrete trip deadline before sales reviews');
+}
+priorityCheck($leaving(3,[],[],true,null)['idea']['action']==='assign'
+    && $leaving(4)['sort'][1]===-2 && $leaving(7)['sort'][1]===-2
+    && $leaving(8)['sort'][1]===0,'one week of current demand ahead of internal checks');
+foreach ([$leaving(null),$leaving(-1),$leaving(1,['target'=>$today+86400]),
+    $leaving(1,['from'=>$today,'until'=>$today+30*86400]),$leaving(0,['from'=>$today-86400,'until'=>$today]),
+    $leaving(1,[],['input_id'=>53]),$leaving(1,[],['next_action'=>'no_contact']),
+    $leaving(1,[],['support'=>true]),$leaving(1,[],['ready_to_book'=>true])] as $other) {
+    priorityCheck(!isset($other['idea']['departure_soon']),'never infer urgency or override the existing priority');
+}
 priorityCheck($higher($rank(null,10,['support'=>true,'ready_to_book'=>true],15),$booking), 'support beats another signal and a deadline');
 priorityCheck($higher($rank(9000,20,['ready_to_book'=>true]),$rank(1000,90,['ready_to_book'=>true])), 'profit orders purchase decisions');
 $week = 7 * 86400;
