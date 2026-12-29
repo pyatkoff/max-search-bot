@@ -114,8 +114,12 @@ try {
             $after = extraRows($new);
             checkFeed(!array_diff_assoc($before, $after), 'legacy drift');
             $extra[$file] = array_diff_key($after, $before);
-            checkFeed(count($extra[$file]) === ($max ? 170 : 0), 'scope');
+            checkFeed(count($extra[$file]) === ($max && $priced ? 170 : 0), 'scope');
             checkFeed(substr_count(implode('', $extra[$file]), '<price>') === ($max && $priced ? 170 : 0), 'price');
+            checkFeed(count($after) === substr_count($new, '<price>'), 'priced rows only');
+            $routes = FixtureHotelOfferFeed::routeXml($xml, $file, $both, $now);
+            checkFeed(count(extraRows($routes)) === ($max ? ($telegram ? 2598 : 1301) : 1297), 'full route index');
+            if (!$priced) rejectFeed(fn() => FixtureHotelOfferFeed::verify($xml, $routes, $file, $both, $now));
             if ($max) rejectFeed(fn() => FixtureHotelOfferFeed::verify($xml, $old, $file, $both, $now));
             else checkFeed($new === $old, 'telegram unchanged');
             $off();
@@ -145,7 +149,21 @@ try {
     $both['revision'] = hash('sha256', json_encode([$both['scope']['dateFrom'], $both['scope']['dateTo'], $rows]));
     [$out, $h, $status] = feedRequest($file);
     checkFeed($status === 200 && $h[$extraHeader] !== $new[1][$extraHeader] && $h[$priceHeader] === $new[1][$priceHeader], 'revision isolation');
-    checkFeed(!str_contains(extraRows($out)['max_' . $id], '<price>'), 'unread');
+    foreach ($templates as $name => $template) {
+        $key = ($name === 'hotel-posts-telegram.xml' ? 'tg_' : 'max_') . $id;
+        $expected = FixtureHotelOfferFeed::render($template, $name, $backup, $now);
+        $seen = feedRequest($name)[0];
+        $routes = FixtureHotelOfferFeed::routeXml($template, $name, $both, $now);
+        checkFeed(isset(extraRows($routes)[$key]) && !isset(extraRows($seen)[$key]), 'withdraw unread');
+        if ($name === 'hotel-posts-all.xml') checkFeed(!isset(extraRows($seen)['tg_' . $id]), 'both channels withdrawn');
+        $unread = $both;
+        $both['items'][$i]['state'] = 'no_fresh_observation';
+        $both['unreadIds'] = [];
+        checkFeed(feedRequest($name)[0] === $seen, 'withdraw stale');
+        $both = $backup;
+        checkFeed(feedRequest($name)[0] === $expected && isset(extraRows($expected)[$key]), 'restore on next snapshot');
+        $both = $unread;
+    }
     $both = $backup;
     file_put_contents($data, ' ', FILE_APPEND);
     checkFeed(feedRequest($file)[2] === 503 && feedRequest('hotel-posts-telegram.xml')[2] === 200, 'data corruption');
