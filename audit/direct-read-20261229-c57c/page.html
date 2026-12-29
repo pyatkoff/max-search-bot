@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="same-origin">
+<title>Подключение профиля · Яндекс Директ</title>
+<style>
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f4f5f7;color:#202124;font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(100%,560px);margin:clamp(16px,6vh,72px) auto;padding:0 12px}
+article{background:white;border:1px solid #e4e6eb;border-radius:26px;padding:clamp(22px,6vw,38px);box-shadow:0 10px 38px #1e273209}
+header{display:flex;align-items:center;gap:10px;font-size:16px;font-weight:650;margin-bottom:26px}
+.mark{width:24px;height:24px;border-radius:7px;background:#ffdc36;display:flex;align-items:end;justify-content:center;gap:2px;padding:6px}
+.mark i{width:3px;height:5px;background:#222;border-radius:2px}
+.mark i:nth-child(2){height:9px}.mark i:last-child{height:13px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(25px,6vw,32px);line-height:1.16;letter-spacing:-.7px;margin-bottom:12px}
+h2{font-size:18px;line-height:1.35;display:flex;gap:10px;align-items:center;margin-bottom:10px}
+.step{display:grid;place-items:center;flex:none;width:25px;height:25px;border-radius:50%;background:#eef0f4;color:#373d49;font-size:14px}
+p{color:#505562}strong{color:#191b20;overflow-wrap:anywhere}
+section{padding-top:24px;margin-top:24px;border-top:1px solid #e5e7eb}
+a,button,input{display:block;width:100%;margin-top:14px;padding:14px;border:0;border-radius:13px;background:#242731;color:white;text-align:center;text-decoration:none;font:inherit;font-weight:600;cursor:pointer}
+a{background:#ffdb34;color:#161616}
+a:hover,button:hover{filter:brightness(.95)}
+button:disabled{opacity:.6;cursor:progress}
+input{cursor:text;background:white;color:#191b20;text-align:left;border:1px solid #adb3bd;font-weight:400;font-size:17px}
+:focus-visible{outline:3px solid #3c65cd;outline-offset:3px}
+.note{margin-top:14px;font-size:14px;line-height:1.45;color:#626875}
+#message:not(:empty){margin-top:16px;background:#fff2eb;color:#913913;padding:14px;border-radius:12px}
+#success{border:0;padding:0}
+#success h2{color:#146e46}
+#retry{background:#eef0f4;color:#262d3b}
+@media(max-width:420px){main{margin:0;padding:0}article{min-height:100vh;border:0;border-radius:0}}
+</style>
+</head>
+<body>
+<main><article>
+<header><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>Яндекс Директ</header>
+<h1 id="title">Подключение профиля</h1>
+<noscript>Для подключения откройте ссылку в браузере с включённым JavaScript.</noscript>
+<p id="progress" role="status"></p>
+<div id="steps" hidden>
+  <p>Профиль <strong id="login"></strong></p>
+  <p class="note">Приложение запросит право создавать и редактировать рекламные кампании. При подключении реклама и бюджет не изменятся.</p>
+  <section>
+    <h2><span class="step">1</span>Подтвердите доступ</h2>
+    <p>В новой вкладке выберите указанный аккаунт и нажмите «Разрешить». Скопируйте код Яндекс OAuth и вернитесь сюда. Код действует 10 минут.</p>
+    <a id="authorize" target="_blank" rel="noopener noreferrer">Перейти в Яндекс</a>
+  </section>
+  <section>
+    <h2><span class="step">2</span><label for="code">Введите код Яндекс OAuth</label></h2>
+    <p id="hint">Используйте код со страницы подтверждения Яндекса. Не вводите пароль, код из СМС или токен.</p>
+    <input id="code" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="hint message" placeholder="Код подтверждения">
+    <button id="confirm" type="button">Подключить профиль</button>
+  </section>
+</div>
+<section id="success" hidden tabindex="-1">
+  <h2>Доступ проверен</h2>
+  <p>Яндекс Директ подтвердил профиль <strong id="connectedLogin"></strong>.</p>
+  <p class="note" id="mode"></p>
+  <p class="note">Реклама и бюджет не изменились. Можно закрыть эту вкладку.</p>
+</section>
+<p id="message" role="alert"></p>
+<button id="retry" type="button" hidden>Проверить подключение</button>
+</article></main>
+<script>
+(() => {
+  'use strict';
+  const el = id => document.getElementById(id);
+  const slot = 'direct-connect:' + location.pathname;
+  let fragment = location.hash.slice(1);
+  history.replaceState(null, '', location.pathname);
+  let invite = fragment, state = '', working = false, done = false;
+  const isInvite = value => typeof value === 'string' && /^[A-Za-z0-9_-]{43}$/.test(value);
+  try {
+    if (!fragment) invite = sessionStorage.getItem(slot);
+    else if (isInvite(fragment)) sessionStorage.setItem(slot, fragment);
+    else sessionStorage.removeItem(slot);
+  } catch (_) {}
+  fragment = '';
+  function forget() {
+    invite = '';
+    try { sessionStorage.removeItem(slot); } catch (_) {}
+  }
+  const errors = {
+    invalid_invite: 'Ссылка недействительна. Откройте полную ссылку из приглашения или запросите новую.',
+    expired: 'Срок действия ссылки истёк. Запросите новую ссылку для подключения.',
+    invalid_code: 'Яндекс не принял код. Вернитесь к первому шагу и получите новый код.',
+    account_mismatch: 'Выбран другой аккаунт. Снова откройте Яндекс и выберите указанный выше профиль.',
+    oauth_denied: 'Яндекс не подтвердил разрешение. Откройте Яндекс ещё раз и проверьте выбранный аккаунт.',
+    direct_denied: 'Яндекс Директ не подтвердил доступ. Проверьте права выбранного аккаунта в Директе.',
+    temporary: 'Ответ сервера не получен. Проверьте подключение, прежде чем вводить новый код.',
+    busy: 'Сервер ещё обрабатывает запрос. Через несколько секунд проверьте подключение.',
+    bad_request: 'Запрос не принят. Проверьте подключение и повторите шаги с начала.',
+    already_exists: 'Такой профиль уже сохранён. Проверьте подключение. Повторно вводить код не нужно.'
+  };
+  function error(key) {
+    if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(errors, key)) key = 'temporary';
+    const closed = key === 'invalid_invite' || key === 'expired';
+    if (closed) forget();
+    el('message').textContent = errors[key];
+    el('retry').hidden = closed;
+    if (closed || ['already_exists','busy','temporary','bad_request'].includes(key)) {
+      el('steps').hidden = true;
+      el('authorize').removeAttribute('href');
+      state = '';
+    }
+  }
+  function render(reply, action) {
+    if (reply.status === 'error') return error(reply.error);
+    if (typeof reply.login !== 'string' || !/^[A-Za-z0-9.-]{3,48}$/.test(reply.login)) return error('temporary');
+    if (reply.status === 'connected') {
+      done = true;
+      forget();
+      state = '';
+      el('authorize').removeAttribute('href');
+      el('steps').hidden = true;
+      el('login').textContent = '';
+      el('title').textContent = 'Профиль подключён';
+      el('connectedLogin').textContent = reply.login;
+      el('mode').textContent = reply.read_only === true ? 'Права аккаунта позволяют только чтение.' : 'Управление кампаниями доступно в пределах прав аккаунта.';
+      el('success').hidden = false;
+      el('success').focus();
+      return;
+    }
+    if (action !== 'start' || reply.status !== 'ready' || typeof reply.state !== 'string' || !reply.state) return error('temporary');
+    const url = new URL(reply.url);
+    if (url.origin !== 'https://oauth.yandex.ru' || url.pathname !== '/authorize' || url.username || url.password) return error('temporary');
+    state = reply.state;
+    el('login').textContent = reply.login;
+    el('authorize').href = url.href;
+    el('steps').hidden = false;
+  }
+  async function send(action, code) {
+    if (working || done) return;
+    if (!isInvite(invite)) return error('invalid_invite');
+    working = true;
+    el('message').textContent = '';
+    el('retry').hidden = true;
+    el('confirm').disabled = true;
+    el('code').value = '';
+    el('progress').textContent = action === 'start' ? 'Проверяем подключение…' : 'Проверяем профиль в Яндекс Директе…';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
+    try {
+      const body = action === 'start' ? {action, invite} : {action, invite, code, state};
+      const response = await fetch(location.pathname, {
+        method:'POST', headers:{'Content-Type':'application/json','X-Direct-Connect':'1'},
+        cache:'no-store', redirect:'error', mode:'same-origin', body:JSON.stringify(body), signal:controller.signal
+      });
+      const reply = await response.json();
+      if (!response.ok && reply.status !== 'error') return error('temporary');
+      render(reply, action);
+    } catch (_) {
+      error('temporary');
+    } finally {
+      clearTimeout(timer);
+      working = false;
+      el('progress').textContent = '';
+      el('confirm').disabled = false;
+    }
+  }
+  function confirm() {
+    if (working || done || !state) return;
+    const raw = el('code').value.trim();
+    const code = /^[0-9\s.\u00a0\u200b\u2010-\u2014-]+$/.test(raw) ? raw.replace(/[^0-9]/g, '') : raw;
+    if (!/^[a-zA-Z0-9_-]{6,32}$/.test(code)) {
+      el('message').textContent = 'Проверьте код Яндекс OAuth. В нём должно быть от 6 до 32 символов. Допустимы латинские буквы, цифры, дефис и подчёркивание.';
+      el('code').focus();
+      return;
+    }
+    send('confirm', code);
+  }
+  el('confirm').addEventListener('click', confirm);
+  el('code').addEventListener('keydown', event => { if (event.key === 'Enter') confirm(); });
+  el('retry').addEventListener('click', () => send('start'));
+  window.addEventListener('pagehide', () => { el('code').value = ''; });
+  send('start');
+})();
+</script>
+</body>
+</html>
