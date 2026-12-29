@@ -238,11 +238,11 @@ function tg279Price(int $tv, array $o, string $generatedAt, int $now): array
         'block'=>$block,'amount'=>$amount];
 }
 
-/** Never change feed wording to evade Telegram entities. Wait for a plain room
- * or a reviewed renderer. For example, "#nrf" is publicly rendered as a link. */
+/** Keep the room verbatim. A single terminal "#" after a room name is plain
+ * text before the meal line. "#nrf" and any non-final "#" remain blocked. */
 function tg279PlainRoom(string $room): void
 {
-    tg279Need(preg_match('~[#@]|(?:^|\s)(?:/|\$)[A-Za-z0-9_]+|(?:https?://|www\.)|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b|\d(?:[ ()+-]*\d){6}~iu',$room)===0,'automatic_room_markup');
+    tg279Need(preg_match('~@|#(?!\z)|^\s*#|(?:^|\s)(?:/|\$)[A-Za-z0-9_]+|(?:https?://|www\.)|[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b|\d(?:[ ()+-]*\d){6}~iu',$room)===0,'automatic_room_markup');
 }
 
 /** Object key order can differ between Telegram and PHP. Never coerce offset, length or URL. */
@@ -259,6 +259,24 @@ function tg279Canonical(array $list): array
 function tg279Event(int $tv, string $record, int $mid): string
 {
     return 'commercial-monitor-price-h'.$tv.'-'.$record.':telegram:'.$mid;
+}
+
+/** A return to a historical record is a new edit of the current immutable
+ * publication version. Re-reading that same transition keeps the same event. */
+function tg279TransitionEvent(int $tv,string $record,int $mid,int $publication,int $from):string
+{
+    return 'fastfill-v2:'.$publication.':'.$from.':'.$tv.':'.$mid.':'.$record;
+}
+
+/** Legacy receipts lack event_from_version. Never downgrade a typed receipt. */
+function tg279ReceiptEvent(array $spec,array $receipt,array $metadata):bool
+{
+    $tv=$spec['tv'];$mid=$spec['mid'];$record=$receipt['record_id'];
+    $event=$metadata['source_event_id']??null;
+    if(!array_key_exists('event_from_version',$receipt))return $event===tg279Event($tv,$record,$mid);
+    $from=$receipt['event_from_version'];
+    return is_int($from) && $from>=$spec['version'] && $from<$receipt['version_id']
+        && $event===tg279TransitionEvent($tv,$record,$mid,$spec['publication'],$from);
 }
 
 function tg279Source(array $spec, array $row, string $photo): string
@@ -320,7 +338,7 @@ function tg279Current(array $spec, array $row, ?array $prior=null): array
     if ($changed) {
         tg279Need($version>$spec['version'],'correction_version');
         $spec['text']=TG279_CURRENT_TEXT[$tv];
-        $spec['version']=$version;
+        if($prior===null)$spec['version']=$version;
     }
     if (($prior['state']??null)==='withdrawn') {
         tg279Need(tgAdBlank($spec,$row,$prior) && $prior['source_hash']===$sourceHash,'withdrawn_version');
@@ -333,7 +351,7 @@ function tg279Current(array $spec, array $row, ?array $prior=null): array
             && ($meta['monitor_price_basis']??null)==='scheduled_monitor_result'
             && ($meta['monitor_price_record_id']??null)===$prior['record_id']
             && ($meta['monitor_price_observed_at_relative']??null)===$prior['observed_at']
-            && ($meta['source_event_id']??null)===tg279Event($tv,$prior['record_id'],$mid),'prior');
+            && tg279ReceiptEvent($spec,$prior,$meta),'prior');
         $parts=explode("\n\n💰 ",$text);
         tg279Need(count($parts)===2 && count(explode("\n",$parts[1]))===6 && preg_match('/^(От [0-9 ,]+ ₽) за двоих\n/u',$parts[1],$m)===1,'old_price');
         $base=$parts[0];
@@ -446,7 +464,8 @@ function tg279Plan(array $spec, array $row, array $offer, ?array $prior=null): a
         'tv'=>$tv,'mid'=>$mid,'publication_id'=>$spec['publication'],'version_id'=>$current['version_id'],
         'source_hash'=>$current['source_hash'],'media'=>$current['media'],'photo'=>$current['photo'],
         'record_id'=>$price['record_id'],'observed_at'=>$price['observed_at'],'expires_at'=>$price['expires_at'],
-        'source_event_id'=>tg279Event($tv,$price['record_id'],$mid)];
+        'source_event_id'=>$prior===null ? tg279Event($tv,$price['record_id'],$mid)
+            : tg279TransitionEvent($tv,$price['record_id'],$mid,$spec['publication'],$current['version_id'])];
     $out['hash']=tg279Hash($out);
     return $out;
 }
@@ -478,6 +497,11 @@ function tg279Confirm(array $spec, array $plan, array $response, array $row): ar
     $receipt=['state'=>'confirmed','plan_hash'=>$hash,'source_hash'=>tg279Source($spec,$row,$plan['photo']),
         'tv'=>$spec['tv'],'mid'=>$spec['mid'],'publication_id'=>$spec['publication'],'version_id'=>(int)$row['version_id'],
         'record_id'=>$plan['record_id'],'observed_at'=>$plan['observed_at']];
+    if($plan['source_event_id']!==tg279Event($spec['tv'],$plan['record_id'],$spec['mid'])){
+        tg279Need($plan['source_event_id']===tg279TransitionEvent($spec['tv'],$plan['record_id'],$spec['mid'],
+            $spec['publication'],$plan['version_id']),'transition_event');
+        $receipt['event_from_version']=$plan['version_id'];
+    }
     $after=tg279Current($spec,$row,$receipt);
     tg279Need($after['media']===$plan['media'] && $after['photo']===$plan['photo'],'media');
     return $receipt;
