@@ -214,7 +214,7 @@ final class TelegramDeliveryRoutes
             || !isset($minimum['record_id'],$minimum['observed_at'],$minimum['price'])
             || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
             || ($child['complete']??false)!==true || isset($child['terminal'])
-            || ($child['operation']??null)!==monitor_price_operation($minimum)
+            || ($child['operation']??null)!==delivery_current_original_operation($state,$minimum)
             || !is_array($child['posts']??null) || count($child['posts'])!==1)return null;
         $post=array_values($child['posts'])[0];
         $receipt=$post['receipt']??[];
@@ -224,6 +224,7 @@ final class TelegramDeliveryRoutes
             || !is_int($receipt['publication_id']??null) || $receipt['publication_id']<=0
             || !is_int($receipt['version_id']??null) || !is_int($receipt['previous_version_id']??null)
             || $receipt['version_id']<=$receipt['previous_version_id'])return null;
+        if(isset($child['telegram_reselection']) && monitor_price_reselection_terminal($child,$tv,$minimum['record_id'],$origin,$receipt['publication_id'])===null)return null;
         foreach(['record_id','observed_at','price'] as $field){
             if(($receipt['monitor_price'][$field]??null)!==$minimum[$field]
                 || ($mark[$field]??null)!==$minimum[$field])return null;
@@ -271,7 +272,7 @@ final class TelegramDeliveryRoutes
             ||preg_match('/\Acommercial-monitor-price-h'.$tv.'-[0-9a-f]{64}\z/D',$h['operation'])!==1
             ||!price_ready_pass_sha($m['record_id']))return false;
         $partial=hook_journal($h['operation']);
-        $current=hook_journal(monitor_price_operation($m));
+        $current=hook_journal(delivery_current_original_operation($state,$m));
         if(!$partial||!$current||delivery_independent_original_proof($tv,$h,$partial)!==$proof['at']
             ||self::originalProof($s,$state,$origin,$m,$current)!==$proof['original_sha'])return false;
         $redirected=$binding;$redirected['destinations']['telegram']=$url;

@@ -345,7 +345,13 @@ try {
         need(defined('APPROVED_UPDATE_TOURVISOR_ID')&&is_int(APPROVED_UPDATE_TOURVISOR_ID),'approved_monitor_identity_missing');
         $monitorPrice=$tv1582Recovery?tv1582RecoveryPrice($payload['monitor_snapshot'],$fresh,time()):
             monitor_price_observation($payload['monitor_snapshot']??[],APPROVED_UPDATE_TOURVISOR_ID,time());
-        need($payload['operation']===monitor_price_operation($monitorPrice),'monitor_operation_changed');
+        $monitorOperation=monitor_price_operation($monitorPrice);
+        if(array_key_exists('telegram_reselection',$payload)){
+            need($telegramDelivery&&!$tv1582Recovery&&!defined('APPROVED_TG_RETAINED_RESTORE')&&!defined('APPROVED_TG_OBSERVED_PRIOR'),'telegram_reselection_scope');
+            $monitorOperation=monitor_price_reselection_manifest($payload,$monitorPrice,time(),'monitor_price_reselection_read_child');
+            need(is_string($monitorOperation),'telegram_reselection_manifest');
+        }
+        need($payload['operation']===$monitorOperation,'monitor_operation_changed');
         need(is_array($payload['feed_binding']??null)&&($payload['feed_binding']['tourvisor_hotel_id']??null)===APPROVED_UPDATE_TOURVISOR_ID,'monitor_feed_binding_missing');
         foreach($rows as $r){
             $legacyMode=array_key_exists('legacy_proof',$r);$captionMode=array_key_exists('caption_proof',$r);$retainedMode=$legacyMode||$captionMode;
@@ -365,9 +371,9 @@ try {
     need(time()>=VERIFIED_QUOTE_EPOCH&&time()-VERIFIED_QUOTE_EPOCH<=108000,'verified_quote_too_old_for_edit');}
     $pdo=ConversationDb::connection();
     foreach(['033_channel_post_context.sql','036_channel_post_member_delivery.sql','040_channel_post_reconciliation.sql'] as $m){$q=$pdo->prepare('SELECT checksum FROM schema_migrations WHERE version=?');$q->execute([$m]);need($q->fetchColumn()===hash_file('sha256',getcwd().'/migrations/'.$m),'publishing_schema_not_accepted');}
-    need($monitorMode?APPROVED_UPDATE_OPERATION===monitor_price_operation($monitorPrice):preg_match('/\Acommercial-price-update-20261104-remaining1-h[1-9][0-9]{0,6}-v1\z/D',APPROVED_UPDATE_OPERATION)===1,'invalid_exact_update_operation');$dir='/var/www/anytoour/data/channel-post-operations/'.APPROVED_UPDATE_OPERATION;need(!is_link(dirname($dir))&&!is_link($dir),'invalid_operation_directory');if(!is_dir($dir))need(!$tv1582Recovery&&mkdir($dir,0700,true),'invalid_operation_directory');need(realpath($dir)===$dir,'invalid_operation_directory');
+    need($monitorMode?APPROVED_UPDATE_OPERATION===$monitorOperation:preg_match('/\Acommercial-price-update-20261104-remaining1-h[1-9][0-9]{0,6}-v1\z/D',APPROVED_UPDATE_OPERATION)===1,'invalid_exact_update_operation');$dir='/var/www/anytoour/data/channel-post-operations/'.APPROVED_UPDATE_OPERATION;need(!is_link(dirname($dir))&&!is_link($dir),'invalid_operation_directory');if(isset($payload['telegram_reselection']))need(!file_exists($dir)&&!is_link($dir),'telegram_reselection_unresolved');if(!is_dir($dir))need(!$tv1582Recovery&&mkdir($dir,0700,true),'invalid_operation_directory');need(realpath($dir)===$dir,'invalid_operation_directory');
     $receiptPath=$dir.'/receipt.jsonl';need(!is_link($receiptPath),'invalid_receipt_path');$receiptExisted=is_file($receiptPath);need(!$tv1582Recovery||$receiptExisted,'tv1582_original_child_changed');$lock=fopen($receiptPath,$tv1582Recovery?'r+':'c+');need($lock!==false&&flock($lock,LOCK_EX|LOCK_NB),'operation_busy');$journal=stream_get_contents($lock);need(is_string($journal)&&(!$receiptExisted||$journal!==''),'empty_existing_receipt_unresolved');need($journal===''||str_ends_with($journal,"\n"),'partial_receipt_unresolved');$lines=$journal===''?[]:explode("\n",rtrim($journal,"\n"));$raw=$lines?end($lines):'';$manifestHash=hash('sha256',json_encode($payload,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
-    $state=$raw===''?['operation'=>$payload['operation'],'manifest_hash'=>$manifestHash,'configs'=>[],'posts'=>[]]:json_decode($raw,true,64,JSON_THROW_ON_ERROR);need(($state['operation']??'')===$payload['operation']&&($state['manifest_hash']??'')===$manifestHash,'operation_scope_changed');if($monitorMode){need(!isset($state['monitor_snapshot'])||$state['monitor_snapshot']===$payload['monitor_snapshot'],'monitor_journal_source_changed');$state['monitor_snapshot']=$payload['monitor_snapshot'];$state['feed_binding']=$payload['feed_binding'];}
+    $state=$raw===''?['operation'=>$payload['operation'],'manifest_hash'=>$manifestHash,'configs'=>[],'posts'=>[]]:json_decode($raw,true,64,JSON_THROW_ON_ERROR);need(($state['operation']??'')===$payload['operation']&&($state['manifest_hash']??'')===$manifestHash,'operation_scope_changed');if($monitorMode){need(!isset($state['monitor_snapshot'])||$state['monitor_snapshot']===$payload['monitor_snapshot'],'monitor_journal_source_changed');$state['monitor_snapshot']=$payload['monitor_snapshot'];$state['feed_binding']=$payload['feed_binding'];if(array_key_exists('telegram_reselection',$payload)){need(!isset($state['telegram_reselection'])||$state['telegram_reselection']===$payload['telegram_reselection'],'telegram_reselection_journal_changed');$state['telegram_reselection']=$payload['telegram_reselection'];}else need(!array_key_exists('telegram_reselection',$state),'telegram_reselection_journal_changed');}
     $recoveryPlan=$tv1582Recovery?tv1582RecoveryPlan($state,$journal,$rows[0]):null;
     if(!$tv1582Recovery)durable($lock,$state);
     foreach($state['configs'] as $r)need(($r['state']??'')==='confirmed','prior_configuration_outcome_unresolved');
@@ -435,6 +441,12 @@ try {
             if($monitorMode){need(($p['snapshot']['post_url']??'')===$r['expected_post_url']&&($done||(int)$p['version_id']===$r['expected_version_id']),'monitor_publication_version_changed');}
             need(($p['snapshot']['text']??'')===($done?$r['new_text']:$r['old_text']),'existing_caption_changed');
             $snap=$p['snapshot'];
+            if(isset($payload['telegram_reselection'])){
+                $decision=$payload['telegram_reselection'];
+                need($platform==='telegram'&&!$receiptExisted&&$id===$decision['publication']&&(int)$p['version_id']===$decision['version']
+                    &&($snap['metadata']['monitor_price_record_id']??null)===$decision['prior_record']
+                    &&monitor_price_reselection_publication_operation($p,APPROVED_UPDATE_TOURVISOR_ID,$decision['prior_record'])===$decision['prior_operation'],'telegram_reselection_prior_changed');
+            }
             if($tv1582Recovery){
                 $max=$platform==='max';
                 need($id===($max?380:378) && $mid===($max?TV1582_MAX_MID:'147') && (int)$p['version_id']===($max?19357:18662)
