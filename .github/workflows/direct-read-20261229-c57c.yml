@@ -1,4 +1,4 @@
-name: Verify runtime compatibility for private Direct tools
+name: Build pinned OhMySEO Yandex server without account credentials
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '5be295224e4eae60f0ffe3564b1100416039f2ad' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'c2d35edaba6a0fc3233b4f400568af9f61198643' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -18,29 +18,18 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Create one-time public key
-        id: setup
-        run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py prepare
-      - name: Publish only the public key for the sealed result
+      - name: Build locked public dependencies and exercise MCP in isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd audit/direct-read-20261229-c57c
+          bash node.sh "$RUNNER_TEMP/node24"
+          PATH="$RUNNER_TEMP/node24:$PATH" bash build.sh - "$RUNNER_TEMP/app"
+          tar --sort=name --mtime=@0 --owner=0 --group=0 -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/yandex.tgz" app
+      - name: Store stock public MIT build for deployment
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: session-${{ steps.setup.outputs.public }}
-          path: ${{ runner.temp }}/session.pub
-          retention-days: 1
-          if-no-files-found: error
-      - name: Stream pinned reader over SSH and seal response
-        env:
-          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
-          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
-          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: 'd908ca7deeee47ef65ccbd1dc67179d28fa369f8e909fda39fc486bf26fc60e2'
-          OWNER_PUBLIC: 'beeed4421880c97a9d9b05744ccb5f4d3b25e9988913af6471962b00886b957a'
-        run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
-      - name: Retain encrypted result
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: sealed-read
-          path: ${{ runner.temp }}/response.enc
+          name: yandex-package
+          path: ${{ runner.temp }}/yandex.tgz
           retention-days: 1
           if-no-files-found: error
