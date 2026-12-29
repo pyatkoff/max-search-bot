@@ -31,7 +31,7 @@ final class Manager3IdeaFeed
 
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
     public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false,
-        bool $confirmedRequest=false): ?array
+        bool $confirmedRequest=false, ?int $departureDays=null): ?array
     {
         $assigned = $row['manager_id'] !== null;
         $pending = $work['needed'] && !$work['restricted'];
@@ -74,8 +74,10 @@ final class Manager3IdeaFeed
             ? null : ($evidence['interest'] ?? null);
         // A verified handoff can start just after the final numeric answer.
         // Its questionnaire changes only the priority of that same pending turn.
-        if ($confirmedRequest && $pending && isset($input['input_id'],$input['input_at'])
-            && $input['input_id']===($evidence['id'] ?? null) && $latest===($evidence['at'] ?? null)
+        $requestId=$input['input_id'] ?? $input['form_dispatch']['id'] ?? null;
+        $bound=$pending && $requestId!==null && isset($input['input_at']) && $requestId===($evidence['id'] ?? null)
+            && $latest===($evidence['at'] ?? null) && $latest<=$now && $latest>$now-3*self::DAY;
+        if ($confirmedRequest && $bound
             && ($evidence['interest'] ?? null)===null && !isset($input['idea_preview'])
             && ($input['next_action'] ?? null)!=='no_contact') $interest='request';
         $olderQuestion = $since !== null && $since < ($input['input_at'] ?? 0);
@@ -130,6 +132,20 @@ final class Manager3IdeaFeed
         $ghost = $pending && !$review && $assigned && ($input['ghost_ready'] ?? false);
         $turn = $pending ? ($input['input_id'] ?? null) : null;
         $first = !empty($row['first_reply']) && ($turn !== null || !$assigned);
+        // Only the requested departure counts. A quoted date, approximate
+        // target, open-ended month or old trip cannot create a deadline.
+        $trip=$evidence['trip'] ?? [];
+        $week=$bound && $interest==='request' && !$review && !$useTask && !$urgent && !$booking
+            && $departureDays!==null && $departureDays>=0 && $departureDays<=7
+            && ($confirmedRequest || (isset($trip['from'],$trip['until']) && empty($trip['unresolved'])
+                && $trip['until']-$trip['from']<=14*self::DAY
+                && $trip['from']>=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))
+                    ->setTime(0,0)->getTimestamp()));
+        $imminent=$week && $departureDays<=3;
+        if ($imminent) {
+            $urgent=true;
+            $ghost=false;
+        }
         if ($useTask) {
             $band = match (true) { $backlog => 10, $dueNow => 2, $soon => 4, $at === null => 10, default => 13 };
             $why = match (true) {
@@ -167,6 +183,7 @@ final class Manager3IdeaFeed
             $what = match (true) {
                 !$assigned => 'assign',
                 $booking => 'check_booking',
+                $imminent || ($confirmedRequest && $bound && $interest==='request' && $turn===null) => 'prepare_selection',
                 $ghost && in_array($action, ['clarify','check_offer','prepare_selection'], true) => $action,
                 $turn === null => 'review',
                 !$urgent && in_array($interest,['price','offer'],true) => 'check_offer',
@@ -175,12 +192,13 @@ final class Manager3IdeaFeed
             };
         }
         $idea = ['action'=>$what, 'reason'=>$why, 'ghost'=>$ghost];
+        if ($imminent) $idea['departure_soon']=true;
         if ($at !== null) $idea['at'] = gmdate('Y-m-d\TH:i:s\Z', $at);
         if ($since !== null) $idea['since'] = gmdate('Y-m-d\TH:i:s\Z', $since);
 
         // Commercial work uses expected commission ahead of elapsed minutes.
         // Protect a genuinely unanswered question, never a month-old transcript.
-        $commercial = in_array($band,[1,5,6,9],true);
+        $commercial = $imminent || in_array($band,[1,5,6,9],true);
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
         // A task or model review changes what to do, never the underlying wait.
         // Preserve deadline order within tasks, while reserving a place for a real question.
@@ -196,7 +214,7 @@ final class Manager3IdeaFeed
         }
         // The forecast already discounts older requests. A clock boundary must
         // not bury a concrete recalculation beneath every recent fragment.
-        $key = [$band, $commercial && $age>=self::DAY && $band!==5 ? 1 : 0,
+        $key = [$band, $week && !$imminent ? -2 : (int)($commercial && !$imminent && $age>=self::DAY && $band!==5),
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
             $backlog && !$useTask ? PHP_INT_MAX : ($at ?? PHP_INT_MAX), $work['promise'] ? 0 : 1,
@@ -328,8 +346,12 @@ final class Manager3IdeaFeed
             $forecast = $values[$id] ?? null;
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
-                ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request'])) ?? $reminders[$id] ?? null;
+                ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
+                $forecast['days'] ?? null) ?? $reminders[$id] ?? null;
             if ($entry !== null) {
+                if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
+                    $entry['idea']['unanswered']=true;
+                }
                 if (isset($entry['idea']['sales_check'])) {
                     $check=$entry['idea']['sales_check'];
                     if (isset($settled[$id]) || ($forecast['sales_check'] ?? null)!==$check) continue;

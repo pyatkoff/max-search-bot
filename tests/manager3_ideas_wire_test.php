@@ -159,6 +159,28 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
 ]]+$app->page;
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
 $original=$app->page;
+$unanswered=$old+['unanswered'=>true];
+$departure=['action'=>'prepare_selection','reason'=>'urgent','ghost'=>false,'departure_soon'=>true];
+foreach (['reply','assign'] as $next) {
+    $item=$next==='assign'?['action'=>'assign']+$departure:$departure;
+    $app->page['conversations'][0]=['next_action'=>$next,'idea'=>$item,'fresh_question'=>true]+$held;
+    $app->page['conversations'][2]['idea']=$unanswered;
+    $entries=$read($app,true)[0]['conversations'];
+    if ($entries[2]['idea']!==$unanswered || $entries[0]['idea']!==$item ||
+        array_intersect(['latest_message_id','fresh_question','defer_version','defer_until'],array_keys($entries[0]))) {
+        throw new LogicException('unsafe departure or unanswered projection');
+    }
+}
+$app->page=$original;
+foreach ([[0,['action'=>'assign']+$departure],[0,['ghost'=>true]+$departure],[0,['departure_soon'=>1]+$departure],
+    [0,['reason'=>'booking']+$departure],[0,['unanswered'=>true]+$live],
+    [2,['unanswered'=>false]+$old],[2,['unanswered'=>null]+$old],[2,['since'=>$idea['since']]+$unanswered],
+    [2,['departure_soon'=>true]+$old]] as [$index,$bad]) {
+    $app->page['conversations'][$index]['idea']=$bad;
+    try { $read($app,true); throw new LogicException('invalid pending marker accepted'); }
+    catch (UnexpectedValueException $expected) {}
+    $app->page=$original;
+}
 foreach (['origin','party','checkout'] as $check) {
     $item=['action'=>$check==='checkout'?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$check];
     $app->page['conversations'][1]['idea']=$item;

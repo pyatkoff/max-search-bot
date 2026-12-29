@@ -393,7 +393,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
               (443,443,'waiting_manager','customer','{}','".$utc($now-65*$day+120)."')");
     $legacy=Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$pageMeta);
     $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
-    $review=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true];
+    $review=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true,'unanswered'=>true];
     $backlog=array_column(array_slice($legacy,3),'idea','id');
     ksort($backlog);
     preparedReplyCheck('Legacy thanks, audio, callback and hotel question stay behind current offers and out of the active audit',

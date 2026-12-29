@@ -414,9 +414,9 @@ valueCheck(!empty($pendingValue['confirmed_request']) && $pendingValue['source']
     'a current verified questionnaire keeps the saved amount and uses the actual departure date');
 $work=['task_id'=>null,'needed'=>true,'restricted'=>false,'promise'=>false,'since'=>$at+1,'due'=>null];
 $ranked=static fn(array $i,array $v)=>Manager3IdeaFeed::rank($after[0]+['first_reply'=>true],$work,$i,
-    $later,$v['value_rub'],$v['source']==='baseline',!empty($v['confirmed_request']));
+    $later,$v['value_rub'],$v['source']==='baseline',!empty($v['confirmed_request']),$v['days'] ?? null);
 $candidate=$ranked($signals[10],$pendingValue);
-valueCheck($candidate['sort'][0]===5 && $candidate['idea']['action']==='prepare_selection'
+valueCheck($candidate['sort'][0]===3 && !empty($candidate['idea']['departure_soon']) && $candidate['idea']['action']==='prepare_selection'
     && $candidate['turn']===100 && !isset($candidate['idea']['confirmed_request']),
     'a short final answer ranks like a direct request ahead of a routine offer review');
 valueCheck($ranked(['next_action'=>'no_contact']+$signals[10],$pendingValue)['idea_next']==='review'
@@ -472,7 +472,7 @@ $untracked=$forecast($after,$signals,$later)[10];
 $nativeCalls=$pdo->calls;
 valueCheck(!empty($untracked['confirmed_request']) && !empty($untracked['contextual'])
     && $untracked['source']==='baseline' && $untracked['base_rub']===10000 && !isset($untracked['priced'])
-    && $untracked['days']===0 && $ranked($signals[10],$untracked)['sort'][0]===5,
+    && $untracked['days']===0 && $ranked($signals[10],$untracked)['sort'][0]===3,
     'a current unprofiled handoff can use only a complete form and its departure, never a price');
 foreach (["UPDATE messages SET metadata_json=json_remove(metadata_json,'$.ghost_handoff_ack_for') WHERE id=101",
     "UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',98) WHERE id=101",
@@ -752,4 +752,157 @@ foreach (['modeled_conversion_profile_versions','modeled_conversion_profile_sour
         'partial deployment cannot bypass the other source of access restrictions');
     $pdo->exec('ROLLBACK TO partial; RELEASE partial');
 }
+// Empty semantic evidence and no admitted observation turns. The source index
+// must still bind every original question, answer and server receipt separately.
+$pdo->exec('SAVEPOINT source_form');
+$tail=$journalAnswers([88=>'/start',89=>"Здравствуйте! 👋\r\nКогда планируете отдых? Можно указать примерные даты.",
+    90=>gmdate('d.m.Y',$at+5*86400+10800),91=>'Из какого города планируете вылет?',92=>'Сочи',
+    93=>"🌍 <b>Куда хотите поехать?</b>\n\nШаг 2 из 7 · Выберите популярное направление или введите своё.",94=>'Египет',
+    95=>'Сколько будет взрослых туристов?',96=>'2',97=>'Будут дети? Если да — сколько?',98=>'Нет',
+    99=>'<b>На сколько ночей планируете поездку?</b>',100=>'7']);
+$pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
+    ALTER TABLE messages ADD COLUMN created_at TEXT;
+    CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,
+        actor_type TEXT,payload_json TEXT,created_at TEXT);
+    INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',101,'telegram','10','10',88,'present')");
+$pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','ai','👩‍💼 <b>Запрос передан менеджеру</b>','telegram',?,NULL,NULL)")
+    ->execute([json_encode($ack)]);
+$pdo->prepare("INSERT INTO conversation_events VALUES(1,10,'waiting_manager','customer',?,NULL)")
+    ->execute([json_encode(ConversationRecordClock::stamp(['source'=>'manager_dispatch','trip_after_message_id'=>100],$at+1))]);
+$profileAt=$at+4*3600;
+$laterFreeze=gmdate('Y-m-d\TH:i:s\Z',$profileAt);
+$subject=['project_key'=>'anytour','platform'=>'telegram','customer_key'=>'10','conversation_id'=>'10'];
+$sparse=['subject'=>$subject,'access_status'=>'allowed','profile'=>['prediction_at'=>$laterFreeze,
+    'observation_input'=>['evidence'=>[],'subject'=>$subject,'prediction_at'=>$laterFreeze]]];
+$sparse['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$laterFreeze,$laterFreeze,
+    $laterFreeze,'100','100',null,true))->finish([]);
+$sparse['deal_value_prediction']=ModeledConversionDealValue::freeze($sparse,['rows'=>[]]);
+foreach ($pdo->query("SELECT id,direction,sender_type,text,metadata_json FROM messages WHERE conversation_id=10 ORDER BY id")
+    ->fetchAll(PDO::FETCH_ASSOC) as $msg) {
+    $mid=$msg['id'];
+    unset($msg['id']);
+    $jid=$mid===101 ? 88 : $mid-70;
+    $stamp=ConversationRecordClock::read($msg['metadata_json']);
+    $digest=hash('sha256',json_encode(array_values($msg),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    ksort($msg);
+    $doc=$subject+['source_kind'=>'message','source_id'=>(string)$mid,'source_status'=>'present','payload_status'=>'copied',
+        'source_timestamp_basis'=>'canonical_recording_unix_v1','source_created_at_unix'=>$stamp,'payload_sha256'=>$digest,'payload'=>$msg];
+    ksort($doc);
+    $sparse['source_references'][]=['source_kind'=>'message','source_id'=>(string)$mid,'source_version_no'=>1,
+        'journal_id'=>(string)$jid,'progress_journal_id'=>(string)$jid,'source_status'=>'present',
+        'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$stamp+1),'snapshot_sha256'=>hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES))];
+    $pdo->prepare("REPLACE INTO modeled_conversion_stream_versions VALUES(?,'anytour','message',?,1,?,?)")
+        ->execute([$jid,$mid,$stamp+1,json_encode($doc)]);
+}
+$pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=?,observed_at_unix=? WHERE id=10")
+    ->execute([json_encode($sparse),$profileAt]);
+$needed=ManagerReplyQueueService::neededSql('c',false);
+$queued=static fn()=>(bool)$pdo->query("SELECT $needed FROM conversations c WHERE c.id=10")->fetchColumn();
+$pdo->exec("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=10");
+$waiting=[array_replace($after[0],['status'=>'waiting_manager','manager_id'=>null])];
+$waitingSignal=Manager3IdeaSignals::read($pdo,7,$waiting,'admin');
+$waitingSignal[10]['evidence']=$tail;
+$waitingValue=$forecast($waiting,$waitingSignal,$later)[10];
+valueCheck($queued() && !empty($waitingValue['confirmed_request']) && $waitingValue['source']==='baseline'
+    && $waitingValue['days']===3 && !isset($waitingValue['priced']) && $waitingValue['base_rub']===10000,
+    'only a fully journalled unpriced questionnaire can qualify when the semantic observation is empty');
+$pdo->exec("UPDATE conversations SET status='manager',manager_id=7 WHERE id=10;
+    INSERT INTO conversation_events VALUES(2,10,'manager_assigned','manager','{}',NULL)");
+$live=Manager3IdeaSignals::read($pdo,8,$after,'admin');
+$live[10]['evidence']=$tail;
+$assigned=$forecast($after,$live,$later)[10];
+valueCheck($queued() && $assigned===$waitingValue && $ranked($live[10],$assigned)['sort'][0]===3,
+    'assignment and a later profile refresh do not answer or erase the current request');
+foreach (["UPDATE messages SET text='другой вопрос' WHERE id=99",
+    "UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=94",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101",
+    "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=94",
+    "UPDATE modeled_conversion_stream_versions SET observed_at_unix=observed_at_unix+60 WHERE source_id=94",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.payload.text','Исправлено') WHERE source_id=94",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.source_references[7]')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.source_references[2].source_id','99')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.source_references[13].snapshot_sha256','bad')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.profile.observation_input.evidence',
+        json_array(json_object('kind','customer_message','id','message:journal:24')))"] as $change) {
+    $pdo->exec("SAVEPOINT detached_source; $change");
+    valueCheck($forecast($after,$live,$later)===[10=>$neutral],'unverified or partial sources cannot grant form evidence');
+    $pdo->exec('ROLLBACK TO detached_source; RELEASE detached_source');
+}
+$pdo->exec('SAVEPOINT dispatch_without_token');
+$proof=$ack;
+unset($proof['ghost_handoff_ack_for']);
+$receipt=ManagerRequestService::outsideHoursMessageText();
+$pdo->prepare("UPDATE messages SET text=?,metadata_json=? WHERE id=101")->execute([$receipt,json_encode($proof)]);
+$doc['payload']['text']=$receipt;
+$doc['payload']['metadata_json']=json_encode($proof);
+$doc['payload_sha256']=hash('sha256',json_encode(['outbound','ai',$receipt,json_encode($proof)],
+    JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$sparse['source_references'][13]['snapshot_sha256']=hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES));
+$pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($sparse)]);
+$pdo->prepare("UPDATE modeled_conversion_stream_versions SET snapshot_json=? WHERE id=88")->execute([json_encode($doc)]);
+$dispatch=static function()use($pdo,$after,$work,$tail):array {
+    $current=[10=>$work+['evidence'=>$tail]];
+    return Manager3IdeaSignals::actionable($pdo,8,$after,'admin',$current);
+};
+$fromEvent=$dispatch();
+$checked=$forecast($after,$fromEvent,$later)[10];
+$candidate=$ranked($fromEvent[10],$checked);
+valueCheck(($fromEvent[10]['form_dispatch'] ?? null)===['id'=>100,'at'=>$at+2] && $checked===$assigned
+    && $candidate['turn']===null && empty($candidate['idea']['ghost']) && $candidate['idea']['action']==='prepare_selection',
+    'a current queue dispatch binds the complete form without granting draft, Sol or deferral access');
+foreach (["UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',98) WHERE id=101",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',NULL) WHERE id=101",
+    "UPDATE messages SET text='Запрос передан менеджеру' WHERE id=101",
+    "UPDATE messages SET sender_id='8' WHERE id=101",
+    "UPDATE conversation_events SET actor_type='manager' WHERE id=1",
+    "UPDATE conversation_events SET payload_json=json_set(payload_json,'$.trip_after_message_id',98) WHERE id=1",
+    "INSERT INTO conversation_events VALUES(3,10,'ai_resumed','customer','{}',NULL)",
+    "INSERT INTO conversation_events VALUES(3,10,'conversation_reopened','customer','{}',NULL)"] as $change) {
+    $pdo->exec("SAVEPOINT invalid_dispatch; $change");
+    valueCheck(!isset($dispatch()[10]['form_dispatch']),'no text-only, conflicting or stale dispatch');
+    $pdo->exec('ROLLBACK TO invalid_dispatch; RELEASE invalid_dispatch');
+}
+$pdo->exec('ROLLBACK TO dispatch_without_token; RELEASE dispatch_without_token');
+// An internal review of an actual reply needs both original source records.
+// The city comparison also needs every answer in the same complete form.
+$pdo->exec("SAVEPOINT sparse_reply;
+    ALTER TABLE messages ADD COLUMN external_message_id TEXT;
+    UPDATE messages SET sender_type='manager',sender_id='7',external_message_id='sent101' WHERE id=101");
+$meta=json_encode(ConversationRecordClock::stamp([], $at+2));
+$text='Проверенная подборка';
+$pdo->prepare("UPDATE messages SET text=?,metadata_json=? WHERE id=101")->execute([$text,$meta]);
+$doc['payload']=array_replace($doc['payload'],['sender_type'=>'manager','text'=>$text,'metadata_json'=>$meta]);
+$doc['payload_sha256']=hash('sha256',json_encode(['outbound','manager',$text,$meta],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+$sparse['source_references'][13]['snapshot_sha256']=hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES));
+$pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($sparse)]);
+$pdo->prepare("UPDATE modeled_conversion_stream_versions SET snapshot_json=? WHERE id=88")->execute([json_encode($doc)]);
+$gap=static function(?string $city=null)use($pdo,$after,$tail,$at):array {
+    $package=['id'=>101,'at'=>$at+2,'sales_check'=>'origin','estimate_only'=>true];
+    if ($city!==null) $package['form_city']=Manager3OfferGap::cityKey($city);
+    return Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$tail]],$at+18000,$done,[10=>$package])[10];
+};
+valueCheck(($gap()['sales_check'] ?? null)==='origin' && !isset($gap()['priced']) && $gap()['base_rub']===10000
+    && ($gap('Сочи')['sales_check'] ?? null)==='origin' && !isset($gap('Казань')['sales_check'])
+    && !isset($gap('Сочи')['form_match']),'bind an unpriced sales check to the current source pair and exact form city');
+foreach (["UPDATE messages SET external_message_id='' WHERE id=101",
+    "UPDATE messages SET sender_id='8' WHERE id=101",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.source_references[12]')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.source_references[13]')",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.payload.text','changed') WHERE source_id=101",
+    "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=100",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101"] as $change) {
+    $pdo->exec("SAVEPOINT invalid_pair; $change");
+    valueCheck(!isset($gap()['sales_check']) && !isset($gap('Сочи')['sales_check']),'never reuse a denied or detached reply');
+    $pdo->exec('ROLLBACK TO invalid_pair; RELEASE invalid_pair');
+}
+$pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=92");
+valueCheck(!isset($gap('Сочи')['sales_check']),'a removed answer cannot establish a departure city');
+$pdo->exec('ROLLBACK TO sparse_reply; RELEASE sparse_reply');
+$pdo->exec("INSERT INTO conversation_events VALUES(3,10,'manager_reply_queue','manager',
+    '{\"current\":{\"through_message_id\":100,\"through_request_event_id\":1}}',NULL)");
+valueCheck(!$queued(),'an explicit manual resolution still ends the pending turn');
+$pdo->exec('ROLLBACK TO source_form; RELEASE source_form');
 echo "PASS Manager3 private idea value\n";

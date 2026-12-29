@@ -110,6 +110,26 @@ $group=['adults'=>4,'children'=>0];
 $family=['adults'=>2,'children'=>1];
 $pair=$best+['adults'=>2,'children'=>null];
 $groupOffer=$just+['adults'=>4];
+$four=$ask('на 4 взрослых');
+$check($four===['adults'=>4] && $ask('4 взрослых без детей')===$group
+    && $ask('нас 2 взрослых и 1 ребёнок')===$family && $ask('Двое взрослых + один ребенок')===$family,
+    'explicit party counts keep an unknown number of children distinct from zero');
+$request=$ask('Подберите тур в Египет на 4 взрослых на 8 ночей с 02.01');
+$check($request===$start+$range(8,8)+$four && $fit($request,[$pair])['wrong_party']===true
+    && $fit($request,[$pair,$best+['adults'=>4]])['fit']==='match'
+    && $fit($ask('В Египет на 4 взрослых'),[$best])['fit']==='unknown'
+    && $fit($ask('нас 2 взрослых и 1 ребёнок'),[$pair])['fit']==='unknown',
+    'a direct request checks the actual party before accepting a matching date or length');
+foreach (['2 или 4 взрослых','нас 2 взрослых, либо 3 взрослых','4 взрослых и','4 взрослых + 1',
+    '2–4 взрослых','на 4 взрослых и 7 детей','на 4 взрослых с детьми','на 4 взрослых, дети 7 и 10 лет',
+    '4 взрослых, 2 взрослых','не на 4 взрослых','если на 4 взрослых','цена на 4 взрослых?',
+    'Тариф на 4 взрослых','номер на 4 взрослых','за 2 взрослых','доплата за 2 взрослых',
+    'В прошлый раз 4 взрослых','Нас 4 человека','4','Взрослых','на 0 взрослых','на 11 взрослых',
+    'Вылет 02.01 на 8 ночей, 2 взрослых + 1','Тур на 8 ночей, тариф на 4 взрослых'] as $i=>$text) {
+    $unclear=$ask($text);
+    $check(!isset($unclear['adults']) && !isset($unclear['children']) && $fit($unclear,[$best+$group])['fit']!=='match',
+        'alternatives, tariffs, ages and party fragments never confirm a fit '.$i);
+}
 $wrongParty=$fit($askFull+$group,[$pair]);
 $check($wrongParty===['fit'=>'mismatch','departure'=>$best['departure'],'amount'=>230000,'wrong_party'=>true],
     'the dates, nights and price of a package for two never match a request for four');

@@ -100,6 +100,7 @@ final class Manager3InboxSnapshot
                     $entry['idea'] = $row['idea'];
                     // An interrupted turn can explain priority but cannot
                     // authorize a shortcut, draft or deferral.
+                    if (isset($row['idea']['departure_soon'])) $turn=null;
                     if ($next === 'reply' && $reply && (int)$turn === (int)$row['message_id']) {
                         $entry['fresh_question'] = true;
                         $entry += $row['deferral'] ?? [];

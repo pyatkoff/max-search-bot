@@ -133,11 +133,15 @@ final class Manager3IdeaReminders
     private static function salesCheck(array $row,array $contact): ?array
     {
         $check=isset($contact['checkout']) ? 'checkout' : ($contact['offer_gap'] ?? null);
+        // A provisional route requires a matching, independently admitted
+        // questionnaire in IdeaValue before it can ever appear in the feed.
+        if ($check===null && isset($contact['form_city'])) $check='origin';
         if ($check===null) return null;
         $last=$contact['last_touch'];
         $entry=self::entry($row,$check==='checkout' ? 'check_booking' : 'check_offer','review',5,-$last);
         $entry['idea']['sales_check']=$check;
         $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'estimate_only'=>true,'sales_check'=>$check];
+        if (isset($contact['form_city'])) $entry['package']['form_city']=$contact['form_city'];
         return $entry;
     }
 

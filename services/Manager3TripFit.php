@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once __DIR__.'/NightsParser.php';
 require_once __DIR__.'/BudgetParser.php';
+require_once __DIR__.'/AdultsParser.php';
+require_once __DIR__.'/ChildrenParser.php';
 require_once __DIR__.'/DestinationHintService.php';
 
 /** One admitted customer turn and complete, already verified offers. No CRM mutation or text retention. */
@@ -12,7 +14,7 @@ final class Manager3TripFit
 
     private const APPROX = '(?:примерно|ориентировочно|приблизительно|около|где-то)';
 
-    /** @return array{from?:int,until?:int,target?:int,target_until?:int,min_nights?:int,max_nights?:int,budget?:int} */
+    /** @return array{from?:int,until?:int,target?:int,target_until?:int,min_nights?:int,max_nights?:int,budget?:int,adults?:int,children?:int,unresolved?:true} */
     public static function request(string $text,int $at): array
     {
         if ($at<946684800 || $at>4102444800 || $text==='' || strlen($text)>4096 || !preg_match('//u',$text)) return [];
@@ -28,6 +30,7 @@ final class Manager3TripFit
         $text=$parts[0];
         if (isset($parts[1]) && (!preg_match('~\b(?:с|вылет|вылететь|улететь) +\d~u',$text)
             || !preg_match('~(?:[,;.]| и) *$~u',$text))) return self::nights($text) ?? [];
+        $party=self::party($text);
         $budget=[];
         if (preg_match('~₽|руб|rub\b|т\.? *р\.~u',$text)) {
             $money=BudgetParser::parse(str_replace(['за всех','на всю семью'], 'на всех',$text));
@@ -41,7 +44,38 @@ final class Manager3TripFit
         $dates=self::dates($text,$at);
         $nights=self::nights($text);
         // A contradictory interval cannot become an apparent full match on the remaining field.
-        return $dates===null || $nights===null ? [] : $dates+$nights+$budget;
+        if ($dates===null || $nights===null) return [];
+        $trip=$dates+$nights+$budget;
+        return $trip+($party ?? ($trip ? ['unresolved'=>true] : []));
+    }
+
+    /** Parse one explicit party declaration. Never assign ages, a room's
+     * capacity or a tariff to the travelling party. Unknown children stay absent. */
+    private static function party(string $text): ?array
+    {
+        if (!preg_match('~\bвзросл~u',$text)) return [];
+        if (preg_match('~\b(?:тариф\pL*|цен[аыуе]|стоит|стоимость|доплат\pL*|скидк\pL*|вместим\pL*|номер\pL*'
+            .'|билет\pL*|размещени\pL*|платить|платн\pL*|вместо|сравни\pL*|раньше|было|были|бывает|отдельно'
+            .'|минимум|максимум|примерно|около|может|нет|кроме|только|сообщил\pL*|писал\pL*|предлагал\pL*)\b~u',$text)) return null;
+        $number='(?:[0-9]|[а-я]{3,8})';
+        $pattern='~\b(?:(на|нас|для) )?('.$number.' взросл(?:ый|ая|ых|ого|ые))\b'
+            .'(?:(?:, ?| и | ?\+ ?| )(без детей|'.$number.' (?:ребенок|ребенка|детей))\b)?~u';
+        if (!preg_match($pattern,$text,$m,PREG_OFFSET_CAPTURE)) return null;
+        [$phrase,$offset]=$m[0];
+        $before=trim(substr($text,0,$offset));
+        $after=trim(substr($text,$offset+strlen($phrase))," ,;.!?");
+        if (preg_match('~\b(?:взросл\pL*|дет(?:и|ей|ям|ьми)|ребен\pL*|малыш\pL*|подрост\pL*|человек\pL*)\b~u',$before.' '.$after)
+            || preg_match('~(?:[+/:.-]|\b(?:до|от|и|за|по|плюс|минус|\d+)) *$~u',$before)
+            || ($after!=='' && !preg_match('~^(?:(?:в|на|из|с) \S|вылет\b|(?:общий )?бюджет\b|даты\b|[0-9]{1,2} (?:ночь|ночи|ночей)\b)~u',$after))) return null;
+        if ($before!=='' && !preg_match('~(?:[,;!]|\b(?:нужен|ищем|хотим|летим|едем|подберите|тур[ыа]?|путевк[ауи]|ночь|ночи|ночей))$~u',$before)) {
+            if (empty($m[1][0]) || (!preg_match('~\b(?:тур|туры|путевк[ауи]|подберите|ищем|хотим|летим|едем)\b~u',$before)
+                && !self::destination($before))) return null;
+        }
+        $adults=AdultsParser::parse($m[2][0]);
+        if ($adults===null) return null;
+        if (!isset($m[3])) return ['adults'=>$adults];
+        $children=ChildrenParser::parse($m[3][0]);
+        return $children===null ? null : ['adults'=>$adults,'children'=>$children];
     }
 
     /** Anchor a missing year at the original receipt in Moscow, never at the feed read. */
