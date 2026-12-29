@@ -328,13 +328,33 @@ final class HotelOfferFeed
         $expanded = $file !== 'hotel-posts-telegram.xml' && self::expandedEnabled();
         $snapshot = self::snapshot(null, $expanded || $file !== 'hotel-posts-max.xml');
         $body = self::renderInternal($xml, $file, $snapshot, time(), $expanded);
-        return [$body, $snapshot, $expanded ? self::max190Revision($snapshot) : null];
+        return [self::advertised($body), $snapshot, $expanded ? self::max190Revision($snapshot) : null];
     }
 
     public static function render(string $xml, string $file, array $snapshot, int $now): string
     {
         $expanded = $file !== 'hotel-posts-telegram.xml' && self::expandedEnabled();
+        return self::advertised(self::renderInternal($xml, $file, $snapshot, $now, $expanded));
+    }
+
+    /** The existing-post publisher still needs a verified destination when withdrawing a price. */
+    public static function routeXml(string $xml, string $file, array $snapshot, int $now): string
+    {
+        self::ensure(PHP_SAPI === 'cli', 'internal_routes');
+        $expanded = $file !== 'hotel-posts-telegram.xml' && self::expandedEnabled();
         return self::renderInternal($xml, $file, $snapshot, $now, $expanded);
+    }
+
+    /** Filter only completed, validated blocks, including the MAX supplement.
+     * Always rebuild from the full templates so a new observation restores the original URL. */
+    private static function advertised(string $body): string
+    {
+        $result = preg_replace_callback('~<offer id="(?:max|tg)_[1-9]\d*">.*?</offer>~s',
+            static fn(array $m): string => str_contains($m[0], '<price>') ? $m[0] : '',
+            $body, -1, $count);
+        self::ensure(is_string($result) && $count === substr_count($body, '<offer ')
+            && substr_count($result, '<offer ') === substr_count($result, '<price>'), 'priced_offers');
+        return $result;
     }
 
     private static function renderInternal(string $xml, string $file, array $snapshot, int $now, bool $expanded): string
@@ -376,7 +396,7 @@ final class HotelOfferFeed
         return $output;
     }
 
-    /** Compare every byte, including the absence of a price. Only a fresh catalogue clock may differ. */
+    /** Compare every byte, including the omission of unpriced offers. Only a fresh catalogue clock may differ. */
     public static function verify(string $original, string $public, string $file, array $snapshot, int $now): bool
     {
         $expected = self::render($original, $file, $snapshot, $now);
