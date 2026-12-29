@@ -65,6 +65,20 @@ final class ManagerQwenShadowLedger
         return self::read($this->casePath($key, 'claim'), 2048);
     }
 
+    /** The caller holds the replay lock across source validation and this write. */
+    public function saveArchiveTrainingReference(string $step, array $record): string
+    {
+        $path = $this->casePath($step, 'reference');
+        $limit = 65536;
+        if (strlen(self::json($record)) >= $limit) throw new RuntimeException('ledger_reference_size');
+        if (self::present($path)) {
+            if (self::read($path, $limit) !== $record) throw new RuntimeException('ledger_reference_conflict');
+            return 'already_saved';
+        }
+        $this->write($path, $record);
+        return 'saved';
+    }
+
     public function recover(?string $key, int $now): bool
     {
         if ($key === null || !$this->seen($key) || self::present($this->casePath($key, 'receipt'))) return false;
@@ -74,9 +88,10 @@ final class ManagerQwenShadowLedger
 
     /** @param null|array{reason: string, body: string} $rejection */
     public function finish(string $key, string $state, int $now, ?int $elapsedMs, ?array $proposal = null,
-        ?string $baselineAction = null, ?array $rejection = null): void
+        ?string $baselineAction = null, ?array $rejection = null, array $inferenceMetrics = []): void
     {
         $receipt = ['state'=>$state, 'finished_at'=>$now, 'elapsed_ms'=>$elapsedMs];
+        if ($inferenceMetrics !== []) $receipt['inference_metrics'] = $inferenceMetrics;
         if ($proposal !== null) {
             $day = intdiv($now, 86400);
             $resultDirectory = $this->ensureResultDirectory($day);
