@@ -189,9 +189,12 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===1001933 && hash('sha256',substr($source,0,$offset))==='17b8d9e74a4a39c4c44925db2078c0e3215ef7827915295300cfd3466edba4f1') {
         // Same exact owner-exclusion reader prefix; decision-order changes only Telegram delivery below it.
         $previous='37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0';
-    } elseif ($offset===1039976 && hash('sha256',substr($source,0,$offset))==='9375db09114a44f055e99debad6215d2970175331cbbe34c83f1e2fd49052e19') {
-        // Exact primary Telegram typed transition successor. The history reader, cursor codec and old no-replay receipts are unchanged.
+    } elseif ($offset===1002568 && hash('sha256',substr($source,0,$offset))==='7a1375c9e0ed7797c9475823fff3d7ab68c1f37e1f2858f9fb46316501b8445d') {
+        // Renderer-only transition. All journal records and pending edits are retained.
         $previous='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447';
+    } elseif ($offset===1040607 && hash('sha256',substr($source,0,$offset))==='b007e46bc67dece2ddc4f44e5e2ae2ad8f7bcedc20a6c391f0ba5b061d5dade8') {
+        // Exact primary typed successor after the applied renderer-only route change.
+        $previous='1d41f74aa78eb5a0b7864013c56f0f9a4e0d2021b55c14278906c0bfa679cade';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);

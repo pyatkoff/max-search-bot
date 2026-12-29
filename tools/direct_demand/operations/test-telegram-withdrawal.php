@@ -410,7 +410,7 @@ check(count($direct)===689,'independent primary scope');
 if(!defined('PRICE_TG_ORIGINALS')){
     check($scope->invoke(null,$roster)===$direct,'copy appeared before renderer transition');
     // Simulated reviewed transition covering unavailable, XML and moved copies.
-    define('PRICE_TG_ORIGINALS',[
+    $originals=[
         132 => [1793, 78], 2493 => [1797, 661], 4181 => [1798, 555],
         43676 => [1800, 642], 70048 => [1795, 523], 73974 => [1801, 207],
         236 => [1074, 1110], 240 => [501, 22], 358 => [328, 65],
@@ -420,7 +420,10 @@ if(!defined('PRICE_TG_ORIGINALS')){
         17595 => [862, 455], 26844 => [799, 1048], 43689 => [884, 878],
         61760 => [1714, 373], 64918 => [1020, 1046], 70030 => [982, 517],
         73082 => [588, 1025], 118475 => [1780, 194],
-    ]);
+    ];
+    // The four repaired copies must remain on their own active routes.
+    if(in_array('--retained16',$argv,true))foreach([240,497,3405,118475] as $id)unset($originals[$id]);
+    define('PRICE_TG_ORIGINALS',$originals);
 }
 $active=$direct+array_intersect_key($byId,PRICE_TG_ORIGINALS);
 check(count($active)===689+count(PRICE_TG_ORIGINALS)
@@ -430,7 +433,11 @@ $public=array_diff_key(TelegramDeliveryRoutes::publicMap(),monitor_price_owner_e
 $extra=[];
 foreach($ads as $id=>$item)if(isset($public[$id])&&TelegramDeliveryRoutes::blankAllowed($item,
         ['telegram_ads'=>['scope'=>TelegramDeliveryRoutes::digest(),'baseline'=>[$id=>sha('pin')]]]))$extra[$id]=$item;
-check(count($public)===1297 && count($active)===715 && count($extra)===582
+$retained=in_array('--retained16',$argv,true);
+if($retained)foreach([240,497,3405,118475] as $id){
+    check(isset($extra[$id]) && $public[$id]===$extra[$id]['url'] && !isset($active[$id]),'repaired copy moved');
+}
+check(count($public)===1297 && count($active)===($retained?711:715) && count($extra)===($retained?586:582)
     && !array_intersect_key($extra,$active) && array_keys(array_diff_key($public,$active,$extra))===[],
     'complete disjoint active coverage');
 $normalized=0;
