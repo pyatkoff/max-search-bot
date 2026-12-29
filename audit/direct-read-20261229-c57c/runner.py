@@ -42,12 +42,12 @@ def boxes():
 
 
 def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/cabinets.enc?ref=" + BRANCH
+    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/scoped.enc?ref=" + BRANCH
     for _ in range(60):
         proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
         if proc.returncode == 0:
             data = base64.b64decode(proc.stdout).strip()
-            if 0 < len(data) < 1024:
+            if 0 < len(data) < 8192:
                 (TMP / "input.enc").write_bytes(data)
                 return
             raise Stop("INVALID_INPUT")

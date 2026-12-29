@@ -1,4 +1,4 @@
-name: Check connected Direct profile and campaign visibility
+name: Verify supplied Direct client logins and campaign counts
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'fa86024acbb04fa2d16745682729d9d63d570594' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '0e0d170ec5e92d47b2932da37c19f51dec578487' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,8 +38,8 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '198eb5275165ec9bb5ba5f0e281c8dfeec0a57745a6b7fb59c7b4e94b3c6dfa5'
-          OWNER_PUBLIC: '469a0b173947757ad5b19e4cd471eccec5b83ffedbbb666683947d05f6b23e75'
+          READER_SHA256: 'fff892b77e720f173257745f15224375f81a7fa1cbb57ca2106e94cb67f2d563'
+          OWNER_PUBLIC: '452f379d869bf2ee616bb5e0250d3cc768f5797898a7d78057fbdffb406f5a5e'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

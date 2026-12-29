@@ -14,7 +14,7 @@ import urllib.request
 ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
 BASE = 'https://api.direct.yandex.com/json/'
 SERVICES = {'clients': 'v5/clients', 'agencyclients': 'v5/agencyclients', 'campaigns': 'v501/campaigns'}
-FIELDS = ['Id', 'Name', 'Status', 'State']
+FIELDS = ['Id', 'State', 'Type']
 LIMIT = 1000
 MAX_BYTES = 6 * 1024 * 1024
 
@@ -156,8 +156,7 @@ def pages(opener, output, token, service, login=None):
     if service == 'clients':
         params['FieldNames'] += ['Grants', 'AvailableCampaignTypes']
     if campaign:
-        params = {'FieldNames': FIELDS, 'TextCampaignFieldNames': ['CounterIds'],
-                  'UnifiedCampaignFieldNames': ['CounterIds']}
+        params = {'FieldNames': FIELDS}
     items, seen, offset = [], set(), 0
     if service != 'clients':
         params['SelectionCriteria'] = {}
@@ -197,87 +196,36 @@ def pages(opener, output, token, service, login=None):
         offset = new
 
 
-def account(row, pattern):
-    item = {key: row.get(key) for key in ('Login', 'ClientId', 'ClientInfo', 'Type', 'Archived')}
-    wanted = AUTH_INPUT['expected'].lower().replace('.', '-')
-    item['target_login'] = any((s or '').lower().replace('.', '-') == wanted for s in
-                               [row.get('Login')] + [r.get('Login') for r in row.get('Representatives') or []])
-    item['organization'] = (row.get('Organization') or {}).get('Name')
-    reps = row.get('Representatives') or []
-    item['edit_campaigns'] = [g.get('Value') for g in row.get('Grants') or []
-                              if g.get('Privilege') == 'EDIT_CAMPAIGNS']
-    item['representative_role'] = next((r.get('Role') for r in reps
-        if (r.get('Login') or '').lower().replace('.', '-') == AUTH_INPUT['login'].lower().replace('.', '-')), None)
-    item['available_types'] = row.get('AvailableCampaignTypes')
-    item['chief'] = next((r.get('Login') for r in reps if r.get('Role') == 'CHIEF'), None)
-    item['project_label'] = any(pattern.search(v or '') for v in
-                                (item['Login'], item['ClientInfo'], item['organization'], item['chief']))
-    item['matching_aliases'] = [r['Login'] for r in reps if pattern.search(r.get('Login') or '')]
-    return item
-
-
-def counters(row):
-    for key in ['TextCampaign', 'UnifiedCampaign']:
-        ids = (row.get(key) or {}).get('CounterIds') or {}
-        if isinstance(ids, dict):
-            ids = ids.get('Items') or []
-        if isinstance(ids, list):
-            yield from ids
-
-
 def collect(output, token, selector):
-    prefix, number, counter = selector.split(':')
-    mask = ''.join('[' + a + b + ']' for a, b in zip(prefix, 'мах')) if prefix == 'max' else prefix
-    pattern = re.compile(r'(?<![a-zа-яё0-9])' + mask + r'[\s._/-]*' + number + r'(?![0-9])', re.I)
+    scoped = AUTH_INPUT['accounts'].split(',')
+    if not 1 <= len(scoped) <= 50 or len(set(scoped)) != len(scoped) or not all(
+            re.fullmatch(r'[a-zA-Z0-9._-]{1,63}', x) for x in scoped):
+        raise Stop('INVALID_SCOPED_CLIENTS')
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     own = pages(opener, output, token, 'clients')
-    if own is None:
-        output['status'] = 'profile_error'
-        return
-    if len(own) != 1:
-        raise Stop('UNEXPECTED_PROFILE_COUNT')
-    profile = output['profile'] = account(own[0], pattern)
-    if profile['ClientId'] != output['privileges']['ClientId'] or profile['Login'].lower().replace('.', '-') != AUTH_INPUT['login'].lower().replace('.', '-'):
+    if not own or len(own) != 1 or own[0]['ClientId'] != output['privileges']['ClientId'] or (
+            own[0]['Login'].lower().replace('.', '-') != AUTH_INPUT['login'].lower().replace('.', '-')):
         raise Stop('PROFILE_MISMATCH')
-    clients = pages(opener, output, token, 'agencyclients')
-    output['agency_listed'] = clients is not None
-    accounts = [account(row, pattern) for row in (clients or [])]
-    if profile['Type'] in ('CLIENT', 'SUBCLIENT'):
-        accounts.insert(0, profile)
-    output['resolved'] = {}
-    for selected in (AUTH_INPUT['expected'], AUTH_INPUT['original']):
-        scoped = pages(opener, output, token, 'clients', selected)
-        if scoped is None:
-            continue
-        if len(scoped) != 1:
-            raise Stop('AMBIGUOUS_ACCOUNT')
-        scoped_item = output['resolved'][selected] = account(scoped[0], pattern)
-        if not any(scoped_item['ClientId'] == a['ClientId'] for a in accounts):
-            accounts.append(scoped_item)
-    output['accounts'] = accounts
-    targets = [a for a in accounts if a['target_login'] or a['project_label'] or a['matching_aliases']]
-    if not targets:
-        targets = accounts if len(accounts) <= 40 else []
-    if not any(a['Login'].lower().replace('.', '-') == AUTH_INPUT['expected'].lower().replace('.', '-') for a in targets):
-        targets = [{'Login': AUTH_INPUT['expected'], 'target_login': True, 'project_label': False}] + targets
-    if profile['Type'] == 'CLIENT' and not any(a['Login'] == profile['Login'] for a in targets):
-        targets.append(profile)
-    output['checks'] = []
-    for item in targets:
-        login = item['Login']
-        check = {'login': login, 'status': 'pending'}
-        output['checks'].append(check)
-        scope = None if login == profile['Login'] else login
-        rows = pages(opener, output, token, 'campaigns', scope)
-        if rows is None:
-            check['status'] = 'yandex_error'
-            continue
-        by_name = {r['Id'] for r in rows if pattern.search(r['Name'])}
-        by_counter = {r['Id'] for r in rows if counter in map(str, counters(r))}
-        check.update(status='ok', count=len(rows), name_matches=sorted(by_name),
-                     counter_matches=sorted(by_counter),
-                     campaigns=[{k: row[k] for k in FIELDS} for row in rows
-                                if item['target_login'] or item['project_label'] or item.get('matching_aliases') or by_name or by_counter])
+    accounts = output['accounts'] = []
+    for login in scoped:
+        account = {'login': login}
+        accounts.append(account)
+        rows = pages(opener, output, token, 'clients', login)
+        if rows is not None:
+            if len(rows) != 1:
+                raise Stop('AMBIGUOUS_RESULT')
+            r = rows[0]
+            account.update({k: r.get(k) for k in ['Login', 'ClientInfo', 'Type', 'ClientId', 'Archived']})
+            account['same_as_owner'] = r['ClientId'] == own[0]['ClientId']
+            account['edit_campaigns'] = [g.get('Value') for g in r.get('Grants') or []
+                                         if g.get('Privilege') == 'EDIT_CAMPAIGNS']
+            account['unified'] = 'UNIFIED_CAMPAIGN' in (r.get('AvailableCampaignTypes') or [])
+        campaigns = pages(opener, output, token, 'campaigns', login)
+        if campaigns is not None:
+            account['campaign_count'] = len(campaigns)
+            account['state_on'] = sum(c['State'] == 'ON' for c in campaigns)
+            if login == AUTH_INPUT['expected']:
+                account['campaign_types'] = [[c['Id'], c['Type']] for c in campaigns]
     output['status'] = 'complete'
 
 
@@ -290,7 +238,7 @@ def main():
     output = {'selector': None, 'requests': [], 'installed_sha': None}
     token = None
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(150)
+    signal.alarm(210)
     try:
         selector = AUTH_INPUT.get('selector')
         if not isinstance(selector, str) or not re.fullmatch(r'[a-z]{2,12}:\d{1,5}:\d{1,12}', selector):
