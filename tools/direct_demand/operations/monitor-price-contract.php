@@ -695,7 +695,10 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     $bothRecovered=$bothFiltered;
     $bothRecovered['services/HotelOfferFeed.php']='5f9ab8c4c0f4d9637c9f1997814a5c7405b979f0ceb77a2a9d5c71503ed71253';
     $excluded47=$bothFiltered;$excluded47['services/HotelOfferFeed.php']='13ec20b700077849adc46306d0ab38dbe3bb7a590354908699f5cdf31da39c00';
-    $extended=$deployed===$excluded47;
+    // Original posts for the verified blocked copies. Both renderers retain all 288 exclusions.
+    $originals47=$excluded47;
+    $originals47['services/HotelOfferFeed.php']='d81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a';
+    $extended=$deployed===$excluded47 || $deployed===$originals47;
     $filtered=$deployed===$bothFiltered||$deployed===$bothRecovered||$extended;
     $originals=$deployed===$bothOriginals||$filtered;
     monitor_price_require($deployed===$max||$deployed===$both||$deployed===$bothReady||$deployed===$bothExcluded||$originals,'hook_public_feed_readback_pending');
