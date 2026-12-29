@@ -780,113 +780,6 @@ function monitor_price_xml_calculation(array $proof,string $receipt,int $now):ar
     return ['binding'=>$proof['binding'],'price'=>$price,'descriptions'=>$proof['descriptions']];
 }
 
-/** Verify an authenticated caption with an unresolved pre-write button read. */
-function monitor_price_observed_prior(int $tv,array $p,array $price):bool {
-    $mid=match($tv){2591=>'775',66860=>'827',default=>null};
-    $s=$p['snapshot']??[];$meta=$s['metadata']??[];
-    $record=$meta['monitor_price_record_id']??null;
-    if($mid===null || !is_string($record) || !preg_match('/\A[a-f0-9]{64}\z/D',$record))return false;
-    $op='commercial-monitor-price-h'.$tv.'-'.$record;
-    $path='/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
-    $file=null;
-    try{
-        clearstatcache(true,$path);
-        if(realpath($path)!==$path || !is_file($path) || is_link($path))return false;
-        $file=fopen($path,'rb');
-        if(!is_resource($file) || !flock($file,LOCK_SH|LOCK_NB))return false;
-        $opened=fstat($file);
-        $raw=stream_get_contents($file,1048577);
-        if(!is_string($raw) || strlen($raw)>1048576 || strlen($raw)!==($opened['size']??null)
-            || !str_ends_with($raw,"\n"))return false;
-        // Exact full JSONL pins from the original hold. Never accept a prefix or a reconstructed receipt.
-        $digest=hash('sha256',$raw);
-        if($tv===2591){
-            if($record!=='a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56'
-                || $digest!=='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6')return false;
-        }elseif(hash('sha256',$op.'|'.$digest)!=='4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75')return false;
-        $lines=explode("\n",substr($raw,0,-1));
-        $prior=json_decode(end($lines),true,64,JSON_THROW_ON_ERROR);
-        $url='https://t.me/any_toour/'.$mid;
-        $logical='commercial-hotel-'.$tv.'-v1';
-        $entry=$prior['posts']['telegram:'.$logical]??[];
-        $plan=$entry['plan']??[];$button=$entry['button_result']??[];
-        $response=$entry['provider_response']??[];$message=$response['data']['result']??null;
-        $id=$plan['publication_id']??null;$version=$button['version_id']??null;
-        if(($prior['operation']??null)!==$op || ($prior['complete']??false)!==false || isset($prior['terminal'])
-            || ($prior['feed_binding']['tourvisor_hotel_id']??null)!==$tv
-            || ($prior['feed_binding']['posts']['telegram']??null)!==$url
-            || ($prior['feed_binding']['destinations']['telegram']??null)!==$url
-            || ($entry['state']??null)!=='provider_response_recorded' || array_key_exists('receipt',$entry)
-            || ($entry['provider_write_attempts']??null)!==1 || ($plan['platform']??null)!=='telegram'
-            || ($plan['logical_id']??null)!==$logical || ($plan['message_id']??null)!==$mid || ($plan['post_url']??null)!==$url
-            || !is_int($id) || $id<1 || !is_int($version) || !is_int($plan['old_version_id']??null)
-            || $version<=$plan['old_version_id'] || ($button['publication_id']??null)!==$id
-            || ($button['state']??null)!=='requires_attention' || ($button['reason']??null)!=='provider_read_failed'
-            || ($button['reconcile_only']??null)!==false || ($button['receipt']['write_attempts']??null)!==0
-            || ($response['http']??null)!==200 || ($response['data']['ok']??null)!==true || !is_array($message)
-            || ($message['message_id']??null)!==(int)$mid || (string)($message['chat']['id']??'')!=='-1002262666616'
-            || ($message['chat']['type']??null)!=='channel' || ($message['chat']['username']??null)!=='any_toour'
-            || !is_int($message['edit_date']??null))return false;
-        $old=monitor_price_observation($prior['monitor_snapshot'],$tv,monitor_price_time($prior['monitor_snapshot']['generatedAt']),false);
-        $now=time();$observed=monitor_price_time($price['observed_at']??null);
-        $next=$price['record_id']??null;
-        if($old!==($plan['monitor_price']??null) || $old['record_id']!==$record
-            || ($price['tourvisor_hotel_id']??null)!==$tv || ($price['price_basis']??null)!=='scheduled_monitor_result'
-            || !is_string($next) || !preg_match('/\A[a-f0-9]{64}\z/D',$next) || $next===$record
-            || ($price['offer']['recordId']??null)!==$next || ($price['offer']['tourvisorHotelId']??null)!==$tv
-            || $observed<=max(monitor_price_time($old['observed_at']),$message['edit_date'])
-            || $observed>$now || $observed<=$now-129600 || monitor_price_time($price['offer']['expiresAt']??null)<=$now)return false;
-        $channel=$p['channel']??[];$label='✈️ Узнать стоимость тура';
-        if(($p['state']??null)!=='requires_attention' || ($p['error_reason']??null)!=='provider_read_failed'
-            || ($p['write_attempts']??null)!==0 || ($p['receipt']['write_attempts']??null)!==0
-            || ($p['claim_token']??null)!==null || ($p['claimed_at']??null)!==null
-            || ($p['publication_id']??null)!==$id || ($p['version_id']??null)!==$version
-            || ($p['project_key']??null)!=='anytour' || ($p['platform']??null)!=='telegram'
-            || ($p['bot_key']??null)!=='anyru_bot' || ($p['source_key']??null)!=='tg_anytour_msk'
-            || ($p['channel_id']??null)!=='-1002262666616' || ($p['external_message_id']??null)!==$mid
-            || (int)($channel['id']??0)!==10 || (int)($channel['config_version']??0)!==2
-            || ($channel['button_text']??null)!==$label || ($channel['bot_url']??null)!=='https://t.me/anyru_bot'
-            || ($channel['canonical_bot_username']??null)!=='anyru_bot'
-            || ($p['start_payload']??null)!==($plan['token']??null) || ($s['post_url']??null)!==$url
-            || ($meta['source_event_id']??null)!==$op.':telegram:'.$mid
-            || ($meta['observation_kind']??null)!=='authorized_admin_content_edit'
-            || ($meta['monitor_price_basis']??null)!==$old['price_basis']
-            || ($meta['monitor_price_observed_at_relative']??null)!==$old['observed_at']
-            || ($meta['capability']??null)!=='supported' || !empty($meta['media_group_id']))return false;
-        $buttonUrl=ChannelPostButtonTransport::buttonUrl($p);
-        $snap=ChannelPostIncomingAdapter::telegramSnapshot($message);
-        $text=$plan['text']??null;
-        if(!is_string($text) || !is_array($snap) || ($s['text']??null)!==$text || $snap['text']!==$text
-            || $snap['post_url']!==$url || count($snap['attachments'])!==1
-            || ($plan['photo_signature']??null)!=='telegram:'.$snap['attachments'][0]['file_unique_id']
-            || !ChannelPostIncomingAdapter::containsOnlyButton($snap,$buttonUrl,$label)
-            || ($p['content_hash']??null)!==ChannelPostIncomingAdapter::contentFingerprint($snap,'',$channel['bot_url']))return false;
-        foreach(['raw_body','format','attachments','markup','keyboard'] as $field)
-            if(($s[$field]??null)!==$snap[$field])return false;
-        $link=monitorEditorPriceLink($text,'telegram',$buttonUrl);
-        if(($plan['price_link']['url']??null)!==$buttonUrl || $snap['markup']!=$link['telegram_entities']
-            || !monitorEditorPriceLinkVerified('telegram',$message,$text,$link))return false;
-        // Recheck the live pointer and every outstanding claim on this publication, including older versions.
-        $db=ConversationDb::connection();
-        if($db->inTransaction())return false;
-        $q=$db->prepare("SELECT v.snapshot_json FROM post_publications pp
-            JOIN post_versions v ON v.publication_id=pp.id AND v.id=pp.current_version_id
-            WHERE pp.id=? AND pp.post_channel_id=10 AND pp.external_message_id=? AND pp.start_payload=? AND v.id=?
-              AND v.state='requires_attention' AND v.error_reason='provider_read_failed' AND v.write_attempts=0
-              AND NOT EXISTS (SELECT 1 FROM post_versions h WHERE h.publication_id=pp.id AND
-                (h.state IN ('pending','claimed','write_started','unknown') OR h.claim_token IS NOT NULL OR h.claimed_at IS NOT NULL))");
-        if(!$q->execute([$id,$mid,$p['start_payload'],$version]))return false;
-        $json=$q->fetchColumn();$q->closeCursor();
-        if(!is_string($json) || json_decode($json,true,64,JSON_THROW_ON_ERROR)!==$s)return false;
-        clearstatcache(true,$path);
-        $after=fstat($file);$named=lstat($path);
-        foreach(['dev','ino','size','mtime','ctime'] as $k)
-            if(!isset($opened[$k]) || $opened[$k]!==($after[$k]??null) || $opened[$k]!==($named[$k]??null))return false;
-        return realpath($path)===$path;
-    }catch(Throwable){return false;}
-    finally{if(is_resource($file))fclose($file);}
-}
-
 /** A Telegram-only price selection may return to a previously completed raw record.
  * Its edit identity is the exact current publication transition, not the raw row.
  * This helper is a source prototype; no writer call site admits it yet. */
@@ -1036,3 +929,111 @@ function monitor_price_reselection_pending_child(int $id,array $pending,array $c
         return $terminal!==null&&$terminal['operation']===$pending['operation']&&$terminal['caption_sha256']===$proof['new_caption'];
     }catch(Throwable $e){return false;}
 }
+
+/** Verify an authenticated caption with an unresolved pre-write button read. */
+function monitor_price_observed_prior(int $tv,array $p,array $price):bool {
+    $mid=match($tv){2591=>'775',66860=>'827',default=>null};
+    $s=$p['snapshot']??[];$meta=$s['metadata']??[];
+    $record=$meta['monitor_price_record_id']??null;
+    if($mid===null || !is_string($record) || !preg_match('/\A[a-f0-9]{64}\z/D',$record))return false;
+    $op='commercial-monitor-price-h'.$tv.'-'.$record;
+    $path='/var/www/anytoour/data/channel-post-operations/'.$op.'/receipt.jsonl';
+    $file=null;
+    try{
+        clearstatcache(true,$path);
+        if(realpath($path)!==$path || !is_file($path) || is_link($path))return false;
+        $file=fopen($path,'rb');
+        if(!is_resource($file) || !flock($file,LOCK_SH|LOCK_NB))return false;
+        $opened=fstat($file);
+        $raw=stream_get_contents($file,1048577);
+        if(!is_string($raw) || strlen($raw)>1048576 || strlen($raw)!==($opened['size']??null)
+            || !str_ends_with($raw,"\n"))return false;
+        // Exact full JSONL pins from the original hold. Never accept a prefix or a reconstructed receipt.
+        $digest=hash('sha256',$raw);
+        if($tv===2591){
+            if($record!=='a791a7471d91f67b290d8698c363d96c8d574d29831fb4775009bed6d2eeba56'
+                || $digest!=='5e82812a2164b28a8fd558da078b2e0b1bbdf0812d1a638da59605f2a607edb6')return false;
+        }elseif(hash('sha256',$op.'|'.$digest)!=='4f41aaca1dc78b36352921264c307a616604f74f061b8c7c0b6fbc455c1d6b75')return false;
+        $lines=explode("\n",substr($raw,0,-1));
+        $prior=json_decode(end($lines),true,64,JSON_THROW_ON_ERROR);
+        $url='https://t.me/any_toour/'.$mid;
+        $logical='commercial-hotel-'.$tv.'-v1';
+        $entry=$prior['posts']['telegram:'.$logical]??[];
+        $plan=$entry['plan']??[];$button=$entry['button_result']??[];
+        $response=$entry['provider_response']??[];$message=$response['data']['result']??null;
+        $id=$plan['publication_id']??null;$version=$button['version_id']??null;
+        if(($prior['operation']??null)!==$op || ($prior['complete']??false)!==false || isset($prior['terminal'])
+            || ($prior['feed_binding']['tourvisor_hotel_id']??null)!==$tv
+            || ($prior['feed_binding']['posts']['telegram']??null)!==$url
+            || ($prior['feed_binding']['destinations']['telegram']??null)!==$url
+            || ($entry['state']??null)!=='provider_response_recorded' || array_key_exists('receipt',$entry)
+            || ($entry['provider_write_attempts']??null)!==1 || ($plan['platform']??null)!=='telegram'
+            || ($plan['logical_id']??null)!==$logical || ($plan['message_id']??null)!==$mid || ($plan['post_url']??null)!==$url
+            || !is_int($id) || $id<1 || !is_int($version) || !is_int($plan['old_version_id']??null)
+            || $version<=$plan['old_version_id'] || ($button['publication_id']??null)!==$id
+            || ($button['state']??null)!=='requires_attention' || ($button['reason']??null)!=='provider_read_failed'
+            || ($button['reconcile_only']??null)!==false || ($button['receipt']['write_attempts']??null)!==0
+            || ($response['http']??null)!==200 || ($response['data']['ok']??null)!==true || !is_array($message)
+            || ($message['message_id']??null)!==(int)$mid || (string)($message['chat']['id']??'')!=='-1002262666616'
+            || ($message['chat']['type']??null)!=='channel' || ($message['chat']['username']??null)!=='any_toour'
+            || !is_int($message['edit_date']??null))return false;
+        $old=monitor_price_observation($prior['monitor_snapshot'],$tv,monitor_price_time($prior['monitor_snapshot']['generatedAt']),false);
+        $now=time();$observed=monitor_price_time($price['observed_at']??null);
+        $next=$price['record_id']??null;
+        if($old!==($plan['monitor_price']??null) || $old['record_id']!==$record
+            || ($price['tourvisor_hotel_id']??null)!==$tv || ($price['price_basis']??null)!=='scheduled_monitor_result'
+            || !is_string($next) || !preg_match('/\A[a-f0-9]{64}\z/D',$next) || $next===$record
+            || ($price['offer']['recordId']??null)!==$next || ($price['offer']['tourvisorHotelId']??null)!==$tv
+            || $observed<=max(monitor_price_time($old['observed_at']),$message['edit_date'])
+            || $observed>$now || $observed<=$now-129600 || monitor_price_time($price['offer']['expiresAt']??null)<=$now)return false;
+        $channel=$p['channel']??[];$label='✈️ Узнать стоимость тура';
+        if(($p['state']??null)!=='requires_attention' || ($p['error_reason']??null)!=='provider_read_failed'
+            || ($p['write_attempts']??null)!==0 || ($p['receipt']['write_attempts']??null)!==0
+            || ($p['claim_token']??null)!==null || ($p['claimed_at']??null)!==null
+            || ($p['publication_id']??null)!==$id || ($p['version_id']??null)!==$version
+            || ($p['project_key']??null)!=='anytour' || ($p['platform']??null)!=='telegram'
+            || ($p['bot_key']??null)!=='anyru_bot' || ($p['source_key']??null)!=='tg_anytour_msk'
+            || ($p['channel_id']??null)!=='-1002262666616' || ($p['external_message_id']??null)!==$mid
+            || (int)($channel['id']??0)!==10 || (int)($channel['config_version']??0)!==2
+            || ($channel['button_text']??null)!==$label || ($channel['bot_url']??null)!=='https://t.me/anyru_bot'
+            || ($channel['canonical_bot_username']??null)!=='anyru_bot'
+            || ($p['start_payload']??null)!==($plan['token']??null) || ($s['post_url']??null)!==$url
+            || ($meta['source_event_id']??null)!==$op.':telegram:'.$mid
+            || ($meta['observation_kind']??null)!=='authorized_admin_content_edit'
+            || ($meta['monitor_price_basis']??null)!==$old['price_basis']
+            || ($meta['monitor_price_observed_at_relative']??null)!==$old['observed_at']
+            || ($meta['capability']??null)!=='supported' || !empty($meta['media_group_id']))return false;
+        $buttonUrl=ChannelPostButtonTransport::buttonUrl($p);
+        $snap=ChannelPostIncomingAdapter::telegramSnapshot($message);
+        $text=$plan['text']??null;
+        if(!is_string($text) || !is_array($snap) || ($s['text']??null)!==$text || $snap['text']!==$text
+            || $snap['post_url']!==$url || count($snap['attachments'])!==1
+            || ($plan['photo_signature']??null)!=='telegram:'.$snap['attachments'][0]['file_unique_id']
+            || !ChannelPostIncomingAdapter::containsOnlyButton($snap,$buttonUrl,$label)
+            || ($p['content_hash']??null)!==ChannelPostIncomingAdapter::contentFingerprint($snap,'',$channel['bot_url']))return false;
+        foreach(['raw_body','format','attachments','markup','keyboard'] as $field)
+            if(($s[$field]??null)!==$snap[$field])return false;
+        $link=monitorEditorPriceLink($text,'telegram',$buttonUrl);
+        if(($plan['price_link']['url']??null)!==$buttonUrl || $snap['markup']!=$link['telegram_entities']
+            || !monitorEditorPriceLinkVerified('telegram',$message,$text,$link))return false;
+        // Recheck the live pointer and every outstanding claim on this publication, including older versions.
+        $db=ConversationDb::connection();
+        if($db->inTransaction())return false;
+        $q=$db->prepare("SELECT v.snapshot_json FROM post_publications pp
+            JOIN post_versions v ON v.publication_id=pp.id AND v.id=pp.current_version_id
+            WHERE pp.id=? AND pp.post_channel_id=10 AND pp.external_message_id=? AND pp.start_payload=? AND v.id=?
+              AND v.state='requires_attention' AND v.error_reason='provider_read_failed' AND v.write_attempts=0
+              AND NOT EXISTS (SELECT 1 FROM post_versions h WHERE h.publication_id=pp.id AND
+                (h.state IN ('pending','claimed','write_started','unknown') OR h.claim_token IS NOT NULL OR h.claimed_at IS NOT NULL))");
+        if(!$q->execute([$id,$mid,$p['start_payload'],$version]))return false;
+        $json=$q->fetchColumn();$q->closeCursor();
+        if(!is_string($json) || json_decode($json,true,64,JSON_THROW_ON_ERROR)!==$s)return false;
+        clearstatcache(true,$path);
+        $after=fstat($file);$named=lstat($path);
+        foreach(['dev','ino','size','mtime','ctime'] as $k)
+            if(!isset($opened[$k]) || $opened[$k]!==($after[$k]??null) || $opened[$k]!==($named[$k]??null))return false;
+        return realpath($path)===$path;
+    }catch(Throwable){return false;}
+    finally{if(is_resource($file))fclose($file);}
+}
+
