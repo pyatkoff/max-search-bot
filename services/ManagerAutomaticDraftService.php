@@ -409,6 +409,11 @@ final class ManagerAutomaticDraftService
                 require_once __DIR__.'/ManagerGhostBudgetClarification.php';
                 $budget=ManagerGhostBudgetClarification::correct($context,$input,$proposal);
                 if($budget!==null&&self::valid($budget,$context))return $budget;
+                if($proposal['next_action']==='clarify'){
+                    require_once __DIR__.'/ManagerGhostIntakeAdvice.php';
+                    $period=ManagerGhostIntakeAdvice::openingPeriod($context,$input,$proposal);
+                    if($period!==null&&self::valid($period,$context))return $period;
+                }
             }
             if($proposal['next_action']==='clarify'&&$imageCount===0){
                 require_once __DIR__.'/ManagerGhostIntakeAdvice.php';
@@ -417,7 +422,7 @@ final class ManagerAutomaticDraftService
                 require_once __DIR__.'/ManagerGhostPartyClarification.php';
                 $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
             }elseif($proposal['next_action']==='check_offer'){
-                $adjusted=ManagerGhostQuickReply::hotelLinks($context,$input,$proposal,$imageCount);
+                $adjusted=ManagerGhostQuickReply::hotelFollowup($context,$input,$proposal,$imageCount);
             }else return null;
             return self::valid($adjusted,$context)?$adjusted:null;
         }catch(Throwable $ignored){return null;}

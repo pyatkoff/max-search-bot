@@ -27,6 +27,7 @@ final class GhostEventsQualityReader
     // Historical reads only, newest first. Prompt changes rotate the automatic job key.
     // Keep the outgoing contract while its jobs are in the reporting window.
     private const HISTORICAL_CONTRACTS=[
+        '6365f9dada48dba4f30a156fb8f7891d9528ee8b99d202c5c9882e19a9271c96', // #2320 sales policy
         '474c6906ef4059ccb80e645ed19dd3d2f95736fc678804a3f99f4c52c12243b3', // #2251 through #2318
         '60e6057ebc0d19ecebd6bea3bab339d35393a5a12fc1224f15bdb4ab7f94c977', // #2243
         '94ec80c963248e7b8fedbe035bf32953c305c27ff73d21d9c106d3ab0498c77e', // #2206, including #2226

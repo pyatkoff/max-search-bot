@@ -957,12 +957,35 @@ draftCheck('metadata observer never expands the eight-field manager result',$ser
     && count($serviceResult)===8 && count($observed)===1);
 
 $prompt=ManagerAiDraftService::instructions();
-foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>ManagerDraftClient::automaticBody(ManagerAiDraftService::instructions([],true),$wirePayload,[],true,true)] as $mode=>$request) {
+foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>$immediateWire] as $mode=>$request) {
     $rules=$request['input'][0]['content'][0]['text'];
+    $developer=$rules.($mode==='manual'?'':$request['input'][1]['content'][0]['text']);
+    draftCheck($mode.' asks for hotel priorities independently of the budget and resolves vague dates first',
+        str_contains($rules,'Бюджет не заменяет пожеланий')
+        && str_contains($rules,'Если назван лишь месяц')
+        && str_contains($rules,'ясные даты не переспрашивай')
+        && !str_contains($developer,'бюджет или пожелания') && !str_contains($developer,'один нужный вопрос'));
+    draftCheck($mode.' distinguishes a short hotel name from a verified property after offers',
+        str_contains($rules,'созвучие') && str_contains($rules,'полное название или ссылку')
+        && str_contains($rules,'не дописывай название') && str_contains($rules,'однозначной связи'));
+    draftCheck($mode.' keeps customer terms distinct from an advert when quoting a changed party',
+        str_contains($rules,'Вопрос о доплате за ребёнка')
+        && str_contains($rules,'сверь направление, дату и ночи')
+        && str_contains($rules,'уточни, какой тур считать')
+        && str_contains($rules,'уточни неизвестный возраст/категорию ребёнка на поездку')
+        && str_contains($rules,'Явную поправку примени сразу'));
     draftCheck($mode.' distinguishes confirmed trip dates, flight windows and the two ends of the return leg',
         str_contains($rules,'«Даты поездки»') && str_contains($rules,'«Любой вылет»')
         && str_contains($rules,'день обратного вылета или прилёта домой')
         && str_contains($rules,'ночи в отеле без дороги'));
+    draftCheck($mode.' resolves an ambiguous pair before the other intake questions and respects a fixed return',
+        str_contains($rules,'смысл двух дат неясен')
+        && str_contains($rules,'сначала уточни только')
+        && str_contains($rules,'вся поездка или окно вылета')
+        && str_contains($rules,'жёсткий возврат не сдвигай'));
+    draftCheck($mode.' preserves all candidate departure cities without requiring an artificial priority',
+        str_contains($rules,'Сохрани все варианты вылета')
+        && str_contains($rules,'город не важен') && str_contains($rules,'не требуй выбора одного'));
     draftCheck($mode.' separates party size from an adults-only answer and allows a useful budget question',
         str_contains($rules,'ответ на вопрос только о взрослых')
         && str_contains($rules,'примерный общий бюджет') && str_contains($rules,'после отказа'));

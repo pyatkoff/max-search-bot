@@ -49,7 +49,8 @@ class V2EarlyActionHandler
             .'(с|после)\h+((?:[01]?[0-9]|2[0-3]):[0-5][0-9])[.!]*\z/iu', $text, $window)
             && ($status === (int)MaxSearchApi::$statusCheck
                 || ($status === (int)MaxSearchApi::$statusAi && PendingMonthStore::requiresClarification($chatId)));
-        if ((!$call && !preg_match('/\A(?:позвать|позовите|позови)(?:[,\h]+пожалуйста)?[.!]*\z/iu', $text))
+        // Accept the exact command printed in a verified offer even when the classifier is unavailable.
+        if ((!$call && !preg_match('/\A(?:позвать(?:\h+менеджера)?|позовите|позови)(?:[,\h]+пожалуйста)?[.!]*\z/iu', $text))
             || !V2FeatureGate::enabled('manager_request')
             || !in_array($message['_platform'] ?? '', ['max','telegram'], true)) return false;
 

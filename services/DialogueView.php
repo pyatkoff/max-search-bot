@@ -184,7 +184,7 @@ class DialogueView
         $buttons = self::departureSuggestionButtons($suggestion, 'departure_suggest_');
         $buttons[] = ButtonFactory::row(ButtonFactory::callback('🔎 Другой город','departure_suggest_other'));
         return IntegrationRegistry::messenger()->sendWithButtons($chatId,
-            "Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.",
+            MissingFieldQuestionService::DEPARTURE_SUGGESTION,
             $buttons);
     }
 

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/MissingFieldQuestionService.php';
+require_once __DIR__.'/SourceQualificationPrompt.php';
 require_once __DIR__.'/TravelNames.php';
 require_once __DIR__.'/DateNoiseGuard.php';
 require_once __DIR__.'/DateParser.php';
@@ -46,6 +47,51 @@ final class ManagerGhostIntakeAdvice
             }
         }
         return [$explanation,$ids];
+    }
+
+    /** A publication is not consent to its flight. Only the opening question asks about the holiday in general. */
+    public static function openingPeriod(array $context, int $input, array $proposal): ?array
+    {
+        $rows = $context['messages'];
+        $posts = $context['origin_posts'] ?? [];
+        if ($proposal['next_action']!=='clarify' || !$proposal['should_draft'] || !empty($proposal['checks'])
+            || !empty($proposal['manager_promises']) || count($rows)>3 || count($rows)<2
+            || ($posts['status'] ?? '')!=='available' || empty($posts['current']['version_id'])
+            || ($posts['current']['unavailable'] ?? true) || ($posts['current']['text_truncated'] ?? true)
+            || !empty($posts['history']) || !empty($posts['history_truncated']) || !empty($context['hotel_request_intent'])
+            || self::intake($context,$input)!==[]) return null;
+        $answer = array_pop($rows);
+        $ask = array_pop($rows);
+        if ($ask['sender_type']!=='ai' || !in_array(trim($ask['text']),
+            [SourceQualificationPrompt::DATE_QUESTION,SourceQualificationPrompt::text(['date'])],true)) return null;
+        if ($rows && ($rows[0]['sender_type']!=='customer' || !in_array($rows[0]['event_type'] ?? 'message',['start','message'],true)
+            || !preg_match('~\A/start(?:@\w+)?(?: [\w-]+)?\z~iD',trim($rows[0]['text'])))) return null;
+        $text = trim($answer['text']);
+        $range = DateParser::numericPeriod($text) ?? DateParser::departurePair($text);
+        if (($range['kind'] ?? '')!=='undecided' || !NativeDateService::isTodayOrFuture($range['from'])) return null;
+        $from = new DateTimeImmutable($range['from']);
+        $to = new DateTimeImmutable($range['to']);
+        if ($from->diff($to)->days>31) return null;
+
+        // Match entire intake questions. A useful answer, a date clarification or any other content must survive.
+        $city = '(?:из какого города|откуда) (?:вы )?(?:(?:планируете|хотите|вам удобно) (?:вылет|вылететь|вылетать|лететь|полететь)'
+            .'|вылетаете|летите|нужен вылет)';
+        // A date recap and a property name inside a question still do not resolve the ambiguity.
+        // Do not copy the property or dates from the model. The range comes from the inbound alone.
+        $date = '(?:на (?:даты )?\d{1,2}(?:\.\d{1,2})? ?[-–—] ?\d{1,2}(?:\.\d{1,2}| (?:'
+            .implode('|',self::MONTHS).'))(?:[. ]20\d{2}(?: года)?)? )?';
+        $name = '(?:отель |тур в )?[a-z][a-z0-9 &\x27-]{1,110}(?: [1-5][★⭐*])?';
+        $hotel = $date.'(?:(?:вас )?интересует(?: ли вас)?|(?:вы )?рассматриваете(?: ли вы)?) '
+            ."(?:именно )?(?:отель|$name) из (?:поста|публикации|объявления)";
+        $join = '(?:,? и |\? (?:и )?)';
+        $draft = preg_replace('~\s+~u',' ',trim($proposal['draft']));
+        if (!preg_match("~\A(?:подскажите,? (?:пожалуйста,? )?)?(?:$city(?:$join$hotel)?|$hotel$join$city)\?\z~iuD",$draft)) return null;
+        $format = preg_match('~\b20\d{2}\b|\d{1,2}[./]\d{1,2}[./]\d{2}\b~u',$text) ? 'd.m.Y' : 'd.m';
+        $period = $from->format($format).'–'.$to->format($format);
+        $proposal['draft'] = "$period — это даты всей поездки или в любой из этих дней можно вылететь?";
+        $proposal['reason'] = 'После общего вопроса об отдыхе нужно уточнить смысл периода.';
+        $proposal['evidence_message_ids'] = [$ask['id'],$input];
+        return $proposal;
     }
 
     /** A short range is outbound only when the preceding question names that month and asks for departure. */

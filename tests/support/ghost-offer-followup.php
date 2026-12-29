@@ -3,27 +3,42 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
 
-// A valid check_offer can still miss a direct question after a plain-text quote.
+// Check what a model reply adds or misses after a plain-text quote.
 (static function():void {
     $offer="Лазурный мыс 4* — 7 ночей, 94 000 ₽\nСосновый сад 5* — 8 ночей, 105 000 ₽";
     $dates='Для Лазурного мыса вылет 12 мая, для Соснового сада — 14 мая.';
     $ask='Пришлите, пожалуйста, ссылки на эти отели.';
     $answered='Ссылки на отели нужно сверить по курорту. '.$dates;
+    $hotel='Отель Берилл?';
+    $guess='Отеля Berill Palm Resort в подборке не было. Нужно проверить наличие и цену с доплатами на двоих.';
     foreach(['max','telegram'] as $channel)foreach([
-        [$ask,$dates,true],
-        ['Ссылки на отэли можно, пожалуйста?',$dates,true],
-        ['Можете прислать ссылки на отели?','Лазурный мыс — 12 мая, Сосновый сад — 14 мая.',true],
-        [$ask,$answered,false],
-        ['Можно ссылку на оплату?',$dates,false],
-        [$ask,null,false],
-    ] as $i=>[$input,$reply,$correct]){
+        [$ask,$dates,'links'],
+        ['Ссылки на отэли можно, пожалуйста?',$dates,'links'],
+        ['Можете прислать ссылки на отели?','Лазурный мыс — 12 мая, Сосновый сад — 14 мая.','links'],
+        [$ask,$answered],
+        ['Можно ссылку на оплату?',$dates],
+        [$ask,null],
+        'quoted hotel'=>[$hotel,'По Berill Palm Resort нужно проверить наличие и цену.',null,str_replace('Лазурный мыс','Berill Palm Resort',$offer)],
+        'confirmation'=>[$hotel,'Вы имеете в виду Berill Palm Resort?'],
+        'full name'=>['Отель Berill Palm Resort?',$guess],
+        'other question'=>['Отель Берилл у моря?',$guess],
+        'no contact'=>[$hotel,null],
+        'unverified name'=>[$hotel,$guess,'hotel'],
+        'unverified name with prefix'=>['А отель Берилл?',$guess,'hotel'],
+        'unrelated question'=>[$hotel,$guess.' Считать на двоих?','hotel'],
+        'unsupported absence'=>[$hotel,'Берилл Пальм в списке нет. Нужен отдельный расчёт.','hotel'],
+        'uncertain identity'=>[$hotel,'Подскажите, это Berill Palm Resort или другой отель?'],
+        'verified first word only'=>[$hotel,$guess,'hotel',str_replace('Лазурный мыс','Berill Park Hotel',$offer)],
+    ] as $i=>$case){
+        [$input,$reply]=$case;
+        $correction=$case[2]??null;
         $pdo=preparedReplyFixture($channel);
         $now=ManagerGhostTriggerLatency::now();
         $meta=ManagerAutomaticDraftDispatch::stampWebhookMessage(['type'=>'message','_ghost_quiet_ms'=>0],$now-1,$now-2);
         $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
             ALTER TABLE conversation_sources ADD COLUMN channel VARCHAR(32);
             UPDATE conversations SET lead_stage_key='new' WHERE id=101;
-            UPDATE messages SET text=".$pdo->quote($offer)." WHERE id=1;
+            UPDATE messages SET text=".$pdo->quote($case[3]??$offer)." WHERE id=1;
             UPDATE messages SET text=".$pdo->quote($input).",metadata_json=".$pdo->quote(json_encode($meta,JSON_THROW_ON_ERROR))." WHERE id=2");
         $before=preparedReplySourceState($pdo);
         $job=ManagerAutomaticDraftService::request(101,2);
@@ -32,11 +47,16 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         ],static fn()=>null);
         $draft=ManagerAutomaticDraftService::suggestion(101,1,2)['draft']??null;
         $other=Manager3ConversationSnapshot::read(101,static fn():int=>1)['ghost_audit']['draft']??null;
-        preparedReplyCheck("Ghost links after text offers in both readers $channel $i",
-            $run===['state'=>'ready','calls'=>1,'fallback'=>(int)$correct]&&$draft===$other
-            &&($correct?preg_match('/ссылк.*курорт/iu',$draft??'')&&str_ends_with($draft,$reply)
-                &&!preg_match('~https?://|пришлю|отправлю~iu',$draft):$draft===$reply)
-            &&$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn()===($reply===null?'no_draft':($correct?'fallback':'sol'))
+        $matches=match($correction){
+            'links'=>preg_match('/ссылк.*курорт/iu',$draft??'')&&str_ends_with($draft,$reply)
+                &&!preg_match('~https?://|пришлю|отправлю~iu',$draft),
+            'hotel'=>preg_match('/полн\p{L}* назван|ссылк/iu',$draft??'')&&preg_match('/\?|пришлите|уточните|подскажите/iu',$draft)
+                &&!preg_match('~Berill|Palm|Resort|на двоих|https?://~iu',$draft),
+            null=>$draft===$reply,
+        };
+        preparedReplyCheck("Ghost text offer follow-up in both readers $channel $i",
+            $run===['state'=>'ready','calls'=>1,'fallback'=>(int)($correction!==null)]&&$draft===$other&&$matches
+            &&$pdo->query('SELECT result_kind FROM manager_ghost_modes')->fetchColumn()===($reply===null?'no_draft':($correction?'fallback':'sol'))
             &&$before===preparedReplySourceState($pdo));
     }
 
@@ -49,10 +69,22 @@ require_once dirname(__DIR__,2).'/services/Manager3ConversationSnapshot.php';
         'origin_posts'=>['status'=>'available','current'=>['entry_id'=>61,'version_id'=>62,'text'=>'Весенние туры',
             'unavailable'=>false,'text_truncated'=>false,'media_count'=>1,'media_unread'=>false]],
         'photo_evidence'=>[['kind'=>'origin_post','status'=>'attached','entry_id'=>61,'version_id'=>62,'image_index'=>1]]];
-    $adjust=static fn(array $c)=>ManagerGhostQuickReply::hotelLinks($c,4,preparedReplyProposal([
+    $adjust=static fn(array $c)=>ManagerGhostQuickReply::hotelFollowup($c,4,preparedReplyProposal([
         'next_action'=>'check_offer','draft'=>$dates,'checks'=>[],'evidence_message_ids'=>[4],
     ]),1);
     $fixed=$adjust($context);
+    $previous=$context;
+    $previous['messages'][2]['text']=$hotel;
+    $previous['origin_posts']['current']['text']='Berill Palm Resort';
+    $previous['messages'][0]=['id'=>1,'sender_type'=>'customer','text'=>'Нужен Berill Palm Resort.'];
+    $verifyName=static fn(array $c)=>ManagerGhostQuickReply::hotelFollowup($c,4,preparedReplyProposal([
+        'next_action'=>'check_offer','draft'=>$guess,'checks'=>[],'evidence_message_ids'=>[4],
+    ]),1);
+    preparedReplyCheck('a different trip and a publication cannot resolve a new short name',
+        str_contains($verifyName($previous)['draft']??'','полное название'));
+    $previous['messages'][0]['id']=2;
+    preparedReplyCheck('a full name from the current customer request prevents a repeat question',
+        $verifyName($previous)===null);
     preparedReplyCheck('Ghost links use the text pair only alongside the matching entry photo',
         ($fixed['evidence_message_ids']??[])===[3,4]&&str_contains($fixed['checks'][0]??'','проверенные ссылки')
         &&str_ends_with($fixed['draft'],$dates)&&ManagerAiDraftProposal::valid($fixed,[3=>true,4=>true]));

@@ -28,9 +28,9 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $check($empty['counts']['generated']===0&&$empty['counts']['shown_per_generated']===null
         &&$empty['counts']['accepted_per_shown']===null,'empty_ghost_events_has_no_invented_rates');
     // A changed prompt/schema also changes job IDs. Preserve the outgoing contract in the reader
-    // and add a frozen historical case before updating this #2320 canary.
+    // and add a frozen historical case before updating this canary.
     $check(ManagerPreparedReplyService::automaticJobId(9001,16000001)===
-        'a620d2af8afec83d4d4de375e46721e2c43fe55ef407121df371a4e6557c772a',
+        'a620d2af8afe80e1a8a76170454e403636cc3f47095759f122075f92377d4975',
         'ghost_contract_changed_preserve_previous_binding_before_updating_fixture');
     // Frozen automatic keys for this synthetic conversation, starting with #2201 and #2207.
     $job=static fn(int $i):string=>match($i){
@@ -45,6 +45,8 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
         17000005=>'a620d2af8afeb9773f6973f2c264e9992df99b3fd1ae47739369906f277788e2',
         17000006=>'a620d2af8afe643b33a2d154aceb6004f5a7c721b3bb190b257319f596a1edb9',
         17000007=>ManagerPreparedReplyService::automaticJobId(9001,17000004), // Retry of the untraced input.
+        17000008=>'a620d2af8afe638b393dea39a748d7ec6d5b8be6a244a86f88e99171c9b6e35e', // #2320 fast
+        17000009=>'a620d2af8afe2850243c0217f15396d4c3f344934a1db040ace67edc9905c43d', // #2320 default
         default=>ManagerPreparedReplyService::automaticJobId(9001,$i)};
     $versions=[];
     $prepare=static function(int $i,int $at,int $manager=2,bool $marked=true,int $cid=9001,array $patch=[],
@@ -659,6 +661,27 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     $both=$read('ready_last_hour_cursor')['by_lane']['ai'];
     $check($both['registered']===6&&$both['ready']===4&&$both[$timing]===$history[$timing],
         'ghost_earliest_historical_text_never_borrows_a_later_retry_clock');
+    // The same window contains two #2320 and two current jobs. A later greeting means
+    // latest_message_id alone cannot bind the prepared reply to the incoming message.
+    $inputId=17000007;
+    $beforeTiers=$read('sol_day_cursor')['by_requested_tier'];
+    foreach(['fast','default','fast','default'] as $tier){
+        $inbound($at,'PRIVATE_ROTATION');
+        $attempt('ai',$offset+100,null,$offset+3000,1);
+        $prepare($inputId,$at+3);
+        $keyForJob=$job($inputId);
+        $mode->execute([$keyForJob,$tier,$tier==='fast'?'priority':'default','sol',$tier==='fast'?'manager2':null]);
+        $pdo->prepare('UPDATE manager_ghost_trigger_latency SET saved_ms=? WHERE job_id=?')->execute([$ts+50,$keyForJob]);
+        $pdo->prepare('UPDATE manager_prepared_replies SET latest_message_id=? WHERE job_id=?')->execute([$inputId+100,$keyForJob]);
+    }
+    $rotated=$read('ready_last_hour_cursor')['by_lane']['ai'];
+    $check($rotated['registered']===$both['registered']+4&&$rotated['ready']===$both['ready']+4
+        &&$rotated[$timing]['measured']===$both[$timing]['measured']+4,'ghost_rotation_binds_previous_and_current_inputs');
+    $afterTiers=$read('sol_day_cursor')['by_requested_tier'];
+    foreach(['fast','default'] as $tier){
+        $check($afterTiers[$tier]['ready_seconds']['measured']===$beforeTiers[$tier]['ready_seconds']['measured']+2,
+            'ghost_rotation_preserves_measured_ready_time_'.$tier);
+    }
     // A separate hour spanning #2240. Move the original receipt, not the measured worker intervals.
     $traceReader=new MonthlyReplyQualityReadService($pdo,static fn()=>1798040000,static fn()=>$key);
     $traceArgs=['cursor'=>$descriptor['ready_last_hour_cursor']];
