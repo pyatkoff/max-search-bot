@@ -336,6 +336,7 @@ final class GhostEventsQualityReader
         $native=$this->immediateStamp($json);
         return 'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[0]').' END AS received_ms,'
             .'CASE WHEN '.$valid.' THEN '.$this->field($json,$key.'[1]').' END AS recorded_ms,'
+            ."CASE WHEN $native THEN 1 ELSE 0 END AS immediate_input,"
             ."CASE WHEN t.queue_lane='waiting' AND $native THEN CASE
                 WHEN $type='contact' THEN 'contact'
                 WHEN $type='message' AND $early THEN 'handoff_message'
@@ -385,10 +386,13 @@ final class GhostEventsQualityReader
         $join=$this->mysql?'FORCE INDEX (manager_ghost_trigger_window) STRAIGHT_JOIN':'CROSS JOIN';
         $q=($this->query)("SELECT t.incoming_message_id,t.trigger_source,t.trigger_attempt_ms,t.queue_lane,t.stop_stage,
                 t.job_id,t.has_draft,t.saved_ms,t.ready_ms,t.worker_enter_ms,t.claimed_ms,t.sol_request_ms,
+                t.job_lookup_started_ms,t.job_lookup_finished_ms,g.decided_ms,m.fallback_attempted,m.ttfb_ms,m.total_ms,
                 g.result_kind,g.requested_tier,c.id AS cid,$clock AS recorded,
                 r.prepared_at,".$this->actionProjection().",".$this->webhookProjection()."
             FROM manager_ghost_trigger_latency t $join messages s ON s.id=t.incoming_message_id
             LEFT JOIN manager_ghost_modes g ON g.job_id=t.job_id
+            LEFT JOIN manager_ghost_sol_metrics m ON g.result_kind='failed' AND m.job_id=t.job_id
+                AND m.request_started_ms=t.sol_request_ms
             LEFT JOIN manager_prepared_replies r ON t.has_draft=0 AND r.job_id=t.job_id AND r.conversation_id=s.conversation_id
                 AND r.project_key='anytour' AND r.status='ready' AND r.purpose='background' AND r.ghost_id IS NULL
             JOIN conversations c ON c.id=s.conversation_id AND c.channel=s.channel
@@ -413,7 +417,7 @@ final class GhostEventsQualityReader
         }
         $q->closeCursor();
         $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],
-            'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[]]);
+            'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[],'failed_by_trace'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
         // A rollout can leave several valid keys for one input. Text may commit before its trace.
         $selected=[];
@@ -488,6 +492,9 @@ final class GhostEventsQualityReader
                 $bucket=&$lanes[$lane]['failed_by_stage_and_tier'][$stage];
                 $bucket[$tier]=($bucket[$tier]??0)+1;
                 unset($bucket);
+                if(in_array($stage,['deadline_before_request','deadline_after_request','provider_unavailable'],true)){
+                    self::countFailure($lanes[$lane]['failed_by_trace'],$stage,$event,$claim,$period['t']*1000);
+                }
             }
             if($reason==='no_draft'){
                 $valid=(int)$claim['trigger_attempt_ms']>=max((int)$event['trigger_attempt_ms'],(int)$event['recorded']*1000)
@@ -516,8 +523,58 @@ final class GhostEventsQualityReader
             'unit'=>'unique_registered_customer_input','by_lane'=>$lanes,
             'dispatch_scope'=>'Save to first event for all registered inputs, including no draft. Slow subset uses measured save to ready over 5s. Waiting paths split attempts before #2194 from native receipts after sync. Handoff means input stamped in AI. Contact identifies the input type only. Rollout and missing evidence remain unverified.',
             'slow_scope'=>'Saved to ready over 5s. Complete traces use first event and the attempt that prepared the text. Request to ready includes fallback and saving. Stage percentiles are independent.',
+            'failure_scope'=>'Confirmed deadline stages and provider_unavailable only. Source and #2240 sync period use the claimed attempt. Before request, first stamp at or past 3500 ms from receipt. After request, age at Sol request plus reported transfer ms. Fallback records the path only. No TTFB means no recorded first byte.',
             'coverage'=>'Text inputs with recorded event lanes in this window. Original routing only. Excludes untracked inputs. Reasons can include unfinished work. Readiness is independent of display.',
             'has_more'=>false,'next_cursor'=>null];
+    }
+
+    private static function countFailure(array &$counts,string $stage,array $event,array $claim,int $until): void
+    {
+        // APP sync #2240, run 51366470130. Include both boundary seconds in the uncertain interval.
+        // Attempt time alone cannot identify the worker binary.
+        $attempt=(int)$claim['trigger_attempt_ms'];
+        $era=$attempt<1798039555000?'before_2240':($attempt<1798039663000?'sync_2240':'after_2240');
+        $bucket=&$counts[$stage][$claim['trigger_source']][$era];
+        $before=$stage==='deadline_before_request';
+        [$phase,$path]=self::failureTrace($event,$claim,$before,$until)??['unverified','unverified'];
+        if(!$before)$bucket=&$bucket[$phase];
+        $key=$before?$phase:$path;
+        $bucket[$key]=($bucket[$key]??0)+1;
+    }
+
+    /** The first observed threshold crossing does not identify a lock, a slow query or a provider fault. */
+    private static function failureTrace(array $event,array $claim,bool $before,int $until): ?array
+    {
+        $received=(int)$event['received_ms'];$recorded=(int)$event['recorded_ms'];
+        if(!$event['immediate_input']||$received<=0||$recorded-$received>120000
+            ||intdiv($recorded,1000)!==(int)$event['recorded']||$claim['ready_ms']!==null||$claim['has_draft']!==null)return null;
+        $marks=['recorded'=>$recorded,'saved'=>$event['saved_ms'],'first_event'=>$event['trigger_attempt_ms'],
+            'attempt'=>$claim['trigger_attempt_ms'],'worker'=>$claim['worker_enter_ms']];
+        if($claim['trigger_source']==='event'){
+            $marks+=['lookup_start'=>$claim['job_lookup_started_ms'],'lookup_end'=>$claim['job_lookup_finished_ms']];
+        }
+        $marks+=['claim'=>$claim['claimed_ms'],'decision'=>$claim['decided_ms']];
+        $last=$received;$phase=null;
+        foreach($marks as $name=>$stamp){
+            $lastStamp=(int)$stamp;
+            if($lastStamp<$last||$lastStamp>=$until)return null;
+            if($lastStamp-$received>=3500)$phase??=$name;
+            $last=$lastStamp;
+        }
+        if($before)return [$phase??'after_decision',null];
+
+        // The join binds one exact request on this job. Never substitute metrics of a retry or a ready text.
+        $request=(int)$claim['sol_request_ms'];
+        $fallback=$claim['fallback_attempted'];$ttfb=$claim['ttfb_ms'];$total=$claim['total_ms'];
+        if(!in_array($claim['requested_tier'],['fast','default'],true)||$request<$last||$request>=$until
+            ||!in_array($fallback,[0,1,'0','1'],true)
+            ||($ttfb!==null&&(!ctype_digit((string)$ttfb)||$total===null||(int)$ttfb>(int)$total)))return null;
+        $path=((int)$fallback?'fallback':'primary').($ttfb===null?'_no_ttfb':'_ttfb');
+        // A matched path flag can survive an unavailable transfer measurement.
+        if($total===null)return ['unverified',$path];
+        if(!ctype_digit((string)$total)||(int)$total>=$until-$request)return null;
+        $age=$request-$received+(int)$total;
+        return [$age<3500?'lt_3500':($age<6000?'3500_to_5999':'ge_6000'),$path];
     }
 
     // Keep the original event clock even after a retry. Only the successful attempt owns the remaining stamps.

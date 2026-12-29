@@ -17,7 +17,9 @@ final class ManagerAutomaticDraftService
     public const UNTIL_NEXT_INPUT = '9999-12-31 23:59:59';
     // Admission and foreground work leave time for persistence and the authorized read.
     private const MODEL_BUDGET_MS = 3500;
-    private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,600,600,600];
+    // Keep checking through the last 600 ms. Sleeping straight to expiry forfeits
+    // an available slot even though a live Standard request could still finish.
+    private const SLOT_RETRY_MS = [150,150,150,250,300,400,500,300,300,300,300,300,300];
 
     /** Use the owner and canonical preparation snapshot, never a webhook or browser supplied role. */
     public static function request(int $conversationId, int $expectedTouristId = 0): ?string
@@ -159,12 +161,16 @@ final class ManagerAutomaticDraftService
                 $quick=$candidate['proposal']??$candidate['after_empty']??null;
                 $holding=$valid&&$gate['immediate']&&self::holdingReply($proposal,$candidate);
                 if($holding)$valid=false;
+                $transportError=in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
                 if($quick===null&&$gate['immediate']&&!$valid&&!$images&&empty($context['history_incomplete'])){
+                    // A verified adult count can support one clarification on technical failure.
+                    // Never infer an offer decision from a timeout, refusal or malformed response.
+                    $technicalFailure=$fast&&($transportError||($calls===0&&$expired()));
                     try{
-                        $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'],safetyOnly:true);
+                        $quick=ManagerGhostQuickReply::afterEmptyCheck($context,$gate['message'],
+                            safetyOnly:true,allowChildQuestion:$technicalFailure);
                     }catch(Throwable $ignored){/* Optional advice cannot prevent the backup. */}
                 }
-                $transportError=in_array($result['_error']??null,['provider_timeout','provider_unavailable'],true);
                 if(!$valid&&!$expired()&&!($quick!==null&&($transportError||$holding))){
                     // A more recent input needs its own job, never another inference for stale work.
                     if(!ManagerPreparedReplyService::automaticCurrent($jobId)){
@@ -443,7 +449,7 @@ final class ManagerAutomaticDraftService
             'manager_promises'=>[]];
     }
 
-    /** Release the conversation lease promptly when a newer customer input owns the draft.
+    /** Free the slot once the chat closes, a human replies or newer input owns the draft.
      * The indexed probe is optional. The final snapshot check remains authoritative. */
     private static function watchInput(int $cid,int $input,bool &$superseded): Closure
     {
@@ -457,10 +463,14 @@ final class ManagerAutomaticDraftService
                 if($query===null){
                     $pdo=ConversationDb::connection();
                     $customer=ManagerPreparationEligibility::customerSql('m',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME));
-                    $query=$pdo->prepare("SELECT 1 FROM messages m WHERE m.conversation_id=? AND m.id>? AND $customer LIMIT 1");
+                    $query=$pdo->prepare("SELECT 1 FROM conversations c
+                        WHERE c.id=? AND c.project_key='anytour' AND c.is_test=0 AND c.closed_at IS NULL
+                            AND c.status IN ('manager','waiting_manager','ai')
+                            AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.id>?
+                                AND (($customer) OR (m.direction='outbound' AND m.sender_type='manager')))");
                 }
                 $query->execute([$cid,$input]);
-                $superseded=$query->fetchColumn()!==false;
+                $superseded=$query->fetchColumn()===false;
                 $query->closeCursor();
             }catch(Throwable $ignored){
                 $next=PHP_INT_MAX;

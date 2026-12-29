@@ -49,10 +49,11 @@ function preparedReplyGhostHandoffRace(): void
             preparedReplyCheck('only proven receipts preserve unclaimed automatic work in the queue '.$point,
                 in_array($job,array_column($jobs,'job_id'),true)===($point==='pending'));
         }
-        $prepare=static fn()=>ManagerAutomaticDraftService::run($job,true,static function()use($point,$receipt):array{
+        $prepare=static fn()=>ManagerAutomaticDraftService::run($job,true,static function(...$args)use($point,$receipt):array{
             if($point==='during')$receipt();
+            if(end($args)())return ['_error'=>'provider_timeout'];
             return ['next_action'=>'clarify','draft'=>'Откуда вылет?'];
-        });
+        },static fn()=>null);
         if(!$pending)$run=$prepare();
         if(!$pending&&$point!=='during')$receipt();
         $pdo->guard=false;

@@ -126,6 +126,8 @@ require_once dirname(__DIR__,2).'/services/MissingFieldQuestionService.php';
         && $ordinary['stored']['draft']===$recap && $ordinary['links']===1);
 
     $context = $offer['context'];
+    preparedReplyCheck('a technical failure cannot replace a missing offer decision with a price recap',
+        ManagerGhostQuickReply::afterEmptyCheck($context,14,safetyOnly:true,allowChildQuestion:true)===null);
     foreach (['unavailable'=>true,'text_truncated'=>true,'version_id'=>null] as $key=>$value) {
         $invalid = $context;
         $invalid['origin_posts']['current'][$key] = $value;

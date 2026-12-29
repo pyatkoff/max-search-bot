@@ -26,7 +26,8 @@ final class ManagerGhostQuickReply
     }
 
     /** A verified turn can still support advice independent of the missing company or offer facts. */
-    public static function afterEmptyCheck(array $context,int $inputId,bool $safetyOnly=false,int $imageCount=0): ?array
+    public static function afterEmptyCheck(array $context,int $inputId,bool $safetyOnly=false,int $imageCount=0,
+        bool $allowChildQuestion=false): ?array
     {
         $rows=$context['messages'];
         $last=array_pop($rows);
@@ -38,6 +39,7 @@ final class ManagerGhostQuickReply
         $ids=[$inputId];
         $draft=null;
         $check=null;
+        $action='check_offer';
         // Never follow, repeat or authenticate a link. A short "is this you?"
         // must immediately follow the customer's own masked contact.
         $question=str_contains($last['text'],'?');
@@ -63,13 +65,14 @@ final class ManagerGhostQuickReply
             if(!$quote)return null;
             [$draft,$ids]=$quote;
             $check='Сверить даты, перелёт и итоговую стоимость на выбранное число ночей.';
-        }elseif(!$safetyOnly&&self::missingChildren($context,$rows,trim($last['text']))){
+        }elseif((!$safetyOnly||$allowChildQuestion)&&self::missingChildren($context,$rows,trim($last['text']))){
+            if($safetyOnly)$action='clarify';
             $ids=[$previous['id'],$inputId];
             $draft='С вами поедут дети? Если да, сколько лет будет каждому на дату поездки?';
             $check='Сверить полный состав перед расчётом.';
         }
         if($draft===null)return null;
-        $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>'check_offer',
+        $proposal=['ok'=>true,'should_draft'=>true,'draft'=>$draft,'next_action'=>$action,
             'reason'=>'Дополнительная подсказка без подтверждения непроверенных сведений.','checks'=>[$check],
             'evidence_message_ids'=>$ids,'history_incomplete'=>$context['history_incomplete'],'manager_promises'=>[]];
         return ManagerAiDraftProposal::valid($proposal,array_fill_keys(array_column($context['messages'],'id'),true))?$proposal:null;
