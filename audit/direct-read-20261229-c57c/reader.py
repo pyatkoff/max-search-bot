@@ -1,4 +1,4 @@
-"""Read Campaigns.get on the Direct host. The runner supplies a private project selector."""
+"""Read only integration capabilities and the public application identifier."""
 import json
 import logging
 import os
@@ -10,13 +10,6 @@ import urllib.error
 import urllib.request
 
 ROOT = Path('/var/www/anytoour/data/www/d.anytoour.ru')
-BASE = 'https://api.direct.yandex.com/json/'
-SERVICES = {'clients': 'v5/clients', 'agencyclients': 'v5/agencyclients', 'campaigns': 'v501/campaigns'}
-FIELDS = ['Id', 'Name', 'Status', 'State']
-LIMIT = 1000
-MAX_BYTES = 6 * 1024 * 1024
-
-
 class Stop(Exception):
     """Only fixed local error codes may cross this boundary."""
 
@@ -68,198 +61,36 @@ def load_local_config(output):
     token = conf('YANDEX_OAUTH_TOKEN')
     if not isinstance(token, str) or not re.fullmatch(r'[!-~]+', token):
         raise Stop('LOCAL_TOKEN_MISSING_OR_INVALID')
-    return token
-
-
-def page(opener, output, token, service, params, login=None):
-    if (service == 'campaigns') != bool(login):
-        raise Stop('INVALID_CONTEXT')
-    headers = {'Accept': 'application/json', 'Accept-Language': 'ru',
-               'Content-Type': 'application/json; charset=utf-8', 'Authorization': 'Bearer ' + token}
-    if login:
-        if not re.fullmatch(r'[!-~]{1,255}', login):
-            raise Stop('INVALID_API_LOGIN')
-        headers['Client-Login'] = login
-    data = json.dumps({'method': 'get', 'params': params}).encode('ascii')
-    request = urllib.request.Request(BASE + SERVICES[service], data=data, headers=headers, method='POST')
-    trace = {'service': service, 'client_login': login}
-    output['requests'].append(trace)
-    try:
-        try:
-            response = opener.open(request, timeout=20)
-        except urllib.error.HTTPError as error:
-            response = error
-        with response:
-            status = trace['http_status'] = response.getcode()
-            if 300 <= status < 400:
-                raise Stop('REDIRECT_REJECTED')
-            raw = response.read(MAX_BYTES + 1)
-            request_id = trace['request_id'] = response.headers.get('RequestId')
-    except OSError:
-        raise Stop('HTTPS_READ_FAILED') from None
-    if len(raw) > MAX_BYTES:
-        raise Stop('RESPONSE_TOO_LARGE')
-    try:
-        body = json.loads(raw)
-    except ValueError:
-        raise Stop('NON_JSON_RESPONSE') from None
-    if not isinstance(body, dict):
-        raise Stop('INVALID_RESPONSE_SHAPE')
-    if 'error' in body:
-        error = body['error']
-        if not isinstance(error, dict) or type(error.get('error_code')) not in (str, int):
-            raise Stop('INVALID_ERROR_SHAPE')
-        fields = {key: error.get(key) for key in ('error_code', 'error_string', 'error_detail')}
-        fields['request_id'] = error.get('request_id') or request_id
-        if any(value is not None and type(value) not in (int, str) for value in fields.values()):
-            raise Stop('INVALID_ERROR_SHAPE')
-        trace['error'] = fields
-        return None
-    if status != 200:
-        raise Stop('HTTP_REQUEST_REJECTED')
-    if not isinstance(body.get('result'), dict):
-        raise Stop('INVALID_RESPONSE_SHAPE')
-    return body['result']
-
-
-def pages(opener, output, token, service, login=None):
-    campaign = service == 'campaigns'
-    bucket = 'Campaigns' if campaign else 'Clients'
-    params = {'FieldNames': ['ClientId', 'Login', 'ClientInfo', 'Type', 'Archived', 'Representatives'],
-              'OrganizationFieldNames': ['Name']}
-    if campaign:
-        params = {'FieldNames': FIELDS, 'TextCampaignFieldNames': ['CounterIds'],
-                  'UnifiedCampaignFieldNames': ['CounterIds']}
-    items, seen, offset = [], set(), 0
-    if service != 'clients':
-        params['SelectionCriteria'] = {}
-    while True:
-        if service != 'clients':
-            params['Page'] = {'Limit': LIMIT, 'Offset': offset}
-        result = page(opener, output, token, service, params, login)
-        if result is None:
-            return None
-        rows = result.get(bucket)
-        if not isinstance(rows, list) or len(rows) > LIMIT:
-            raise Stop('INVALID_PAGE')
-        output['requests'][-1]['rows'] = len(rows)
-        for row in rows:
-            if not isinstance(row, dict):
-                raise Stop('INVALID_ROW')
-            key = row.get('Id' if campaign else 'ClientId')
-            if type(key) is not int or key <= 0 or key in seen:
-                raise Stop('INVALID_OR_DUPLICATE_ID')
-            seen.add(key)
-            if campaign and any(not isinstance(row.get(k), str) for k in FIELDS[1:]):
-                raise Stop('INVALID_CAMPAIGN')
-            if not campaign and (not row.get('Login') or not isinstance(row['Login'], str)):
-                raise Stop('INVALID_ACCOUNT')
-            items.append(row)
-        if 'LimitedBy' not in result:
-            return items
-        new = result['LimitedBy']
-        if service == 'clients' or type(new) is not int or new <= offset or not rows:
-            raise Stop('INVALID_PAGINATION')
-        offset = new
-
-
-def account(row, pattern):
-    item = {key: row.get(key) for key in ('Login', 'ClientId', 'ClientInfo', 'Type', 'Archived')}
-    item['organization'] = (row.get('Organization') or {}).get('Name')
-    reps = row.get('Representatives') or []
-    item['chief'] = next((r.get('Login') for r in reps if r.get('Role') == 'CHIEF'), None)
-    item['project_label'] = any(pattern.search(v or '') for v in
-                                (item['Login'], item['ClientInfo'], item['organization'], item['chief']))
-    item['matching_aliases'] = [r['Login'] for r in reps if pattern.search(r.get('Login') or '')]
-    return item
-
-
-def counters(row):
-    for key in ['TextCampaign', 'UnifiedCampaign']:
-        ids = (row.get(key) or {}).get('CounterIds') or {}
-        if isinstance(ids, dict):
-            ids = ids.get('Items') or []
-        if isinstance(ids, list):
-            yield from ids
-
-
-def collect(output, token, selector):
-    prefix, number, counter = selector.split(':')
-    mask = ''.join('[' + a + b + ']' for a, b in zip(prefix, 'мах')) if prefix == 'max' else prefix
-    pattern = re.compile(r'(?<![a-zа-яё0-9])' + mask + r'[\s._/-]*' + number + r'(?![0-9])', re.I)
-    opener = urllib.request.build_opener(NoRedirect())
-    own = pages(opener, output, token, 'clients')
-    if own is None:
-        output['status'] = 'profile_error'
-        return
-    if len(own) != 1:
-        raise Stop('UNEXPECTED_PROFILE_COUNT')
-    profile = output['profile'] = account(own[0], pattern)
-    clients = pages(opener, output, token, 'agencyclients')
-    output['agency_listed'] = clients is not None
-    accounts = [account(row, pattern) for row in (clients or [])]
-    if profile['Type'] in ('CLIENT', 'SUBCLIENT'):
-        accounts.insert(0, profile)
-    output['accounts'] = accounts
-    targets = [a for a in accounts if a['project_label'] or a['matching_aliases']]
-    if not targets:
-        if len(accounts) > 40:
-            output['status'] = 'no_label_large_list'
-            return
-        targets = accounts
-    output['checks'] = []
-    for item in targets:
-        login = item['Login']
-        check = {'login': login, 'status': 'pending'}
-        output['checks'].append(check)
-        rows = pages(opener, output, token, 'campaigns', login)
-        if rows is None:
-            check['status'] = 'yandex_error'
-            continue
-        by_name = {r['Id'] for r in rows if pattern.search(r['Name'])}
-        by_counter = {r['Id'] for r in rows if counter in map(str, counters(r))}
-        check.update(status='ok', count=len(rows), name_matches=sorted(by_name),
-                     counter_matches=sorted(by_counter),
-                     campaigns=[{k: row[k] for k in FIELDS} for row in rows
-                                if item['project_label'] or row['Id'] in by_name | by_counter])
-    output['status'] = 'complete'
-
-
-def timeout(*_):
-    raise Stop('TIME_BUDGET')
-
-
-def main():
-    logging.disable(logging.CRITICAL)
-    output = {'selector': None, 'requests': [], 'installed_sha': None}
-    token = None
-    signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(150)
-    try:
-        selector = globals().get('SELECTOR')
-        if not isinstance(selector, str) or not re.fullmatch(r'[a-z]{2,12}:\d{1,5}:\d{1,12}', selector):
-            raise Stop('INVALID_SCOPE')
-        output['selector'] = selector
-        token = load_local_config(output)
-        collect(output, token, selector)
-    except Stop as error:
-        output.update(status='local_error', error=str(error))
-    except Exception:
-        output.update(status='local_error', error='LOCAL_READER_FAILED')
-    finally:
-        signal.alarm(0)
-    # Sanitize decoded strings before JSON encoding, including echoed error text.
-    def clean(value):
-        if isinstance(value, str) and token:
-            return value.replace(token, '[REDACTED]')
-        if isinstance(value, dict):
-            return {key: clean(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [clean(item) for item in value]
-        return value
-
-    print(json.dumps(clean(output), ensure_ascii=True, allow_nan=False, separators=(',', ':')))
+    cid = conf('YANDEX_CLIENT_ID') or ''
+    secret_names = ('YANDEX_CLIENT_SECRET', 'YANDEX_OAUTH_CLIENT_SECRET', 'YANDEX_APP_SECRET')
+    safe_id = (isinstance(cid, str) and re.fullmatch('[a-fA-F0-9]{32}', cid)
+               and cid != token and all(cid != conf(n) for n in secret_names))
+    output['public_id'] = cid if safe_id else None
+    output['app_id_configured'] = bool(cid)
+    output['app_secret_configured'] = any(bool(conf(n)) for n in secret_names)
+    output['other_direct_profiles'] = sum(1 for name in set(cfg) | set(os.environ)
+        if name != 'YANDEX_OAUTH_TOKEN' and
+        re.fullmatch(r'(?:YANDEX|DIRECT|YA_DIRECT)_[A-Z0-9_]*TOKEN[A-Z0-9_]*', name)
+        and bool(conf(name)))
+    output['oauth_callback_configured'] = any(bool(conf(n)) for n in
+        ('YANDEX_REDIRECT_URI', 'YANDEX_OAUTH_REDIRECT_URI', 'YANDEX_OAUTH_CALLBACK_URL'))
+    output['has_server_auth_helpers'] = any(
+        p.is_file() for p in (ROOT / 'tools').glob('*oauth*'))
+    home = Path.home()
+    output['private_config_possible'] = (home.is_absolute() and home.is_dir()
+        and home.resolve() == home and home.stat().st_uid == os.geteuid()
+        and home != ROOT and not str(home).startswith(str(ROOT)+'/')
+        and not '/www/' in str(home) and os.access(home, os.W_OK))
+    output['status'] = 'observed'
 
 
 if __name__ == '__main__':
-    main()
+    logging.disable(logging.CRITICAL)
+    output = {}
+    try:
+        load_local_config(output)
+    except Stop as exc:
+        output = {'status': str(exc)}
+    except Exception:
+        output = {'status': 'METADATA_UNAVAILABLE'}
+    print(json.dumps(output))

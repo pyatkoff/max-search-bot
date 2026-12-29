@@ -1,4 +1,4 @@
-name: Check Direct accounts and campaign access once
+name: Check support for an additional Direct authorization
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == 'c929f93f0dcb447b83f2c787393a3985398938a6' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '55da72fc919afe7e670e087947d6b12d69f85cec' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -28,18 +28,14 @@ jobs:
           path: ${{ runner.temp }}/session.pub
           retention-days: 1
           if-no-files-found: error
-      - name: Wait for authenticated ciphertext on this branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py wait
       - name: Stream pinned reader over SSH and seal response
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '47ca7c60ada1f0c41b003f330e71e39d6fcc5f06d261ea780b9a799837fa1501'
-          OWNER_PUBLIC: '8cc4c82410fbb2f1e9d6a5bec4b8dee2b048f2fe8b386b49161dd678dbed4f66'
+          READER_SHA256: '42d2351038f2a458e6e634371d408af5b06e944d0b8f854bb7a7c1fb03ac945c'
+          OWNER_PUBLIC: '973aab645fdfdb98a981d450f3bf7540a02c098493f803cd17d508d4e4d9ff1b'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
