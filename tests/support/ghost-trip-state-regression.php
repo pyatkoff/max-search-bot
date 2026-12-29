@@ -38,7 +38,26 @@ declare(strict_types=1);
         preparedReplyCheck('a reply anchor cannot cross another speaker, entry or callback',
             !isset($split['ghost_trip_state']['customer_turn']));
     }
-    $pdo->mutate("UPDATE messages SET id=1 WHERE id=8");
+    $notice=['system','Служебное уведомление'];
+    $pdo->mutate("UPDATE messages SET id=6 WHERE id=8");
+    $separate=$wire([$turns[0],$notice,$turns[1],$turns[2],['customer','Сдвинем на неделю.']]);
+    preparedReplyCheck('a system notice starts an independent customer turn without consent or a greeting',
+        ($separate['ghost_trip_state']['customer_turn']??null)===['from'=>8]
+        &&$separate['messages'][1]['sender_type']==='system'
+        &&end($separate['messages'])['id']===10);
+    $pdo->mutate("UPDATE messages SET id=8 WHERE id=6");
+    $single=$wire([$turns[0],$notice,$turns[1]]);
+    preparedReplyCheck('one customer message after a system notice retains the direct-answer guidance',
+        ($single['ghost_trip_state']['customer_turn']??null)===['from'=>10]);
+    $pdo->mutate("UPDATE messages SET id=7 WHERE id=8");
+    foreach([[['customer','/start'],$notice],[$notice,['customer','/start']]] as $entry){
+        $reset=$wire([$turns[0],...$entry,$turns[1]]);
+        preparedReplyCheck('system notice does not bring back a manager across a new entry',
+            !isset($reset['ghost_trip_state']['customer_turn']));
+    }
+    $pdo->mutate("UPDATE messages SET id=1 WHERE id=7");
+    preparedReplyCheck('a system notice does not authenticate a projected manager',
+        !isset($wire([$turns[0],$notice,$turns[1]])['ghost_trip_state']['customer_turn']));
     preparedReplyCheck('a projected speaker alone cannot establish the previous outbound',
         !isset($wire($turns)['ghost_trip_state']['customer_turn']));
     preparedReplyCheck('Ghost keeps a named country click through subsequent party steps without claiming acceptance',
@@ -135,6 +154,8 @@ declare(strict_types=1);
     preparedReplyCheck('immediate Sol links the question to the card and keeps the response focused',
         ($state['customer_turn']??null)===['from'=>4,'after_manager'=>3]
         &&str_contains($seen['instructions'],'customer_turn')
+        &&str_contains($seen['instructions'],'по тому же запросу')
+        &&str_contains($seen['instructions'],'не переноси прежнее предложение')
         &&str_contains($seen['instructions'],'один решающий вопрос')
         &&str_contains($seen['instructions'],'на кого была указана сумма')
         &&str_contains($seen['instructions'],'сверка исходного предложения')
@@ -176,6 +197,10 @@ declare(strict_types=1);
     $truncated['context']['history_incomplete']=true;
     preparedReplyCheck('a fragment of a correction cannot anchor a customer turn',
         !isset($project($truncated)['customer_turn']));
+    $notice=$base;
+    $notice['context']['messages'][1]['sender_type']='system';
+    preparedReplyCheck('a system label does not consume the first manager reply in a complete history',
+        ($project($notice)['customer_turn']??null)===['from'=>4,'first_manager_reply'=>true]);
     $size=static fn(array $p):int=>strlen(json_encode(ManagerDraftClient::automaticBody(
         $p['instructions'],$p['context'],[],true),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
     $near=$base;
