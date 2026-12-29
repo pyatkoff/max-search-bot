@@ -24,8 +24,14 @@ final class GhostEventsQualityReader
     private const MODES_FROM=1797788478;
     private const READY='qh.prepared.ghost_events.ready_since2187';
     private const READY_FROM=1797767240; // #2187, 2026-12-20 11:47:20 UTC
-    // Historical reads only. #2201 and #2207 used the same automatic contract before the prompt changed.
-    private const CONTRACT_2201_2207='2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9';
+    // Historical reads only, newest first. Prompt changes rotate the automatic job key.
+    // Keep the outgoing contract while its jobs are in the reporting window.
+    private const HISTORICAL_CONTRACTS=[
+        '474c6906ef4059ccb80e645ed19dd3d2f95736fc678804a3f99f4c52c12243b3', // #2251 through #2318
+        '60e6057ebc0d19ecebd6bea3bab339d35393a5a12fc1224f15bdb4ab7f94c977', // #2243
+        '94ec80c963248e7b8fedbe035bf32953c305c27ff73d21d9c106d3ab0498c77e', // #2206, including #2226
+        '2cbd19159f37c2aa7d9a804e56e49433ea85aa8f53bf22ae9481f9be93ae0cb9', // #2201 and #2207
+    ];
     private const ACTIONS=['no_contact','check_offer','prepare_selection','clarify','answer_question'];
     private const STOPS=['input_unavailable','quiet_window_limit','job_lookup_failed','job_unavailable',
         'claim_not_acquired','generation_lock_busy','model_slot_busy','quiet_window_open'];
@@ -299,10 +305,13 @@ final class GhostEventsQualityReader
         return $counts;
     }
 
-    private static function previousJob(int $cid,int $input): string
+    private static function automaticJobs(int $cid,int $input): array
     {
         $prefix=ManagerPreparedReplyService::AUTOMATIC_JOB_PREFIX;
-        return $prefix.substr(hash('sha256',serialize([$cid,$input,self::CONTRACT_2201_2207])),strlen($prefix));
+        $ids=[ManagerPreparedReplyService::automaticJobId($cid,$input)];
+        foreach(self::HISTORICAL_CONTRACTS as $contract)
+            $ids[]=$prefix.substr(hash('sha256',serialize([$cid,$input,$contract])),strlen($prefix));
+        return array_unique($ids);
     }
 
     private function immediateStamp(string $json): string
@@ -395,9 +404,10 @@ final class GhostEventsQualityReader
         $inputs=[];$n=0;
         while($row=$q->fetch(PDO::FETCH_ASSOC)){
             if(++$n>$this->limit)throw new DialogueReviewReadException('source_limit');
-            $id=ManagerPreparedReplyService::automaticJobId((int)$row['cid'],(int)$row['incoming_message_id']);
+            $id=(int)$row['incoming_message_id'];
+            $inputs[$id]['candidates']??=self::automaticJobs((int)$row['cid'],$id);
             if($row['trigger_source']==='event')$inputs[$id]['event']??=$row;
-            if($row['job_id']===$id||($row['job_id']!==null&&$row['job_id']===self::previousJob((int)$row['cid'],(int)$row['incoming_message_id'])))
+            if(in_array($row['job_id'],$inputs[$id]['candidates'],true))
                 $inputs[$id]['claims'][$row['job_id']]=$row;
             if(in_array($row['stop_stage'],self::STOPS,true))$inputs[$id]['stop']=$row['stop_stage'];
         }
@@ -405,20 +415,16 @@ final class GhostEventsQualityReader
         $lanes=array_fill_keys(['mine','waiting','ai'],['registered'=>0,'ready'=>0,'without_verified_draft_by_reason'=>[],
             'no_draft_by_action'=>[],'failed_by_stage_and_tier'=>[]]);
         $inputs=array_filter($inputs,static fn($input)=>isset($lanes[$input['event']['queue_lane']??'']));
-        // A rollout can leave two valid job keys for one input. Either may commit before its trace.
-        $selected=$previous=[];
-        foreach($inputs as $id=>$input){
-            $event=$input['event'];
-            $selected[]=$id;
-            $selected[]=$previous[$id]=self::previousJob((int)$event['cid'],(int)$event['incoming_message_id']);
-        }
+        // A rollout can leave several valid keys for one input. Text may commit before its trace.
+        $selected=[];
+        foreach($inputs as $input)foreach($input['candidates'] as $candidate)$selected[]=$candidate;
         $jobs=$inputs?$this->generated($period,true,$selected):[];
         $samples=$webhook=$slow=$dispatch=$late=$paths=$latePaths=[];
-        foreach($inputs as $key=>$input){
+        foreach($inputs as $input){
             $event=$input['event'];$lane=$event['queue_lane'];++$lanes[$lane]['registered'];
             $claims=$input['claims']??[];
             $id=null;
-            foreach([$key,$previous[$key]] as $candidate){
+            foreach($input['candidates'] as $candidate){
                 if(!isset($jobs[$candidate])||$jobs[$candidate]['cid']!==(int)$event['cid']
                     ||$jobs[$candidate]['at']<gmdate('Y-m-d H:i:s',(int)$event['recorded']))continue;
                 // Prefer the first verified text. Current key breaks same-second ties.
@@ -649,8 +655,7 @@ final class GhostEventsQualityReader
             $input=(int)$row['incoming_message_id'];
             $saved=(int)$row['saved_ms'];$ready=(int)$row['ready_ms'];
             if($input>0&&$saved>0&&$ready>=$saved&&($input===(int)$row['latest_message_id']
-                ||$id===ManagerPreparedReplyService::automaticJobId((int)$row['conversation_id'],$input)
-                ||$id===self::previousJob((int)$row['conversation_id'],$input))){
+                ||in_array($id,self::automaticJobs((int)$row['conversation_id'],$input),true))){
                 $jobs[$id]['saved_ms']=$saved;
                 $jobs[$id]['duration_ms']=$ready-$saved;
                 $trigger=(int)$row['trigger_attempt_ms'];$worker=(int)$row['worker_enter_ms'];$request=(int)$row['sol_request_ms'];
