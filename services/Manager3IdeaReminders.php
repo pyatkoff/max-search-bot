@@ -160,6 +160,23 @@ final class Manager3IdeaReminders
      * personal seasonal reminders, draft or contact shortcuts. */
     public static function team(PDO $pdo,int $actor,array $rows,array $work,int $now,?array &$estimates=null): array
     {
+        return self::teamInputs($pdo,$actor,$rows,$work,$now,$estimates);
+    }
+
+    /** Same verified price and checkout evidence as the supervisor projection.
+     * Only return private inputs, never a list of reminders to the worker. */
+    public static function forecastPackages(PDO $pdo,array $rows,array $work,int $now): array
+    {
+        $packages=[];
+        $checks=self::teamInputs($pdo,null,$rows,$work,$now,$packages);
+        foreach ($checks as $id=>$row) {
+            if (isset($row['package'])) $packages[$id]=$row['package'];
+        }
+        return $packages;
+    }
+
+    private static function teamInputs(PDO $pdo,?int $actor,array $rows,array $work,int $now,?array &$estimates): array
+    {
         $eligible=[];
         foreach ($rows as $row) {
             $id=(int)$row['id'];
@@ -170,7 +187,9 @@ final class Manager3IdeaReminders
                 && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
         }
         $out=[];
-        foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,$estimates!==null) as $id=>$contact) {
+        $offers=$actor===null ? Manager3IdeaOutreach::forecastOffers($pdo,$eligible,$now)
+            : Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,$estimates!==null);
+        foreach ($offers as $id=>$contact) {
             if ($estimates!==null && $work[$id]['task_id']===null
                 && ($check=self::salesCheck($eligible[$id],$contact))!==null) {
                 $out[$id]=$check;

@@ -56,7 +56,7 @@ $forecast=static function(array $page,array $signals=[],int $later=0) use ($db,$
 };
 $neutral=Manager3IdeaValue::general();
 $all=$forecast($load(10,209));
-activityCheck(count($all)===200 && $db->calls<=3,'one scope and one bounded activity read on a full page');
+activityCheck(count($all)===200 && $db->calls<=4,'one scope, one bounded activity read and one offer scan on a full page');
 foreach ($all as $v) activityCheck(!empty($v['behavioural']) && !empty($v['history_only']) && !empty($v['contextual'])
     && $v['source']==='baseline' && $v['base_rub']===$neutral['base_rub'] && $v['value_rub']<$neutral['value_rub']
     && !isset($v['priced']) && !isset($v['confirmed_request']),'confirmed outbound is a discount only');

@@ -150,6 +150,22 @@ try {
     foreach(['inserted','existing','skipped'] as $key) if(is_int($queued[$key]??null)) $queueCounts[$key]=$queued[$key];
     foreach($delivered as $key=>$value) if(is_int($value)&&preg_match('/\A[a-z_]{1,40}\z/D',(string)$key)) $deliveryCounts[$key]=$value;
     if(empty($queued['ok'])) {$stage='enqueue';throw new RuntimeException('preparation_incomplete');}
+    // The existing AnyTour tick runs under flock. Both captures run only
+    // after preparation, on spare time, never in the HTTP or read path.
+    // No provider calls, calibration updates or CRM writes in this pass.
+    if ($automatic && hrtime(true)+3_000_000_000<$deadline
+        && is_file(dirname(__DIR__).'/services/Manager3DialogueObservations.php')) {
+        try {
+            require_once dirname(__DIR__).'/services/Manager3DialogueObservations.php';
+            Manager3DialogueObservations::capture($pdo,time());
+        } catch (Throwable $ignored) { /* Optional, including during migrations. */ }
+        if (hrtime(true)+2_000_000_000<$deadline && is_file(dirname(__DIR__).'/services/Manager3ForecastObservations.php')) {
+            try {
+                require_once dirname(__DIR__).'/services/Manager3ForecastObservations.php';
+                Manager3ForecastObservations::captureNext($pdo,time());
+            } catch (Throwable $ignored) { /* Independent of the dialogue collector. */ }
+        }
+    }
     ManagerPreparationHealth::record('ok','complete',['candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count']]+['provider_calls'=>$providerCalls]+$queueCounts+$deliveryCounts);
     $finished=true;
     echo json_encode(['ok'=>true,'candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count'],

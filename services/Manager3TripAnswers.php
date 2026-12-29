@@ -237,6 +237,25 @@ final class Manager3TripAnswers
         return self::pairs($rows,null,true);
     }
 
+    /** Only owned question templates can disambiguate a short answer.
+     * Do not infer a field from a phrase embedded in arbitrary HTML. */
+    public static function prompt(string $body): ?string
+    {
+        $question=trim(str_replace("\r\n","\n",$body));
+        if (preg_match('~\A<b>([^<>]+)</b>\z~uD',$question,$plain)) $question=trim($plain[1]);
+        $question=match($question) {
+            "🌍 <b>Куда хотите поехать?</b>\n\nШаг 2 из 7 · Выберите популярное направление или введите своё."=>'Куда хотите поехать?',
+            "👥 <b>Кто едет?</b>\n\nШаг 3 из 7 · Сколько будет взрослых туристов?"=>'Сколько будет взрослых туристов?',
+            "👨‍👩‍👧 <b>Будут дети?</b>\n\nЕсли да — укажите количество. Возраст спросим следующим сообщением."=>'Будут дети? Если да — сколько?',
+            'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'=>'Из какого города планируете вылет?',
+            default=>$question,
+        };
+        if ($question==='Сколько лет детям?') return 'ages';
+        if ($question==='Из какого города вам удобно вылететь?') return 'city';
+        if (trim($body)==='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.') return 'nights';
+        return ModeledConversionQuestionnaireContext::field($question);
+    }
+
     private static function pairs(array $rows,?array $refs,bool $handoff=false): array
     {
         $out=[];
@@ -260,22 +279,10 @@ final class Manager3TripAnswers
                     || !empty($meta['forward_origin']) || !empty($meta['attachments'])
                     || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
             }
-            // Only owned question templates can disambiguate a short answer.
-            // Do not infer a field from a phrase embedded in arbitrary HTML.
-            $question=trim(str_replace("\r\n","\n",$q['body']));
-            if (preg_match('~\A<b>([^<>]+)</b>\z~uD',$question,$plain)) $question=trim($plain[1]);
-            $question=match($question) {
-                "🌍 <b>Куда хотите поехать?</b>\n\nШаг 2 из 7 · Выберите популярное направление или введите своё."=>'Куда хотите поехать?',
-                "👥 <b>Кто едет?</b>\n\nШаг 3 из 7 · Сколько будет взрослых туристов?"=>'Сколько будет взрослых туристов?',
-                "👨‍👩‍👧 <b>Будут дети?</b>\n\nЕсли да — укажите количество. Возраст спросим следующим сообщением."=>'Будут дети? Если да — сколько?',
-                'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'=>'Из какого города планируете вылет?',
-                default=>$question,
-            };
-            $field=ModeledConversionQuestionnaireContext::field($question);
-            if (!$field && $question==='Из какого города вам удобно вылететь?') $field='city';
+            $field=self::prompt($q['body']);
             // Count an exact age list only to reconcile the adjacent explicit
             // child count. Never store ages or infer a party from ages alone.
-            if ($question==='Сколько лет детям?') {
+            if ($field==='ages') {
                 $age='(?:1[0-7]|[0-9])';
                 $answer=trim($a['body']);
                 $labeled=$age.'\s*(?:лет|год(?:а)?)';
@@ -289,7 +296,6 @@ final class Manager3TripAnswers
                 $familyCount=$ageCount;
                 $ageCount=null;
             }
-            if (!$field && trim($q['body'])==='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.') $field='nights';
             $text=trim($a['body']);
             if ($handoff) {
                 // Normalize only the answer to its own prompt. A prior "yes"

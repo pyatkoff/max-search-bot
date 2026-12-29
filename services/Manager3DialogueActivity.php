@@ -69,8 +69,9 @@ final class Manager3DialogueActivity
 
     /** Recheck scope and current profile. A missing profile is native only
      * when no source for this subject has entered the profile index. */
-    private static function scopes(PDO $pdo,array $allowed,bool $mysql,int $now): array
+    public static function scopes(PDO $pdo,array $allowed,bool $mysql,int $now,?array &$admittedMarkers=null): array
     {
+        if (!$allowed || count($allowed)>200 || $pdo->inTransaction()) return [];
         [$latest,$denied]=Manager3IdeaValue::profileScopeSql($mysql);
         [, $tracked]=Manager3IdeaValue::profileScopeSql($mysql,true);
         $open=Manager3ReadAccess::openPredicate($pdo);
@@ -92,11 +93,19 @@ final class Manager3DialogueActivity
             $admitted="CASE WHEN p.id IS NULL THEN NOT $tracked ELSE NOT $denied END";
         }
         $index=$mysql ? ' FORCE INDEX (idx_conversation_events_conversation)' : '';
+        $messages=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
+        $markers=$admittedMarkers===null ? '' : "(SELECT m.id FROM messages m$messages WHERE m.conversation_id=c.id
+                ORDER BY m.id DESC LIMIT 1) AS frontier,";
+        $recipient=$admittedMarkers===null ? '' : "AND EXISTS (SELECT 1 FROM customer_channels cc
+                WHERE cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+                AND HEX(cc.external_chat_id)=HEX(c.external_chat_id) AND TRIM(c.external_chat_id)<>''
+                AND TRIM(cc.external_user_id)<>'')";
         $q=$pdo->prepare("SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,
-                $profileColumns
+                $markers $profileColumns
             FROM conversations c $join
             WHERE c.id IN ($marks) AND $open AND NOT $owner AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
-                AND ($admitted)
+                AND ($admitted) $recipient
                 AND NOT EXISTS (SELECT 1 FROM conversation_events e$index
                     WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')");
         $q->execute(array_keys($allowed));
@@ -107,14 +116,21 @@ final class Manager3DialogueActivity
             foreach (['channel','customer_id','customer_channel_id','status','manager_id','source_id','profile_id'] as $key) {
                 if ((string)$item[$key] !== (string)$r[$key]) continue 2;
             }
+            if ($admittedMarkers!==null && (int)$r['frontier']!==(int)$item['latest_message_id']) continue;
             if ($r['profile_id']!==null) {
                 $parts=json_decode((string)$r['parts'],true,32);
-                if (!is_array($parts) || count($parts)!==7 || $parts[0]!=='allowed'
-                    || !is_array($parts[6]) || !array_is_list($parts[6])) continue;
-                $packet=['access_status'=>'allowed','subject'=>$parts[1],'profile'=>['prediction_at'=>$parts[2]],
-                    'semantic_prediction'=>$parts[3],'deal_value_prediction'=>$parts[4]];
+                if (!is_array($parts) || count($parts)!==7 || $parts[0]!=='allowed') continue;
                 $subject=['project_key'=>'anytour','platform'=>$item['channel'],'customer_key'=>(string)$item['customer_id'],
                     'conversation_id'=>(string)$id];
+                // Incomplete evidence must not hide an otherwise admitted
+                // send from the denominator. This set grants no text access.
+                if ($admittedMarkers!==null && empty($parts[3]['outcome_observations']) && empty($parts[4]['payment_hold_observed'])) {
+                    foreach ($subject as $k=>$v) if (($parts[1][$k] ?? null)!==$v) continue 2;
+                    $admittedMarkers[$id]=true;
+                }
+                if (!is_array($parts[6]) || !array_is_list($parts[6])) continue;
+                $packet=['access_status'=>'allowed','subject'=>$parts[1],'profile'=>['prediction_at'=>$parts[2]],
+                    'semantic_prediction'=>$parts[3],'deal_value_prediction'=>$parts[4]];
                 $check=ModeledConversionValueRegistry::predictionFields($packet);
                 $p=$check['semantic_prediction']['value'];
                 if ($check['prediction_subject']!==$subject || !is_array($p)
@@ -150,10 +166,12 @@ final class Manager3DialogueActivity
         return $scopes;
     }
 
-    /** At most twelve indexed rows per conversation. Keep invalid rows as
-     * barriers. Do not fetch text from native messages or any bare DATETIME. */
-    private static function recent(PDO $pdo,array $scopes,bool $mysql): array
+    /** Activity uses twelve indexed rows and no text. The separate private
+     * comparison consumes a larger bounded window after scope verification.
+     * Keep invalid rows as barriers. Neither projection uses bare DATETIME. */
+    public static function recent(PDO $pdo,array $scopes,bool $mysql,bool $offers=false): array
     {
+        if (!$scopes || count($scopes)>($offers ? 16 : 200)) return [];
         $profiles=array_filter($scopes,static fn(array $item)=>$item['profile_id']!==null);
         $journalFields=$journalJoin='';
         if ($profiles) {
@@ -167,10 +185,14 @@ final class Manager3DialogueActivity
         }
         $sender=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
         $index=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
-        $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT 12) recent";
+        $width=$offers ? 64 : 12;
+        $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT $width) recent";
         $batch=implode(' UNION ALL ',array_fill(0,count($scopes),$slice));
         $open=Manager3ReadAccess::openPredicate($pdo);
-        $limit=count($scopes)*12;
+        $limit=count($scopes)*$width;
+        $offerColumns=$offers ? "CASE WHEN LENGTH(s.text)<=CASE WHEN s.sender_type='manager' THEN 32768 ELSE 4096 END
+                THEN s.text END AS body,HEX(cc.external_chat_id)=HEX(c.external_chat_id)
+                AND TRIM(c.external_chat_id)<>'' AND TRIM(cc.external_user_id)<>'' AS recipient," : '';
         $ordinary=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
         $customer="s.direction='inbound' AND s.sender_type='customer'";
         // Begin at the bounded ID slice. A join starting at the open
@@ -184,7 +206,7 @@ final class Manager3DialogueActivity
                 CASE WHEN $customer THEN TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' END AS substantive,
                 CASE WHEN $customer AND INSTR(s.text,'/')>0 THEN NOT $ordinary ELSE 0 END AS restart,
                 CASE WHEN s.metadata_json IS NULL THEN '{}' WHEN LENGTH(s.metadata_json)<=8192 THEN s.metadata_json END AS meta,
-                $journalFields x.journal_id,
+                $offerColumns $journalFields x.journal_id,
                 EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v$versions WHERE v.project_key='anytour'
                     AND v.source_kind='message' AND v.source_id=s.id AND (x.journal_id IS NULL OR v.version_no>1)) AS conflict
             FROM (SELECT id FROM ($batch) page LIMIT $limit) turns $join messages s ON s.id=turns.id
@@ -200,7 +222,7 @@ final class Manager3DialogueActivity
         return $rows;
     }
 
-    private static function verified(array $item,array $row,?int $at): bool
+    public static function verified(array $item,array $row,?int $at): bool
     {
         if ($row['conflict'] || $row['channel']!==$item['channel']) return false;
         if ($item['profile_id']===null) return $row['journal_id']===null;
