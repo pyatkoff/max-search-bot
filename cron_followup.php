@@ -32,6 +32,14 @@ try {
     require_once(__DIR__ . '/services/LeadTaskReminderService.php');
 
     $now = time();
+    // Observe the existing durable intents without retrying any customer message.
+    try {
+        require_once __DIR__.'/services/AppleService39FirstReplyHealth.php';
+        $repairReplyHealth=AppleService39FirstReplyHealth::collect(ConversationDb::connection(),$now);
+        cronLog('APPLE_SERVICE39_FIRST_REPLY_HEALTH '.json_encode($repairReplyHealth,JSON_THROW_ON_ERROR));
+    } catch (Throwable $unavailable) {
+        cronLog('APPLE_SERVICE39_FIRST_REPLY_HEALTH {"ok":false,"error":"read_unavailable"}');
+    }
     $sent = 0;
     $waiting = 0;
     $files = FollowupQueueService::list(__DIR__);
