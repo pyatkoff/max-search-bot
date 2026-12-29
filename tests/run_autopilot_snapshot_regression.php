@@ -48,8 +48,16 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'recent14_answered'=>35,'recent14_answered_individual'=>34,'recent14_pending'=>10,
     'recent14_pending_individual'=>8,'unknown_activity_clock'=>2,
     'recent14_general_no_input'=>1,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
-    'recent14_general_receipt'=>1,'recent14_general_profile'=>1,'recent14_general_other'=>0,'recent14_history_only'=>2];
-$extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE']];
+    'recent14_general_receipt'=>1,'recent14_general_profile'=>1,'recent14_general_other'=>0,'recent14_history_only'=>2,
+    'all_individual'=>76,'all_general'=>27,'all_behavioural'=>13,'all_history_only'=>4,
+    'all_general_no_input'=>8,'all_general_clock'=>3,'all_general_blocked'=>4,
+    'all_general_receipt'=>4,'all_general_profile'=>5,'all_general_other'=>3,
+    'crm_total'=>125,'crm_total_sales'=>22,'crm_closed'=>100,'crm_sales'=>21,'crm_priced_sales'=>19,
+    'crm_bound'=>55,'crm_bound_sales'=>16,'crm_forecasted'=>45,'crm_matched'=>38,
+    'crm_matched_sales'=>12,'crm_amount_pairs'=>37,'crm_limited'=>1,
+    'crm_quality_ready'=>1,'crm_brier_ppm'=>135000,'crm_proxy_ready'=>1,'crm_proxy_error_bps'=>2600];
+$extra=['customer'=>'PRIVATE FEED NAME','value_rub'=>812345,'context'=>['estimate'=>'PRIVATE FEED ESTIMATE'],
+    'crm_sale_amount'=>873000,'crm_customer_id'=>334455,'crm_notes'=>'PRIVATE FEED OUTCOME'];
 $fixtures['production.json']['manager3_feed']=$feed+$extra;
 $pushDiagnostic=['schema'=>1,'manager_id'=>77,'browser_family'=>'Firefox','browser_major'=>145,'os_family'=>'macOS',
     'stage'=>'subscription_create','code'=>'AbortError','elapsed_ms'=>100,'permission'=>'granted',
@@ -120,6 +128,14 @@ $cases=[
     ['never publish exact ranked rows',['top_bookings'=>['PRIVATE FEED TEXT']]+$feed,$failedFeed],
     ['incomplete real outcome comparison',array_diff_key($feed,['validation_matched'=>1]),$failedFeed],
     ['incomplete retrospective',array_diff_key($feed,['retro_closed'=>1]),$failedFeed],
+    ['incomplete activity inventory',array_diff_key($feed,['all_individual'=>1]),$failedFeed],
+    ['incorrect inventory balance',['all_general'=>26]+$feed,$failedFeed],
+    ['missing reason for a general forecast',['all_general_other'=>2]+$feed,$failedFeed],
+    ['incomplete CRM comparison',array_diff_key($feed,['crm_sales'=>1]),$failedFeed],
+    ['CRM observed after decision is not a forecast',['crm_matched'=>46]+$feed,$failedFeed],
+    ['small cohort cannot expose a score',['crm_matched_sales'=>8]+$feed,$failedFeed],
+    ['unavailable scores must not leak',['crm_proxy_ready'=>0]+$feed,$failedFeed],
+    ['an aggregate must be a count',['crm_sales'=>['money'=>873000]]+$feed,$failedFeed],
     ['private retrospective text',['retro_matched'=>['text'=>'PRIVATE']]+$feed,$failedFeed],
     ['detected omissions',$anomaly+$extra,$anomaly],
     ['technical failure',$failedFeed+['error'=>'PRIVATE FEED ERROR'],$failedFeed],

@@ -40,6 +40,12 @@ function publicManager3Feed(mixed $value): array
         ['recent14_general_no_input','recent14_general_clock','recent14_general_blocked',
             'recent14_general_receipt','recent14_general_profile','recent14_general_other'],
         ['recent14_history_only'],
+        ['all_individual','all_general','all_behavioural','all_history_only',
+            'all_general_no_input','all_general_clock','all_general_blocked',
+            'all_general_receipt','all_general_profile','all_general_other'],
+        ['crm_total','crm_total_sales','crm_closed','crm_sales','crm_priced_sales',
+            'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
+            'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {
@@ -48,7 +54,36 @@ function publicManager3Feed(mixed $value): array
             $summary[$key]=$count;
         }
     }
+    if (isset($summary['all_individual'])) {
+        $reasons=0;
+        foreach (['no_input','clock','blocked','receipt','profile','other'] as $name) {
+            $reasons+=$summary['all_general_'.$name];
+        }
+        if ($summary['all_individual']+$summary['all_general']!==$summary['forecasted']
+            || $summary['all_general']!==$reasons || $summary['all_history_only']>$summary['all_behavioural']
+            || $summary['all_behavioural']>$summary['all_individual']) return ['ok'=>false];
+    }
+    if (isset($summary['crm_total']) && !publicManager3ComparisonValid($summary)) return ['ok'=>false];
     return $summary;
+}
+
+/** Anonymous counts only. No small-sample scores, transaction amounts or private keys. */
+function publicManager3ComparisonValid(array $a): bool
+{
+    $losses=$a['crm_matched']-$a['crm_matched_sales'];
+    $priced=$a['crm_amount_pairs']-$losses;
+    $quality=$losses>=10 && $a['crm_matched_sales']>=10;
+    $money=$losses>=10 && $priced>=10;
+    return $a['crm_closed']===min(100,$a['crm_total'])
+        && $a['crm_limited']===(int)($a['crm_total']>100)
+        && $a['crm_total_sales']<=$a['crm_total'] && $a['crm_sales']<=$a['crm_total_sales']
+        && $a['crm_sales']<=$a['crm_closed'] && $a['crm_priced_sales']<=$a['crm_sales']
+        && $a['crm_bound']<=$a['crm_closed'] && $a['crm_bound_sales']<=min($a['crm_sales'],$a['crm_bound'])
+        && $a['crm_forecasted']<=$a['crm_bound'] && $a['crm_matched']<=$a['crm_forecasted']
+        && $a['crm_matched_sales']<=$a['crm_bound_sales'] && $losses>=0
+        && $priced>=0 && $priced<=min($a['crm_priced_sales'],$a['crm_matched_sales'])
+        && $a['crm_quality_ready']===(int)$quality && $a['crm_brier_ppm']<=($quality ? 1000000 : 0)
+        && $a['crm_proxy_ready']===(int)$money && $a['crm_proxy_error_bps']<=($money ? 10000 : 0);
 }
 
 /**

@@ -182,9 +182,12 @@ foreach ([
         'retrospective excludes '.$reason);
     $pdo->exec('ROLLBACK TO original; RELEASE original');
 }
+$beforeSameDay=$report()['sources']['sol']['check']['sales'];
 $pdo->exec("UPDATE conversations SET lead_sale_date='".gmdate('Y-m-d',$at)."' WHERE id=8001");
 $sameDay=$pdo->query("SELECT * FROM conversations WHERE id=8001")->fetch(PDO::FETCH_ASSOC);
 $json=json_encode(SalesOutcomeTripBinding::outcome($sameDay),SalesOutcomeTripBinding::FLAGS);
 $pdo->prepare("UPDATE lead_outcome_trip_bindings SET outcome_json=?,outcome_sha256=? WHERE conversation_id=8001")
     ->execute([$json,hash('sha256',$json)]);
 calibrationCheck($retro()['retro_matched']===1,'a sale date without time on the same day is ambiguous');
+calibrationCheck($report()['sources']['sol']['check']['sales']===$beforeSameDay-1,
+    'a date-only sale on the forecast day stays unknown for calibration');

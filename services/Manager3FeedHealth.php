@@ -235,19 +235,32 @@ final class Manager3FeedHealth
             'recent14_pending'=>count($waiting),'recent14_pending_individual'=>count(array_intersect_key($waiting,$individual)),
             'unknown_activity_clock'=>count(array_filter($eligible,static fn($r)=>$r['active_at']===null || $r['active_at']>$now)),
         ];
-        $general=array_diff_key(array_intersect_key($recent,$forecasts),$individual);
-        $reasons=array_count_values(array_intersect_key($gapReasons,$general));
-        foreach (['no_input','clock','blocked','receipt','profile','other'] as $name) {
-            $window['recent14_general_'.$name]=$reasons[$name] ?? 0;
-        }
-        $window['recent14_general_other']+=count(array_diff_key($general,$gapReasons));
+        $general=array_diff_key($forecasts,$individual);
+        $window+=self::generalReasons('recent14',array_intersect_key($general,$recent),$gapReasons);
         $window['recent14_history_only']=count(array_intersect_key($recent,$historyOnly));
+        // Keep the entire denominator, even when the last activity is undated.
+        // A missing projection is neither an individual nor a general estimate.
+        $window+=['all_individual'=>count($individual),'all_general'=>count($general),
+            'all_behavioural'=>count($behavioural),'all_history_only'=>count($historyOnly)];
+        $window+=self::generalReasons('all',$general,$gapReasons);
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),
             'active'=>$active,'deferred'=>$meta['deferred_total'],'excluded'=>count($excluded),
             'assigned_pending'=>$assigned,'owner_missing'=>$ownerMissing,
             'missing'=>$missing,'duplicates'=>$duplicates,'pages'=>$meta['ideas_pages']]+$cross+$focus+$window;
+    }
+
+    private static function generalReasons(string $prefix,array $general,array $reasons): array
+    {
+        $counts=array_fill_keys(['no_input','clock','blocked','receipt','profile','other'],0);
+        foreach ($general as $id=>$_) {
+            $reason=$reasons[$id] ?? 'other';
+            ++$counts[isset($counts[$reason]) ? $reason : 'other'];
+        }
+        $out=[];
+        foreach ($counts as $name=>$value) $out[$prefix.'_general_'.$name]=$value;
+        return $out;
     }
 
     /** Compare two independent inventories. A first-response event, a waiting

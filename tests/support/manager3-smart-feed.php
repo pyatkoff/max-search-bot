@@ -696,7 +696,10 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'recent14_answered'=>0,'recent14_answered_individual'=>0,'recent14_pending'=>101,
             'recent14_pending_individual'=>101,'unknown_activity_clock'=>0,
             'recent14_general_no_input'=>0,'recent14_general_clock'=>0,'recent14_general_blocked'=>0,
-            'recent14_general_receipt'=>0,'recent14_general_profile'=>0,'recent14_general_other'=>0,'recent14_history_only'=>0]);
+            'recent14_general_receipt'=>0,'recent14_general_profile'=>0,'recent14_general_other'=>0,'recent14_history_only'=>0,
+            'all_individual'=>101,'all_general'=>0,'all_behavioural'=>0,'all_history_only'=>0,
+            'all_general_no_input'=>0,'all_general_clock'=>0,'all_general_blocked'=>0,
+            'all_general_receipt'=>0,'all_general_profile'=>0,'all_general_other'=>0]);
     $pdo->mutate("UPDATE conversations SET status='ai' WHERE id=300");
     $pdo->beforeIdeaCandidates=static function(PreparedReplyPdo $db): void {
         $db->mutate("UPDATE conversations SET status='manager' WHERE id=300");

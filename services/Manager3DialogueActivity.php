@@ -1,0 +1,248 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Last resort for an already admitted general forecast. This projection
+ * knows participation and delivery only. No trip, intent, historic amount,
+ * contact permission, or action is inferred from silence.
+ */
+final class Manager3DialogueActivity
+{
+    /** @return array<int,array> Replacements only, keyed by conversation. */
+    public static function refine(PDO $pdo,array $current,array $inputs,array $out,int $now): array
+    {
+        if (!$current || count($current)>200 || $pdo->inTransaction()) return [];
+        $general=Manager3IdeaValue::general();
+        $allowed=[];
+        foreach ($current as $id=>$item) {
+            $prior=$out[$id] ?? null;
+            if (!$prior || $prior['source']!=='baseline' || $prior['base_rub']!==$general['base_rub']
+                || array_diff_key($prior,$general+['aged'=>true]) || $item['excluded'] || !empty($item['receipt_failed'])
+                || !$item['latest_message_id'] || $item['channel']!==$item['last_channel']
+                || !in_array($item['channel'],['telegram','max'],true)
+                || ($item['inbound_id'] ?? null)!==$item['input_id']
+                || (!$item['input_id'] && (!$item['manager_tail'] || !array_key_exists('inbound_id',$item)))) continue;
+            // Do not undo a pending handoff or an invalid/mismatched turn.
+            if (array_key_exists($id,$inputs)) {
+                $hint=$inputs[$id]['evidence'] ?? null;
+                if (!is_array($inputs[$id]) || count($inputs[$id])!==1 || !$hint || !$item['input_id'] || !$item['input_at']
+                    || ($hint['id'] ?? null)!==(int)$item['input_id'] || ($hint['at'] ?? null)!==(int)$item['input_at']) continue;
+            }
+            $allowed[$id]=$item;
+        }
+        if (!$allowed) return [];
+        try {
+            $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+            $scopes=self::scopes($pdo,$allowed,$mysql,$now);
+            if (!$scopes) return [];
+            $results=[];
+            foreach (self::recent($pdo,$scopes,$mysql) as $id=>$rows) {
+                $estimate=self::estimate($scopes[$id],$rows,$general,$now);
+                if ($estimate && $estimate['probability']<$out[$id]['probability']) $results[$id]=$estimate;
+            }
+            return $results;
+        } catch (PDOException $unavailable) {
+            return [];
+        }
+    }
+
+    /** Recheck scope and current profile. A missing profile is native only
+     * when no source for this subject has entered the profile index. */
+    private static function scopes(PDO $pdo,array $allowed,bool $mysql,int $now): array
+    {
+        [$latest,$denied]=Manager3IdeaValue::profileScopeSql($mysql);
+        [, $tracked]=Manager3IdeaValue::profileScopeSql($mysql,true);
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $owner=InternalOwnerDialogueScope::conversationSql('c');
+        $marks=implode(',',array_fill(0,count($allowed),'?'));
+        $doc="CASE WHEN LENGTH(p.profile_json)<=131072 AND JSON_VALID(p.profile_json) THEN p.profile_json ELSE '{}' END";
+        $fields="JSON_EXTRACT($doc,'$.access_status','$.subject','$.profile.prediction_at','$.semantic_prediction',
+            '$.deal_value_prediction','$.source_references','$.profile.observation_input.evidence')";
+        $q=$pdo->prepare("SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,
+                p.id AS profile_id,p.journal_cursor,p.observed_at_unix,
+                CASE WHEN p.id IS NOT NULL THEN $fields END AS parts
+            FROM conversations c
+            LEFT JOIN modeled_conversion_profile_versions p ON p.id=$latest
+            WHERE c.id IN ($marks) AND $open AND NOT $owner AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
+                AND NOT $denied AND (p.id IS NOT NULL OR NOT $tracked)
+                AND NOT EXISTS (SELECT 1 FROM conversation_events e
+                    WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')");
+        $q->execute(array_keys($allowed));
+        $scopes=[];
+        while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+            $id=(int)$r['id'];
+            $item=$allowed[$id];
+            foreach (['channel','customer_id','customer_channel_id','status','manager_id','source_id','profile_id'] as $key) {
+                if ((string)$item[$key] !== (string)$r[$key]) continue 2;
+            }
+            if ($r['profile_id']!==null) {
+                $parts=json_decode((string)$r['parts'],true,32);
+                if (!is_array($parts) || count($parts)!==7 || $parts[0]!=='allowed'
+                    || !is_array($parts[6]) || !array_is_list($parts[6])) continue;
+                $packet=['access_status'=>'allowed','subject'=>$parts[1],'profile'=>['prediction_at'=>$parts[2]],
+                    'semantic_prediction'=>$parts[3],'deal_value_prediction'=>$parts[4]];
+                $subject=['project_key'=>'anytour','platform'=>$item['channel'],'customer_key'=>(string)$item['customer_id'],
+                    'conversation_id'=>(string)$id];
+                $check=ModeledConversionValueRegistry::predictionFields($packet);
+                $p=$check['semantic_prediction']['value'];
+                if ($check['prediction_subject']!==$subject || !is_array($p)
+                    || !in_array($p['status'],['predicted','insufficient_context'],true)
+                    || $p['journal_cursor']!==(string)$r['journal_cursor']
+                    || strtotime($p['profile_prediction_at'])!==(int)$r['observed_at_unix']
+                    || strtotime($p['frozen_at'])>$now || $p['outcome_observations']) continue;
+                $money=ModeledConversionDealValue::saved($packet);
+                if (!$money || $money['payment_hold_observed']) continue;
+                // This gate may outlive the forecast horizon. A previous
+                // prediction, price, journey or timing never enters estimate().
+                $item['refs']=Manager3TripAnswers::sourceRefs(json_encode($parts[5]),(int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
+                if (!$item['refs']) continue;
+                $item['evidence']=[];
+                foreach ($parts[6] as $entry) {
+                    if (($entry['kind'] ?? '')==='customer_message' && is_string($entry['id'] ?? null)) {
+                        if (array_key_exists('subject',$entry)) {
+                            foreach ($subject as $k=>$v) if (($entry['subject'][$k] ?? null)!==$v) continue 2;
+                        }
+                        $item['evidence'][$entry['id']]=true;
+                    }
+                }
+                // A receipt is independent of evidence of demand. Only an
+                // explicitly empty, insufficient observation admits this case.
+                $item['empty_observation']=!$parts[6] && $p['status']==='insufficient_context'
+                    && $p['current_customer_turn_count']===0 && !$p['evidence'] && !$p['outcome_observations']
+                    && $p['current_request_anchor']===null;
+            }
+            $scopes[$id]=$item;
+        }
+        return $scopes;
+    }
+
+    /** At most six indexed rows per conversation. Keep invalid rows as
+     * barriers. Do not fetch text from native messages or any bare DATETIME. */
+    private static function recent(PDO $pdo,array $scopes,bool $mysql): array
+    {
+        if (!$mysql) new ModeledConversionStream($pdo);
+        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $sender=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
+        $index=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
+        $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT 6) recent";
+        $batch=implode(' UNION ALL ',array_fill(0,count($scopes),$slice));
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $limit=count($scopes)*6;
+        $q=$pdo->prepare("SELECT s.id,s.conversation_id AS cid,s.direction,s.sender_type,s.channel,
+                c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,c.channel AS platform_now,
+                TRIM(s.external_message_id)<>'' AS delivered,
+                s.sender_id=$sender AS owned, HEX(s.sender_id)=HEX(cc.external_user_id) AND TRIM(cc.external_user_id)<>'' AS peer,
+                TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' AS substantive,
+                CASE WHEN s.metadata_json IS NULL THEN '{}' WHEN LENGTH(s.metadata_json)<=8192 THEN s.metadata_json END AS meta,
+                x.source_status,x.platform,x.customer_key,x.conversation_id AS scope_id,x.journal_id,j.observed_at_unix,
+                CASE WHEN x.journal_id IS NOT NULL THEN $hash END AS digest,
+                CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END AS snapshot,
+                EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v WHERE v.project_key='anytour'
+                    AND v.source_kind='message' AND v.source_id=s.id AND (x.journal_id IS NULL OR v.version_no>1)) AS conflict
+            FROM (SELECT id FROM ($batch) page LIMIT $limit) turns JOIN messages s ON s.id=turns.id
+            JOIN conversations c ON c.id=s.conversation_id
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            LEFT JOIN modeled_conversion_profile_sources x ON x.project_key='anytour' AND x.source_kind='message' AND x.source_id=s.id
+            LEFT JOIN modeled_conversion_stream_versions j ON j.id=x.journal_id AND j.project_key='anytour'
+                AND j.source_kind='message' AND j.source_id=s.id AND j.version_no=1
+            WHERE $open AND (c.lead_outcome IS NULL OR c.lead_outcome='open')");
+        $q->execute(array_keys($scopes));
+        $rows=[];
+        while ($r=$q->fetch(PDO::FETCH_ASSOC)) $rows[(int)$r['cid']][(int)$r['id']]=$r;
+        return $rows;
+    }
+
+    private static function verified(array $item,array $row,?int $at): bool
+    {
+        if ($row['conflict'] || $row['channel']!==$item['channel']) return false;
+        if ($item['profile_id']===null) return $row['journal_id']===null;
+        $jid=(int)$row['journal_id'];
+        $observed=(int)$row['observed_at_unix'];
+        $ref=$item['refs'][$jid] ?? null;
+        if (!$ref || $row['source_status']!=='present' || $row['platform']!==$item['channel']
+            || (string)$row['customer_key']!==(string)$item['customer_id'] || (string)$row['scope_id']!==(string)$item['id']
+            || $ref['at']!==$observed || $ref['id']!==(int)$row['id'] || !$row['snapshot']) return false;
+        $doc=json_decode($row['snapshot'],true,8);
+        if (!is_array($doc) || ($doc['project_key'] ?? '')!=='anytour' || ($doc['platform'] ?? '')!==$item['channel']
+            || (string)($doc['customer_key'] ?? '')!==(string)$item['customer_id']
+            || (string)($doc['conversation_id'] ?? '')!==(string)$item['id']
+            || ($doc['payload_sha256'] ?? '')!==$row['digest']) return false;
+        if ($at!==null) {
+            return $at<=$observed && (int)($doc['source_created_at_unix'] ?? 0)===$at
+                && Manager3TripAnswers::matchesSource($item['refs'],$jid,(int)$row['id'],$observed,$row['snapshot']);
+        }
+        // This legacy timestamp cannot establish age. Bind only the immutable
+        // source and payload to prove sender and direction, never its time.
+        if (($doc['source_timestamp_basis'] ?? '')!=='database_session_timezone_to_unix'
+            || ($doc['source_kind'] ?? '')!=='message' || (string)($doc['source_id'] ?? '')!==(string)$row['id']
+            || ($doc['source_status'] ?? '')!=='present' || ($doc['payload_status'] ?? '')!=='copied'
+            || !is_array($doc['payload'] ?? null)) return false;
+        ksort($doc,SORT_STRING);
+        ksort($doc['payload'],SORT_STRING);
+        return hash_equals($ref['hash'],hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES)));
+    }
+
+    private static function estimate(array $item,array $rows,array $base,int $now): ?array
+    {
+        krsort($rows,SORT_NUMERIC);
+        $rows=array_values($rows);
+        if ((int)$rows[0]['id']!==(int)$item['latest_message_id'] || $rows[0]['platform_now']!==$item['channel']) return null;
+        foreach (['customer_id','customer_channel_id','status','manager_id','source_id'] as $key) {
+            if ((string)$item[$key] !== (string)$rows[0][$key]) return null;
+        }
+        $last=$now;
+        $activity=null;
+        $sent=false;
+        $turns=0;
+        foreach ($rows as $offset=>$r) {
+            $meta=json_decode($r['meta'] ?? '',true,32);
+            $at=ConversationRecordClock::read($r['meta']);
+            if (!is_array($meta) || (array_key_exists('_recorded_clock',$meta) && $at===null) || $at>$last
+                || ($meta['project_key'] ?? 'anytour')!=='anytour' || ($meta['type'] ?? 'message')!=='message'
+                || !empty($meta['is_deleted']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
+                || !empty($meta['is_bot']) || isset($meta['edited_at']) || !empty($meta['linked_message'])
+                || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
+                || !self::verified($item,$r,$at)) break;
+            $last=$at ?? $last;
+            if ($r['sender_type']==='customer' && $r['direction']==='inbound') {
+                if (!$r['peer'] || !$r['delivered'] || !$r['substantive']
+                    || (!$turns && ((int)$r['id']!==(int)$item['input_id']
+                        || (string)$at!==(string)$item['input_at']))
+                    || ($item['profile_id']!==null && !isset($item['evidence']['message:journal:'.$r['journal_id']])
+                        && !($sent && $item['empty_observation']))) break;
+                if (!$sent && !$turns) $activity=$at;
+                ++$turns;
+            } elseif ($r['sender_type']==='manager' && $r['direction']==='outbound') {
+                if (!$r['owned'] || !$r['delivered'] || $item['status']!=='manager') break;
+                if ($offset===0) {
+                    $boundary=$meta['_manager_reply_boundary'] ?? null;
+                    // The recorder's explicit unbound marker can only
+                    // describe a one-sided send with no inbound at all.
+                    $unbound=!$item['input_id'] && $boundary===['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
+                    if (array_key_exists('_manager_reply_boundary',$meta) && !$unbound
+                        && (($boundary['version'] ?? null)!==1 || ($boundary['customer_message_id'] ?? null)!==(int)$item['input_id'])) break;
+                    $sent=true;
+                    $activity=$at;
+                }
+            } elseif (!in_array($r['sender_type'],['system','ai'],true) || $r['direction']!=='outbound') break;
+        }
+        if (!$turns && (!$sent || $item['input_id'])) return null;
+        // Conservative ranking priors, not measured conversion rates. A
+        // one-sided send carries less weight than a two-way exchange. Missing
+        // clocks have a separate low weight. Real clocks use the existing
+        // five-day half-life, then continue decreasing beyond the active
+        // window without reviving the earlier request or rounding p to zero.
+        $factor=$sent ? ($turns ? 0.30 : 0.10) : 0.20;
+        $factor*=1+min(5,$turns)*0.07;
+        $recency=0.10;
+        if ($activity!==null) {
+            $age=$now-$activity;
+            $active=min($age,Manager3IdeaValue::ACTIVITY_WINDOW);
+            $recency=pow(0.5,$active/(5*86400))/sqrt(1+($age-$active)/(5*86400));
+        }
+        $p=round($base['probability']*$factor*$recency,6);
+        return ['probability'=>$p,'value_rub'=>(int)round($base['base_rub']*$p),
+            'contextual'=>true,'behavioural'=>true,'history_only'=>true]+$base;
+    }
+}

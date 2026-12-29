@@ -175,9 +175,9 @@ final class Manager3TripAnswers
                     || $ack['direction']!=='outbound' || (int)$ack['journal_id']!==(int)$item['package_journal']
                     || (int)($list[0]['id'] ?? 0)!==(int)$item['input_id'] || $list[0]['at']!==(int)$item['input_at']) continue;
                 // Every usable pair and the handoff above were independently
-                // verified. Partial forms never supply facts or participation.
-                $answers=self::pairs($list,null);
-                if (self::confirmedDates($answers)) $out[$id]=$answers;
+                // verified. Only the departure interval can leave this path.
+                $dates=self::pairs($list,null,true);
+                if ($dates) $out[$id]=$dates;
                 continue;
             }
             if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
@@ -226,15 +226,16 @@ final class Manager3TripAnswers
                 || !is_string($message['body'])) break;
             $rows[]=$message+['at'=>$at];
         }
-        return self::confirmedDates(self::pairs($rows,null));
+        return self::pairs($rows,null,true);
     }
 
-    private static function pairs(array $rows,?array $refs): array
+    private static function pairs(array $rows,?array $refs,bool $handoff=false): array
     {
         $out=[];
         $last=PHP_INT_MAX;
         $seen=[];
-        $ageCount=null;
+        $ageCount=$familyCount=null;
+        $repeated=false;
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
@@ -269,17 +270,32 @@ final class Manager3TripAnswers
             if ($question==='Сколько лет детям?') {
                 $age='(?:1[0-7]|[0-9])';
                 $answer=trim($a['body']);
-                if ($ageCount!==null || !preg_match('~\\A'.$age.'(?:\\s*(?:,|и)\\s*'.$age.'){0,2}(?:\\s+лет)?[.]?\\z~iu',$answer)) break;
+                $labeled=$age.'\s*(?:лет|год(?:а)?)';
+                if ($ageCount!==null || (!preg_match('~\A'.$age.'(?:\s*(?:,|и)\s*'.$age.'){0,2}(?:\s+лет)?[.]?\z~iu',$answer)
+                    && !($handoff && preg_match('~\A'.$labeled.'(?:(?:\s+и\s+|\s+|\s*,\s*)'.$labeled.'){0,2}[.]?\z~iu',$answer)))) break;
                 $ageCount=preg_match_all('~[0-9]+~',$answer);
                 continue;
             }
             if ($ageCount!==null) {
                 if ($field!=='children' || (int)trim($a['body'])!==$ageCount) break;
+                $familyCount=$ageCount;
                 $ageCount=null;
             }
             if (!$field && trim($q['body'])==='Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.') $field='nights';
-            if (!$field || isset($seen[$field])) break;
             $text=trim($a['body']);
+            if ($handoff) {
+                // Normalize only the answer to its own prompt. A prior "yes"
+                // is usable once, immediately before the exact child count.
+                if ($field==='date') $text=preg_replace('~\A([0-9]{1,2})(?=[а-я])~iu','$1 ',$text);
+                if ($field==='children' && $familyCount!==null) {
+                    if (!$repeated && array_keys($seen)===['date','nights','children'] && preg_match('~\Aда[.!]?\z~iu',$text)) {
+                        $repeated=true;
+                        continue;
+                    }
+                    $text=preg_replace('~\A([1-3])\s*(?:реб[её]н(?:ок|ка)|детей)\z~iu','$1',$text);
+                }
+            }
+            if (!$field || isset($seen[$field])) break;
             if (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) break;
             if (($field==='country' || $field==='city')
                 && Manager3TurnSignals::classify($text,json_decode($a['meta'],true,32))!=='reply') break;
@@ -291,6 +307,11 @@ final class Manager3TripAnswers
                 $out['max_nights']=(int)end($n[0]);
             } elseif ($field==='date') {
                 $out+=Manager3TripFit::request($text,$a['at']);
+            } elseif ($field==='city' && $handoff && array_keys($seen)===['date','nights','children','adults','city']
+                && isset($familyCount,$out['from'],$out['until']) && $out['from']===$out['until']
+                && $out['children']===$familyCount && Manager3OfferGap::cityKey($text)!==null) {
+                // The exact family sequence proves timing. It does not identify a destination, quote or fit.
+                return ['from'=>$out['from'],'until'=>$out['until']];
             } elseif ($field==='city' && $refs!==null) {
                 $city=Manager3OfferGap::cityKey($text);
             } elseif ($field==='country') {
@@ -298,6 +319,7 @@ final class Manager3TripAnswers
                 if ($country!==null) $out['destination']=$country;
             }
         }
+        if ($handoff) return self::confirmedDates($out);
         if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
     }

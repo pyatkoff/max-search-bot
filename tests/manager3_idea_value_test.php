@@ -478,6 +478,51 @@ valueCheck(!empty($untracked['confirmed_request']) && !empty($untracked['context
     && $untracked['source']==='baseline' && $untracked['base_rub']===10000 && !isset($untracked['priced'])
     && $untracked['days']===0 && $ranked($signals[10],$untracked)['sort'][0]===3,
     'a current unprofiled handoff can use only a complete form and its departure, never a price');
+// A family can complete timing and party after answering the first date
+// prompt with an unrelated place. That place cannot establish a destination.
+$pdo->exec('SAVEPOINT family_timing; DELETE FROM messages WHERE conversation_id=10 AND id<=100');
+$future=(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->modify('+17 days');
+$months=explode(' ','января февраля марта апреля мая июня июля августа сентября октября ноября декабря');
+$literal=$future->format('j').$months[(int)$future->format('n')-1];
+$sequence=[85=>'Когда планируете отдых? Можно указать примерные даты.',86=>'Хургада',
+    87=>'Из какого города планируете вылет?',88=>'Казань',89=>'Сколько будет взрослых туристов?',90=>'1',
+    91=>'Будут дети? Если да — сколько?',92=>'Да',93=>'Будут дети? Если да — сколько?',94=>'2ребёнка',
+    95=>'Сколько лет детям?',96=>'4года 9лет',97=>'На сколько ночей планируете поездку?',98=>'8',
+    99=>'Какая ориентировочная дата вылета?',100=>$literal];
+$familyRows=[];
+foreach ($sequence as $id=>$text) {
+    $customer=$id%2===0;
+    $message=[$customer?'inbound':'outbound',$customer?'customer':'ai',$text,
+        json_encode(ConversationRecordClock::stamp(['type'=>'message'],$at-100+$id))];
+    $pdo->prepare("INSERT INTO messages VALUES(?,10,?,?,?,'telegram',?,NULL)")->execute([$id,...$message]);
+    $familyRows[$id]=array_combine(['direction','sender_type','body','meta'],$message);
+}
+$bound=Manager3IdeaSignals::read($pdo,7,$after);
+$bound[10]['evidence']=Manager3IdeaInterest::evidence(['input_id'=>100,'input_meta'=>$familyRows[100]['meta'],'input_text'=>$literal]);
+$value=$forecast($after,$bound,$now)[10];
+$sort=Manager3IdeaFeed::rank($after[0]+['first_reply'=>true],$work,$bound[10],$now,$value['value_rub'],true,
+    !empty($value['confirmed_request']),$value['deadline_days'] ?? null)['sort'];
+valueCheck(!empty($value['confirmed_request']) && $value['days']===17 && $value['value_rub']>$neutral['value_rub']
+    && $value['base_rub']===10000 && !isset($value['priced']) && !isset($value['fit']) && !isset($value['deadline_days'])
+    && $sort[0]===5 && $sort[1]===0 && $sort[2]===-$value['value_rub'],
+    'a current family handoff competes on timing without inventing a quote, destination or booking');
+$timing=static function(array $changes) use($familyRows,$at):array {
+    $list=$familyRows;
+    foreach ($changes as $id=>$body) {
+        if ($body===null) unset($list[$id]);
+        else $list[$id]['body']=$body;
+    }
+    return Manager3TripAnswers::nativeDates(array_reverse($list),$at);
+};
+$justDates=['from'=>$future->getTimestamp(),'until'=>$future->getTimestamp()];
+valueCheck($timing([91=>null,92=>null,94=>'1 ребёнок',96=>'6 лет',100=>preg_replace('/(\d+)/','$1 ',$literal)])===$justDates
+    && $timing([94=>'3 ребенка',96=>'1 год, 7 лет и 12 лет'])===$justDates,
+    'ordinary family answers with or without a repeated count return only the departure');
+foreach ([[88=>'не знаю'],[89=>'Сколько ночей?'],[92=>'Нет'],[94=>'3'],[96=>'4 9'],[96=>'18 лет, 4 года'],
+    [97=>'Сколько лет детям?'],[98=>'не знаю'],[100=>'31февраля'],[100=>$literal.' или позже']] as $change) {
+    valueCheck(!$timing($change),'family timing requires an unbroken, unambiguous series');
+}
+$pdo->exec('ROLLBACK TO family_timing; RELEASE family_timing');
 foreach ([[3,34],[1,4]] as [$begin,$end]) {
     $pdo->exec('SAVEPOINT flexible_range');
     $range=gmdate('d.m.Y',$at+$begin*86400+10800).' – '.gmdate('d.m.Y',$at+$end*86400+10800);
