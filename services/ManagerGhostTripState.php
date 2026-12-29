@@ -24,6 +24,14 @@ ghost_trip_state — ориентиры по диалогу. crm_stage — эт�
 Проверка цены или подбор сами по себе не повод для пустого draft. При смене условий отрази новое условие и уточни существенную неоднозначность или объясни, как изменится расчёт. Если турист готов бронировать, объясни следующий шаг по выбранному варианту. Не обещай бронь и не запрашивай документы. Если ответить безопасно нельзя или контакт не нужен, оставь draft=null.
 PROMPT;
 
+    private const TURN_RULES=<<<'PROMPT'
+
+
+customer_turn — реплики туриста от from до текущей. Прочти их вместе с предыдущей репликой менеджера (after_manager), учитывай более ранние открытые вопросы. Соседство не доказывает связь или согласие. При first_manager_reply коротко поздоровайся вместе с содержательным ответом. В продолжении повторяй приветствие лишь в ответ на новое приветствие туриста. Не выдумывай имя. Запрет контакта важнее. Одно приветствие не повод для draft.
+Сначала прямо ответь на вопросы туриста. Если спросили, на кого была указана сумма, назови только подтверждённый состав именно того предложения. Если по доступным данным состав неясен, нужна сверка исходного предложения. Не угадывай по новой заявке или непрочитанному фото. Отделяй прежнюю сумму от нового расчёта на всех с доплатами. Короткое «да» не подтверждает цену или бронь.
+Когда не хватает одного условия, задай один решающий вопрос без пересказа анкеты. Не добавляй вопросы ради продолжения разговора. Внутренний список проверок и преждевременные инструкции по брони опусти. Сохрани важные ограничения. По подтверждённым характеристикам вариантов покажи, чем они отвечают приоритету туриста и в чём компромисс. Это не доказывает текущую цену и наличие. Без данных не имитируй подборку.
+PROMPT;
+
     public static function enrich(PDO $pdo,array $packet,int $input): array
     {
         try {
@@ -78,13 +86,49 @@ PROMPT;
             ];
             self::scopeSources($context,$input);
             $instructions=$packet['instructions'].ManagerDraftClient::AUTOMATIC_IMMEDIATE_RULES.self::INSTRUCTIONS;
-            $body=ManagerDraftClient::automaticBody($instructions,$context,[],true);
-            if(strlen(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES){
+            $turn=$usableProfile?self::customerTurn($context,$rows,$start,$input):null;
+            if($turn!==null){
+                $context['ghost_trip_state']['customer_turn']=$turn;
+                $focused=$instructions.self::TURN_RULES;
+                if(self::fits($focused,$context)){
+                    $packet['context']=$context;
+                    $packet['instructions']=$focused;
+                    return $packet;
+                }
+                // Keep the original trip evidence when only the optional turn exceeds the budget.
+                unset($context['ghost_trip_state']['customer_turn']);
+            }
+            if(self::fits($instructions,$context)){
                 $packet['context']=$context;
                 $packet['instructions']=$instructions;
             }
         }catch(Throwable $ignored){/* Optional evidence cannot interrupt preparation. */}
         return $packet;
+    }
+
+    private static function fits(string $instructions,array $context): bool
+    {
+        $body=ManagerDraftClient::automaticBody($instructions,$context,[],true);
+        return strlen(json_encode($body,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR))<=ManagerDraftClient::MAX_REQUEST_BYTES;
+    }
+
+    /** Point into the existing, authorized history. Adjacency alone never proves consent. */
+    private static function customerTurn(array $context,array $managers,int $start,int $input): ?array
+    {
+        $messages=$context['messages'];
+        $i=count($messages)-1;
+        if(($context['as_of_message_id']??null)!==$input||$messages[$i]['id']!==$input||$start>=$input)return null;
+        for(;$i>=0;--$i){
+            $row=$messages[$i];
+            if($row['id']<=$start||$row['sender_type']!=='customer')break;
+            if(!empty($row['text_truncated']))return null;
+        }
+        $from=$messages[$i+1]['id'];
+        if($i>=0&&isset($managers[$messages[$i]['id']]))return ['from'=>$from,'after_manager'=>$messages[$i]['id']];
+        if($context['history_incomplete']===false&&!in_array('manager',array_column($messages,'sender_type'),true)){
+            return ['from'=>$from,'first_manager_reply'=>true];
+        }
+        return null;
     }
 
     /** Label the evidence in place. A click is recorded before the controller accepts or rejects it. */
