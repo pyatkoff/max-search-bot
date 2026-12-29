@@ -316,6 +316,8 @@ class DeployMonitorLockRegression(unittest.TestCase):
         (self.root / "max-search-bot-private-logs").mkdir()
         guard = ROOT / "tools/deploy_hotel_catalogue_guard.sh"
         service, endpoint, rule = "services/HotelOfferFeed.php", "feed/hotel-offers.php", "feed/.htaccess"
+        helper, data = "services/Max190FeedSupplement.php", "resources/max190-feed-supplement.json"
+        (app / "resources").mkdir()
         rule_bytes = (b"# Install last and only in an otherwise unconfigured feed directory.\n"
                       b"RewriteEngine On\nRewriteRule ^hotel-posts-(?:max|all)\\.xml$ hotel-offers.php [END]\n")
         telegram_rule = rule_bytes.replace(b"max|all", b"max|all|telegram")
@@ -332,7 +334,8 @@ class DeployMonitorLockRegression(unittest.TestCase):
         git("init", "-q", "--object-format=sha1")
         (app / "services").mkdir()
         (app / "services/baseline.php").write_bytes(b"baseline")
-        git("add", "services")
+        (app / "resources/baseline.json").write_bytes(b"{}")
+        git("add", "services", "resources")
         original = commit()
         (app / "feed").mkdir()
         exports = {app / f"feed/hotel-posts-{name}.xml": name.encode() for name in ("max", "all", "telegram")}
@@ -354,11 +357,11 @@ class DeployMonitorLockRegression(unittest.TestCase):
             nonlocal code
             for name, pin in releases[version].items():
                 self.assertEqual(code.count(pin), 1)
-                if installed_rule == version and not (version == telegram_rule and name == service):
+                if installed_rule == version and version != telegram_rule:
                     (app / name).write_bytes((ROOT / name).read_bytes())
                     self.assertEqual(git("hash-object", name), pin)
                 else:
-                    (app / name).write_bytes(b"fixture " + name.encode())
+                    (app / name).write_bytes(b"fixture " + version + name.encode())
                     code = code.replace(pin, git("hash-object", name))
 
         pair(rule_bytes)
@@ -399,10 +402,22 @@ class DeployMonitorLockRegression(unittest.TestCase):
         guard.write_text(code)
         git("add", service)
         removed47 = commit()
-        (app / service).write_bytes((ROOT / service).read_bytes())
-        self.assertEqual(git("hash-object", service), "77c4158f4e906c23b1af3a7e26edd7e9f5d75d3d")
+        (app / service).write_bytes(b"fixture prior 22-originals renderer")
+        code = code.replace("77c4158f4e906c23b1af3a7e26edd7e9f5d75d3d", git("hash-object", service))
+        guard.write_text(code)
         git("add", service)
         recovered = commit()
+        for path in (endpoint, service, helper, data):
+            (app / path).write_bytes((ROOT / path).read_bytes())
+        git("add", endpoint, service, helper)
+        partial = commit()
+        git("add", data)
+        expanded = commit()
+        (app / data).write_bytes(b"unapproved dataset")
+        git("add", data)
+        corrupt = commit()
+        (app / data).write_bytes((ROOT / data).read_bytes())
+        git("add", data)
         (app / "other").write_bytes(b"unrelated")
         git("add", "other")
         next_release = commit()
@@ -485,8 +500,27 @@ class DeployMonitorLockRegression(unittest.TestCase):
         release(recovered, False)
         tg.write_bytes(body)
         exports[tg] = body
+        release(expanded, False)
         release(recovered, True)
+        for name in (data, helper):
+            path = app / name
+            path.write_bytes(b"untracked")
+            release(expanded, False)
+            self.assertEqual(path.read_bytes(), b"untracked")
+            path.unlink()
+        release(partial, False)
+        release(corrupt, False)
+        release(expanded, True)
+        for name in (data, helper):
+            path = app / name
+            path.write_bytes(b"drift")
+            release(recovered, False)
+            path.write_bytes((ROOT / name).read_bytes())
         release(next_release, True)
+        release(corrupt, False)
+        release(partial, False)
+        release(removed47, False)
+        release(recovered, True)
         for target in (tracked, mixed, altered, original, prepared):
             release(target, False)
         for name in (service, endpoint, rule):
