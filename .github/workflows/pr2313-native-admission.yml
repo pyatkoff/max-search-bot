@@ -1,0 +1,40 @@
+name: APP PR2313 ordinary read-only release admission
+on:
+  push:
+    branches: [ops/admit-pr2313-tg16-12968a5d]
+    paths: ['.github/workflows/pr2313-native-admission.yml']
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.event.sender.id == 226193297 && github.run_attempt == 1 && github.event.before == '2e3645c53be106cb5d608fedda467d270cc77793'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the exact APP candidate
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 2e3645c53be106cb5d608fedda467d270cc77793
+          persist-credentials: false
+      - name: Verify the exact required checks and run ordinary admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: pyatkoff/max-search-bot
+        shell: bash
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/pulls/2313")
+          jq -e '(.state == "open") and (.draft == false) and (.head.sha == "2e3645c53be106cb5d608fedda467d270cc77793") and (.base.sha == "12968a5dcdc0f16ebeb402daf4b1dca72bc64f10") and (.changed_files == 6)' <<< "$pr" >/dev/null
+          for id in 52499325547 52499325574 52499325592; do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            jq -e '(.head_sha == "2e3645c53be106cb5d608fedda467d270cc77793") and (.run_attempt == 1) and (.status == "completed") and (.conclusion == "success")' <<< "$result" >/dev/null
+          done
+          slot=$(gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076")
+          updated=$(jq -er 'select(.id==6930365076 and .user.id==226193297 and .updated_at=="2026-12-29T10:15:40Z" and .body=="PR2325: установлено, выпуск свободен") | .updated_at' <<< "$slot")
+          node tools/release_priority.js --admit 2313 '2e3645c53be106cb5d608fedda467d270cc77793' '12968a5dcdc0f16ebeb402daf4b1dca72bc64f10'
+          gh api "repos/$GITHUB_REPOSITORY/issues/comments/6930365076" \
+            | jq -e --arg updated "$updated" 'select(.id==6930365076 and .user.id==226193297 and .body=="PR2325: установлено, выпуск свободен" and .updated_at==$updated) | .id==6930365076'
