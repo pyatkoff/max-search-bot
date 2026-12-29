@@ -11,6 +11,7 @@ require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/Manager3TripAnswers.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
+require_once __DIR__.'/ManagerGhostHandoff.php';
 
 /** Private ranking only. Never return the amounts or the underlying forecasts to the browser. */
 final class Manager3IdeaValue
@@ -31,7 +32,7 @@ final class Manager3IdeaValue
     /**
      * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,confirmed_request?:true}>
      */
     public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null): array
     {
@@ -109,13 +110,11 @@ final class Manager3IdeaValue
             if (!$allowed) continue;
             try {
                 $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover, array_intersect_key($packages,$allowed));
-                $profiles = [];
+                $profiles = $native = $saved = [];
                 foreach ($current as $id=>$item) {
                     $input = $inputs[$id] ?? [];
                     if ($cover) {
-                        if (!empty($input['support']) || !empty($input['restricted'])
-                            || ($input['sol']['reason_code'] ?? null) === 'support'
-                            || ($input['next_action'] ?? null) === 'no_contact') continue;
+                        if (self::blocked($input)) continue;
                         // No usable authorization or no eligible current profile: do not
                         // use any old price, private signal or trip-specific stage.
                         $out[$id] = self::general();
@@ -135,14 +134,38 @@ final class Manager3IdeaValue
                     if ($item['fresh'] && ($value=self::fallback($input))!==null) {
                         $out[$id]=$cover ? self::adjust($value,$item,$now) : $value;
                     }
+                    if (isset($item['handoff_at']) && !isset($item['package_journal'])) $native[$id]=$item;
+                }
+                foreach (self::nativeForms($pdo,$native,$now) as $id=>$dates) {
+                    $item=$native[$id];
+                    $item['context']['interest']='request';
+                    $item['context']['trip']=$dates;
+                    $base=self::fallback($inputs[$id]) ?? self::baseline('new',false,$item['context']);
+                    $out[$id]=self::adjust($base,$item,$now,false);
+                    if (($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
                 }
                 if ($profiles) {
-                    foreach (self::saved($pdo, $profiles, $inputs, $now, $cover) as $id=>$value) {
+                    $saved=self::saved($pdo, $profiles, $inputs, $now, $cover);
+                    foreach ($saved as $id=>$value) {
                         if ($value === null) {
                             unset($out[$id]);
                             if ($settled !== null) $settled[$id] = true;
                         } else $out[$id] = $value;
                     }
+                }
+                // Only a verified, current answer may carry a private sales check.
+                // A restart is not financial evidence. It can leave the operational
+                // status check intact without altering the underlying prior.
+                if ($cover) foreach ($current as $id=>$item) {
+                    $package=$packages[$id] ?? null;
+                    if (!isset($package['sales_check'],$out[$id]) || $item['excluded'] || !$item['manager_tail']
+                        || $item['status']!=='manager' || !empty($item['receipt_failed'])
+                        || $package['id']!==(int)$item['latest_message_id']
+                        || ($item['profile_id']!==null && !isset($saved[$id]))) continue;
+                    $restart=$item['restart'] && $package['sales_check']==='checkout' && $item['profile_id']===null
+                        && !isset($item['package_journal']);
+                    if (!$restart && ($item['reply_at'] ?? null)!==$package['at']) continue;
+                    $out[$id]['sales_check']=$package['sales_check'];
                 }
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
@@ -335,7 +358,7 @@ final class Manager3IdeaValue
     }
 
     /** Latest version and scope denial for native conversations alias c, shared by live and offline reads. */
-    public static function profileScopeSql(bool $mysql): array
+    public static function profileScopeSql(bool $mysql,bool $allSources=false): array
     {
         // Migration 066 indexes ASCII keys. Converting the indexed side to
         // utf8mb4 can scan the whole project for each native conversation.
@@ -349,9 +372,93 @@ final class Manager3IdeaValue
             AND pv.platform=$platform AND pv.customer_key=$customer AND pv.conversation_id=$conversation
             ORDER BY pv.id DESC LIMIT 1)";
         $denied = "EXISTS (SELECT 1 FROM modeled_conversion_profile_sources ps WHERE ps.project_key='anytour'
-            AND ps.platform=$platform AND ps.customer_key=$customer AND ps.conversation_id=$conversation
-            AND ps.source_status='scope_excluded')";
+            AND ps.platform=$platform AND ps.customer_key=$customer AND ps.conversation_id=$conversation"
+            .($allSources ? '' : " AND ps.source_status='scope_excluded'").')';
         return [$latest,$denied];
+    }
+
+    private static function blocked(array $input): bool
+    {
+        return !empty($input['support']) || !empty($input['restricted'])
+            || ($input['sol']['reason_code'] ?? null)==='support' || ($input['next_action'] ?? null)==='no_contact';
+    }
+
+    private static function pendingForm(array $item,array $input): bool
+    {
+        return $item['fresh'] && isset($input['input_id'],$item['context']) && !isset($input['idea_preview'])
+            && $item['context']['age']<3*86400 && $item['context']['interest']===null
+            && empty($item['context']['trip']['unresolved']);
+    }
+
+    private static function handoffAt(array $item,?string $json,int $now): ?int
+    {
+        if (ManagerGhostHandoff::target($json,(int)$item['latest_message_id'])!==(int)$item['input_id']) return null;
+        $at=ConversationRecordClock::read($json);
+        $meta=json_decode($json,true,32);
+        if ($at<$item['input_at'] || $at>$now || !empty($meta['is_deleted']) || !empty($meta['is_spam'])
+            || !empty($meta['is_hidden']) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
+            || isset($meta['edited_at']) || ($meta['project_key'] ?? 'anytour')!=='anytour') return null;
+        return $at;
+    }
+
+    /** One bounded read per admitted page. A partial journal, missing table or
+     * changed owner never grants permission to bypass profile verification. */
+    private static function nativeForms(PDO $pdo,array $permitted,int $now): array
+    {
+        if (!$permitted) return [];
+        [$latest,$anySource]=self::profileScopeSql($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql',true);
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $owner=InternalOwnerDialogueScope::conversationSql('c');
+        $recent='SELECT * FROM (SELECT id,conversation_id FROM messages WHERE conversation_id=? ORDER BY id DESC LIMIT 17) recent';
+        $batch=implode(' UNION ALL ',array_fill(0,count($permitted),$recent));
+        $rows=[];
+        try {
+            $q=$pdo->prepare("SELECT c.id cid,c.channel,c.customer_id,c.customer_channel_id,c.source_id,c.status,c.manager_id,
+                s.id,s.sender_type,s.sender_id,s.direction,s.channel message_channel,
+                CASE WHEN LENGTH(s.text)<=1024 THEN s.text END body,
+                CASE WHEN LENGTH(s.metadata_json)<=4096 THEN s.metadata_json END meta
+                FROM ($batch) turns JOIN conversations c ON c.id=turns.conversation_id
+                LEFT JOIN messages s ON s.id=turns.id
+                    AND NOT EXISTS (SELECT 1 FROM modeled_conversion_profile_sources x WHERE x.project_key='anytour'
+                        AND x.source_kind='message' AND x.source_id=turns.id)
+                    AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions j WHERE j.project_key='anytour'
+                        AND j.source_kind='message' AND j.source_id=turns.id)
+                WHERE $open AND NOT $owner AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
+                    AND $latest IS NULL AND NOT $anySource
+                ORDER BY c.id,turns.id DESC");
+            $q->execute(array_keys($permitted));
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=(int)$r['cid'];
+                if (!isset($permitted[$id])) continue;
+                $item=$permitted[$id];
+                foreach (['channel','customer_id','customer_channel_id','source_id','status','manager_id'] as $field) {
+                    if ((string)$item[$field] !== (string)$r[$field]) {
+                        unset($permitted[$id]);
+                        continue 2;
+                    }
+                }
+                if ($r['id']===null || $r['message_channel']!==$item['channel']) {
+                    unset($permitted[$id]);
+                    continue;
+                }
+                $rows[$id][]=$r;
+            }
+        } catch (PDOException $unavailable) {
+            return [];
+        }
+        $out=[];
+        foreach ($rows as $id=>$list) {
+            if (!isset($permitted[$id])) continue;
+            $item=$permitted[$id];
+            $ack=array_shift($list);
+            if ((int)$ack['id']!==(int)$item['latest_message_id'] || $ack['sender_type']!=='ai'
+                || $ack['sender_id']!==null || $ack['direction']!=='outbound'
+                || self::handoffAt($item,$ack['meta'],$now)!==$item['handoff_at']
+                || (int)($list[0]['id'] ?? 0)!==(int)$item['input_id']) continue;
+            $dates=Manager3TripAnswers::nativeDates($list,(int)$item['input_at']);
+            if ($dates) $out[$id]=$dates;
+        }
+        return $out;
     }
 
     private static function current(PDO $pdo, array $allowed, array $messages, array $inputs, int $now, bool $cover,
@@ -433,12 +540,12 @@ final class Manager3IdeaValue
                 : $messages[$id] === (int)$item['latest_message_id'];
             $item['fresh'] = $matches && $verified && $at > $now - ModeledConversionSemanticPrediction::HORIZON_SECONDS;
             $item['context'] = null;
+            $package=$packages[$id] ?? null;
             if ($cover && $matches && ($verified || (!$hasSignal && $item['manager_tail'] && $item['status']==='manager'))
                 && ($hint['id'] ?? null) === $messages[$id] && ($hint['at'] ?? null) === $at) {
                 $item['context'] = ['interest'=>$hint['interest'] ?? null,'age'=>$now-$at,'trip'=>$hint['trip'] ?? []];
                 // A delivered private review cannot change another turn, a
                 // denied source or any saved prediction. No price goes on the wire.
-                $package=$packages[$id] ?? null;
                 // A short quote is never a review. Only the verified reply
                 // path below may link it to a customer and a delivery.
                 if ($package && empty($package['estimate_only']) && !$hasSignal && !$item['excluded'] && $item['manager_tail'] && $item['status']==='manager'
@@ -473,6 +580,10 @@ final class Manager3IdeaValue
                             && ($action || ($reply['_manager_reply_boundary']['customer_message_id'] ?? null)===(int)$item['input_id'])))) {
                     if (isset($item['review']) && $packages[$id]['at']!==$replyAt) unset($item['review'],$item['options']);
                     $item['reply_at']=$replyAt;
+                    if (($package['sales_check'] ?? null)==='checkout' && $package['id']===(int)$item['latest_message_id']
+                        && $package['at']===$replyAt && !$action && $item['context'] && !$item['restart']) {
+                        $item['context']['interest']='booking';
+                    }
                     if ($action) $item['button']=true;
                     if ($action || $at<$now-self::ACTIVITY_WINDOW) {
                         // A button or an old request carries no transferable
@@ -563,6 +674,10 @@ final class Manager3IdeaValue
                     }
                 }
             }
+            if ($cover && !$item['excluded'] && $item['last_role']==='ai' && !self::blocked($input)
+                && self::pendingForm($item,$input)) {
+                $item['handoff_at']=self::handoffAt($item,$item['reply_meta'],$now);
+            }
             unset($item['input_meta'],$item['reply_meta']);
             $current[$id] = $item;
         }
@@ -579,10 +694,15 @@ final class Manager3IdeaValue
                 $current[$id]['stage']='new';
             }
         }
-        $tracked=array_filter($current,static fn($r)=>isset($r['package_journal']) && (isset($r['review']) || isset($r['reply_at'])));
+        $tracked=array_filter($current,static fn($r)=>isset($r['package_journal']) && (isset($r['review']) || isset($r['reply_at'])
+            || isset($r['handoff_at'],$r['profile_id'])));
         if ($tracked) {
-            $ok=self::verifiedOffers($pdo,$tracked,$packages,$now,$mysql);
+            $ok=self::verifiedOutbound($pdo,$tracked,$packages,$now,$mysql);
             foreach (array_diff_key($tracked,$ok) as $id=>$_) {
+                if (isset($current[$id]['handoff_at'])) {
+                    unset($current[$id]['handoff_at']);
+                    continue;
+                }
                 $current[$id]['receipt_failed']=true;
                 if (isset($current[$id]['reply_at'])) {
                     $current[$id]['context']=null;
@@ -620,22 +740,22 @@ final class Manager3IdeaValue
         }
     }
 
-    /** One bounded check for already journalled offers. A broken or superseded source
-     *  withholds its price without affecting the other inbox rows or granting contact. */
-    private static function verifiedOffers(PDO $pdo,array $tracked,array $packages,int $now,bool $mysql): array
+    /** One bounded check for journalled offers and handoff receipts.
+     *  A broken or superseded source cannot establish either. */
+    private static function verifiedOutbound(PDO $pdo,array $tracked,array $packages,int $now,bool $mysql): array
     {
         if (!$mysql) new ModeledConversionStream($pdo);
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
         $marks=implode(',',array_fill(0,count($tracked),'?'));
         $fields=Manager3TripAnswers::journalFields($mysql);
         try {
-            $q=$pdo->prepare("SELECT s.conversation_id cid,y.journal_id,y.platform channel,y.customer_key customer,
+            $q=$pdo->prepare("SELECT s.conversation_id cid,s.sender_type,y.journal_id,y.platform channel,y.customer_key customer,
                 y.conversation_id scope_id,j.observed_at_unix,$hash digest,$fields
                 FROM messages s JOIN modeled_conversion_profile_sources y ON y.project_key='anytour'
                     AND y.source_kind='message' AND y.source_id=s.id AND y.source_status='present'
                 JOIN modeled_conversion_stream_versions j ON j.id=y.journal_id AND j.project_key=y.project_key
                     AND j.source_kind=y.source_kind AND j.source_id=s.id
-                WHERE s.id IN ($marks) AND s.sender_type='manager' AND s.direction='outbound'
+                WHERE s.id IN ($marks) AND s.sender_type IN ('manager','ai') AND s.direction='outbound'
                     AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v WHERE v.project_key=j.project_key
                         AND v.source_kind=j.source_kind AND v.source_id=j.source_id AND v.version_no>j.version_no)");
             $q->execute(array_column($tracked,'latest_message_id'));
@@ -643,8 +763,9 @@ final class Manager3IdeaValue
             while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
                 $id=(int)$r['cid'];
                 $item=$tracked[$id] ?? null;
-                $at=$item['reply_at'] ?? $packages[$id]['at'] ?? null;
+                $at=$item['handoff_at'] ?? $item['reply_at'] ?? $packages[$id]['at'] ?? null;
                 if (!$item || !is_int($at) || (string)$item['package_journal']!==(string)$r['journal_id']
+                    || $r['sender_type']!==(isset($item['handoff_at']) ? 'ai' : 'manager')
                     || $r['source_status']!=='present' || $r['payload_status']!=='copied'
                     || $r['project_key']!=='anytour' || $r['source_kind']!=='message'
                     || (string)$r['source_id']!==(string)$item['latest_message_id']
@@ -802,9 +923,15 @@ final class Manager3IdeaValue
                 && $prediction['status']!=='known_outcome' && empty($money['payment_hold_observed'])) {
                 $engaged[$id]=$item;
             }
+            // Only a bound unanswered turn may use a complete questionnaire for
+            // priority. A generic bot message or later restart has no input ID.
+            if ($cover && isset($item['activity']) && self::pendingForm($item,$inputs[$id] ?? [])
+                && ($item['activity']['role']==='customer' || isset($item['handoff_at']))) {
+                $item['pending_form']=true;
+            }
             if ($checkAnswers && isset($out[$id]) && $item['context'] && $item['context']['age']<=self::ACTIVITY_WINDOW
                 && !isset($item['metadata_only']) && empty($item['context']['trip']['unresolved'])
-                && (isset($item['reply_at']) || isset($engaged[$id]) || (!empty($item['options']) && isset($item['review']))
+                && (isset($item['pending_form']) || isset($item['reply_at']) || isset($engaged[$id]) || (!empty($item['options']) && isset($item['review']))
                     || ($item['fresh'] && $item['context']['age']<86400 && $item['context']['interest']===null
                         && $prediction['status']==='insufficient_context'))) {
                 $refs=[];
@@ -827,6 +954,20 @@ final class Manager3IdeaValue
                 }
                 $out[$id]=self::answered($item,$now,$answers,$turns[$id] ?? 0);
                 continue;
+            }
+            if (isset($item['pending_form'])) {
+                if ($dates=Manager3TripAnswers::confirmedDates($answers)) {
+                    $item['context']['interest']='request';
+                    $item['context']['trip']=$dates;
+                    // Retain a saved probability and its original horizon. A
+                    // provisional estimate still receives the participation discount.
+                    $out[$id]=$out[$id]['source']==='saved'
+                        ? self::adjust($out[$id],$item,$now,false)
+                        : self::interaction($item,$now,$answers,$turns[$id] ?? 0);
+                    if (($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
+                    continue;
+                }
+                if ($out[$id]['source']==='saved') continue;
             }
             if (!$answers || isset($engaged[$id])) continue;
             $item['context']['trip']+=$answers;

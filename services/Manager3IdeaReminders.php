@@ -41,6 +41,12 @@ final class Manager3IdeaReminders
         $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
         $out = [];
         foreach ($eligible as $id=>$row) {
+            if ($forecast && $work[$id]['task_id']===null && !isset($bookings[$id])
+                && ($row['lead_outcome'] ?? null)!=='won' && $row['lead_stage_key']!=='won'
+                && ($check=self::salesCheck($row,$contacts[$id]))!==null) {
+                $out[$id]=$check;
+                continue;
+            }
             if ($forecast && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
                 && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
                 $estimates[$id]=self::package($row,$contacts[$id]);
@@ -122,6 +128,19 @@ final class Manager3IdeaReminders
             'options'=>$contact['options'] ?? [],'estimate_only'=>!empty($contact['estimate_only'])];
     }
 
+    /** A check of our own answer, not a contact reminder. No earlier price,
+     * mismatched total, Ghost, customer turn, task or reply shortcut. */
+    private static function salesCheck(array $row,array $contact): ?array
+    {
+        $check=isset($contact['checkout']) ? 'checkout' : ($contact['offer_gap'] ?? null);
+        if ($check===null) return null;
+        $last=$contact['last_touch'];
+        $entry=self::entry($row,$check==='checkout' ? 'check_booking' : 'check_offer','review',5,-$last);
+        $entry['idea']['sales_check']=$check;
+        $entry['package']=['id'=>(int)$row['latest_message_id'],'at'=>$last,'estimate_only'=>true,'sales_check'=>$check];
+        return $entry;
+    }
+
     private static function review(array $row,array $contact): array
     {
         $last=$contact['last_touch'];
@@ -148,6 +167,11 @@ final class Manager3IdeaReminders
         }
         $out=[];
         foreach (Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,$estimates!==null) as $id=>$contact) {
+            if ($estimates!==null && $work[$id]['task_id']===null
+                && ($check=self::salesCheck($eligible[$id],$contact))!==null) {
+                $out[$id]=$check;
+                continue;
+            }
             if ($estimates!==null && isset($contact['package_rub'])) {
                 $estimates[$id]=self::package($eligible[$id],$contact);
             }

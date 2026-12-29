@@ -172,6 +172,24 @@ foreach ([33=>'Готовы бронировать!',34=>'Давайте заб�
     $add($cid,$cid*1000+1,$text,$cid===39 ? ['forwarded'=>true] : []);
 }
 $signals = $read();
+foreach (['Ищем на троих. Завтра хочу забронировать тур','В среду забронирую. Нужен прямой рейс.',
+    'Во вторник мы забронируем этот вариант!'] as $sentence) {
+    signalsCheck(Manager3IdeaSignals::intent($sentence,[])['ready_to_book'],'dated decision');
+    foreach ([['forwarded'=>true],['type'=>'callback'],['is_bot'=>true]] as $bad) {
+        signalsCheck(!Manager3IdeaSignals::intent($sentence,$bad)['ready_to_book'],'untrusted dated decision');
+    }
+}
+foreach (['В среду забронирую?', 'В среду забронирую. Если успею.', 'Завтра забронирую. Хотя нет.',
+    'Я передумала. Завтра забронирую.', 'Он сказал. Завтра забронирую.', '«В среду забронирую»',
+    'В среду забронирую у других', 'В среду забронирую. Но не этот тур',
+    'Завтра забронирую. '.str_repeat('а',241)] as $sentence) {
+    signalsCheck(!Manager3IdeaSignals::intent($sentence,[])['ready_to_book'],'no clear commitment');
+}
+foreach (['С 23 марта на 7-8 ночей','С 31 февраля на 8 ночей','С 12 января','Если с 12 января на 6 ночей'] as $k=>$text) {
+    $hint=Manager3IdeaInterest::evidence(['input_id'=>11,'input_text'=>$text,
+        'input_meta'=>json_encode(ConversationRecordClock::stamp([],strtotime('2026-12-10 UTC')))]);
+    signalsCheck(($hint['interest']==='request')===($k===0),'date and nights only '.$k);
+}
 foreach (range(33,44) as $cid) {
     signalsCheck(($signals[$cid]['ready_to_book'] ?? null) === ($cid<=35 || $cid===42 || $cid===43),'explicit booking only '.$cid);
 }

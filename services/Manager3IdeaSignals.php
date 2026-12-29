@@ -59,6 +59,8 @@ final class Manager3IdeaSignals
         if ($actor===null && PHP_SAPI!=='cli') throw new LogicException('cli_only');
         $pending=array_filter($rows,static fn(array $row)=>$work[$row['id']]['needed'] ?? false);
         $inputs=self::load($pdo,$actor,array_values($pending),$role);
+        $photos=array_filter($inputs,static fn(array $i)=>!empty($i['plain_photo']) && isset($i['input_at']));
+        if ($photos) self::beforePhoto($pdo,$photos,$inputs);
         $inputs+=self::interrupted($pdo,array_filter($pending,static fn(array $row)=>!isset($inputs[$row['id']])));
         $tails=array_filter($inputs,static fn(array $i)=>isset($i['input_id'])
             && (!empty($i['courtesy']) || !empty($i['continuation'])));
@@ -74,6 +76,38 @@ final class Manager3IdeaSignals
             elseif (isset($item['evidence'])) $inputs[$id]['evidence']=$item['evidence'];
         }
         return $inputs;
+    }
+
+    /** A burst ending in one uncaptioned photo can retain a dated commitment.
+     * Only the adjacent customer turn, never a draft, preview or estimate. */
+    private static function beforePhoto(PDO $pdo,array $photos,array &$inputs): void
+    {
+        $driver=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+        $answer=ManagerReplyQueueService::answeredThroughSql('c',$driver==='mysql');
+        $human=ManagerPreparationEligibility::customerSql('p',$driver);
+        foreach (array_chunk($photos,200,true) as $page) {
+            $ids=self::slots($page);
+            $q=$pdo->prepare("SELECT c.id,m.id AS input_id,SUBSTR(p.text,1,241) AS text,
+                    SUBSTR(p.metadata_json,1,4097) AS meta
+                FROM conversations c JOIN messages m ON m.conversation_id=c.id AND m.id IN ($ids)
+                JOIN messages p ON p.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id
+                    AND l.id<m.id ORDER BY l.id DESC LIMIT 1)
+                WHERE c.id IN ($ids) AND p.channel=c.channel AND $human AND p.id>($answer)");
+            $q->execute([...array_column($page,'input_id'),...array_keys($page)]);
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=$r['id'];
+                if ((int)$r['input_id']!==$page[$id]['input_id']) continue;
+                $at=ConversationRecordClock::read($r['meta']);
+                $delta=$page[$id]['input_at']-($at ?? 0);
+                $meta=json_decode($r['meta'] ?? '',true,32);
+                $text=(string)$r['text'];
+                if (!$at || $delta<0 || $delta>120 || !is_array($meta) || !empty($meta['attachments'])
+                    || !empty($meta['linked_message']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
+                    || isset($meta['edited_at']) || mb_strlen($text,'UTF-8')>240 || !self::datedDecision($text)) continue;
+                $intent=self::intent($text,$meta);
+                if ($intent['ready_to_book'] && !$intent['support']) $inputs[$id]['photo_decision']=true;
+            }
+        }
     }
 
     private static function priorIntent(PDO $pdo,array $tails,array &$inputs,array &$work): void
@@ -205,6 +239,12 @@ final class Manager3IdeaSignals
             $courtesy = Manager3TurnSignals::classify($text,$meta)==='courtesy';
             $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
                 'sol'=>null,'ghost_ready'=>false,'next_action'=>null] + self::intent($prefix,$meta);
+            if ($tail===$input && in_array(trim($prefix),['','📎 Фото'],true)
+                && ($meta['type'] ?? 'message')==='message' && empty($meta['is_spam']) && empty($meta['is_hidden'])
+                && !isset($meta['edited_at']) && empty($meta['forwarded']) && empty($meta['is_forwarded'])
+                && empty($meta['forward_origin']) && empty($meta['linked_message'])
+                && is_array($meta['attachments'] ?? null) && count($meta['attachments'])===1
+                && in_array($meta['attachments'][0]['type'] ?? null,['photo','image'],true)) $signals[$cid]['plain_photo']=true;
             if (!$courtesy && Manager3TurnSignals::continuation($text,$meta)!==null) $signals[$cid]['continuation']=true;
         }
         if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
@@ -219,7 +259,8 @@ final class Manager3IdeaSignals
             && empty($meta['is_deleted']) && empty($meta['is_bot']) && ($meta['type'] ?? 'message') === 'message'
             && (empty($meta['linked_message']) || ($meta['linked_message']['type'] ?? null) === 'reply');
         return [
-            'ready_to_book'=>$direct && mb_strlen($prefix,'UTF-8') <= 240 && ($type==='booking' || self::bookingRequest($prefix)),
+            'ready_to_book'=>$direct && empty($meta['is_hidden']) && empty($meta['is_spam']) && !isset($meta['edited_at'])
+                && mb_strlen($prefix,'UTF-8') <= 240 && ($type==='booking' || self::bookingRequest($prefix)),
             'support'=>$type==='support',
         ];
     }
@@ -228,6 +269,7 @@ final class Manager3IdeaSignals
     // direct decisions, never a click, a hypothetical price or a quoted offer.
     private static function bookingRequest(string $text): bool
     {
+        if (self::datedDecision($text)) return true;
         return preg_match('~\A\s*(?:(?:да|хорошо|мы|я|тогда)[,\s]+){0,2}(?:
             (?:готов[аы]?|хочу|хотим|давайте)\s+(?:за)?бронировать
             |(?:давайте\s+)?(?:за)?бронируем|(?:за)?бронируйте|забронируй(?:те)?
@@ -236,6 +278,19 @@ final class Manager3IdeaSignals
         )(?:\s+(?:(?:этот|первый|второй|третий)\s+)?(?:тур|вариант|отель))?
         (?:[,\s]+пожалуйста)?(?:[.!…,]\s*(?:как\s+(?:оплатить|внести\s+предоплату)|куда\s+платить)\s*\?)?
         [.!…\s]*\z~iuxD',$text) === 1;
+    }
+
+    /** A dated commitment must be a complete first-person sentence.
+     * Other clauses may describe the trip, but must not qualify the decision. */
+    private static function datedDecision(string $text): bool
+    {
+        $text=trim(preg_replace('~\s+~u',' ',$text) ?? '');
+        if (preg_match('~[«»"“”„>?？:]|https?|(?:^| )/|\b(?:не|нет|если|но|пока|может|возможно|наверное|подума\pL*'
+            .'|передумал\pL*|отмен\pL*|вместо|вчера|хотел\pL*|раньше|уже|сам[аи]?|у других|сказал\pL*'
+            .'|написал\pL*|говор\pL*|ответил\pL*|пиш\pL*|при условии|пришлось|бы)\b~iu',$text)) return false;
+        return preg_match('~(?:^|[.!] +)(?:сегодня|завтра|в (?:понедельник|среду|четверг|пятницу|субботу|воскресенье)'
+            .'|во вторник) (?:я |мы )?(?:забронирую|забронируем|(?:хочу|хотим) забронировать)'
+            .'(?: (?:этот )?(?:тур|вариант|отель))?(?:[.!]|$)~iuD',$text)===1;
     }
 
     /** Delayed greeting after a burst. Require the exact queue boundary and at most
