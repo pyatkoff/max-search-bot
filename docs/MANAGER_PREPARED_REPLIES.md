@@ -976,6 +976,19 @@ message text, read acknowledgements or generation requests are needed.
   successful visibility check, capped at one hour. Retries keep the first value.
   Do not add these two distributions or apply the open-chat target to either.
 
+To compare a shown draft with the first verified manager send, use
+`quality_history.lanes.prepared.ghost_comparisons.start_cursor` under
+`quality:read`. Follow every `next_cursor`, including empty pages, until
+`has_more=false`. The inventory scans retained automatic drafts. To reproduce
+a report within that retention period, filter `saved_at` (UTC),
+`ghost_comparison.shown_at_utc` in the sending cabinet and
+`ghost_comparison.sent_at_utc` (event receipt) to the same UTC `[from,until)`.
+Read the signed prepared reference for the draft and match `conversation_id`
+and `ghost_comparison.message_id` to the native dialogue and outbound message.
+Do not substitute the next message in time. A deleted or edited message may
+leave the original wording unverifiable. The recorded result measures text
+reuse. Even a complete rewrite can preserve the advice.
+
 For readiness use `quality_history.lanes.prepared.ghost_events.ready_since_2187_cursor`.
 This private aggregate covers up to seven days of recorded text inputs with
 a routed webhook attempt since #2187. It groups by the original assigned
