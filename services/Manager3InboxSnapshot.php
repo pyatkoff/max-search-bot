@@ -98,6 +98,9 @@ final class Manager3InboxSnapshot
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
                 if ($ideas) {
                     $entry['idea'] = $row['idea'];
+                    if ($role==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
+                        $entry['delivery_check']=true;
+                    }
                     // An interrupted turn can explain priority but cannot
                     // authorize a shortcut, draft or deferral.
                     if (isset($row['idea']['departure_soon'])) $turn=null;

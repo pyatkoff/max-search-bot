@@ -187,28 +187,34 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   notice.setAttribute('role','status');
   // Keep the disclosure in the same keyboard sequence as the rows. A search
   // reveals its own matches without changing the manager's unfiltered choice.
-  let reviewOpen=false, foldedSearch=false, unansweredOnly=false;
+  let reviewOpen=false, foldedSearch=false, reviewFilter=null;
   const reviewGroup=el('div','m3in-review'), reviewCount=el('span','');
-  function showReviews(event) {
+  const reviewTotal=el('span','m3in-review-total');
+  function showReviews(event,filter=null,jump=false) {
     if (event.detail>1 || closed || busy || sheet || !list.contains(reviewGroup) || !canUseList() ||
         root.hidden || doc.hidden || event.currentTarget.hidden || (connect && !doc.hasFocus())) return;
-    const jump=event.currentTarget===reviewJump;
-    const all=event.currentTarget===reviewToggle;
-    const expand=!all || unansweredOnly || reviewToggle.getAttribute('aria-expanded')!=='true';
-    unansweredOnly=jump || (!all && !unansweredOnly);
+    const expand=!!filter || reviewToggle.getAttribute('aria-expanded')!=='true';
+    reviewFilter=jump || filter!==reviewFilter ? filter : null;
     if (lastFilter?.query) foldedSearch=!expand;
     else reviewOpen=expand;
-    const current=unansweredOnly ? lastFilter.found.find(row=>row.idea?.unanswered)
+    const current=reviewFilter ? lastFilter.found.find(reviewFilter.matches)
       : Array.from(visible.keys()).find(row=>visible.get(row).classList.contains('m3in-featured'));
     renderRows(undefined,true,current?.id);
-    if (jump) unansweredToggle.focus({preventScroll:true});
+    if (jump) (filter.toggle.hidden ? reviewToggle : filter.toggle).focus({preventScroll:true});
     if (expand) reviewGroup.scrollIntoView({block:'start'});
   }
+  function reviewCategory(name,key,label,matches) {
+    const filter={label,matches};
+    filter.toggle=button('m3in-'+name,'',event=>showReviews(event,filter));
+    filter.jump=button('m3in-'+key+'-jump','',event=>showReviews(event,filter,true));
+    return filter;
+  }
+  const pendingReviews=reviewCategory('unanswered','review','Без ответа',row=>row.idea?.unanswered);
+  const deliveryReviews=reviewCategory('delivery','delivery','Ошибки доставки',row=>row.deliveryCheck);
+  const reviewCategories=[pendingReviews,deliveryReviews];
   const reviewToggle=button('m3in-review-toggle','',showReviews);
-  const unansweredToggle=button('m3in-unanswered','',showReviews);
-  const reviewJump=button('m3in-review-jump','',showReviews);
   reviewToggle.append(reviewCount,icon('M6 9l6 6 6-6'));
-  reviewGroup.append(reviewToggle,unansweredToggle);
+  reviewGroup.append(reviewToggle,...reviewCategories.map(filter=>filter.toggle));
   const postponed=el('details','m3in-postponed');
   postponed.hidden=true;
   const searchBox=el('div','m3in-query');
@@ -263,7 +269,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const draftKey=row=>row.channel+'/'+row.id;
   // The reader keeps the original capability for the open transcript. An
   // updated list may replace or drop its button without replacing that chat.
-  const isSelected=row=>!!selected && draftKey(selected)===draftKey(row);
+  const isSelected=row=>!!selected && selected.deliveryCheck===row.deliveryCheck && draftKey(selected)===draftKey(row);
   const listedRow=row=>row && (visible.has(row)?row:rows.find(item=>draftKey(item)===draftKey(row)));
   // A label helps a person choose. It never keys a draft, request or selection.
   const duplicates=new Set();
@@ -1577,7 +1583,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       check.disabled=composing || changed || !trip.panel.hidden || quote===null || (!quote && !field.value.trim()) ||
         !!conflict || (!!required && !verified.checked);
       check.textContent=!preview.hidden?'К правке':required?'Предпросмотр':quote && field.value?'Сверил текст · посмотреть':review?'Сверил · посмотреть':'Предпросмотр';
-      visible.get(listedRow(row))?.classList.toggle('m3in-has-draft',hasDraft(row));
+      const current=listedRow(row);
+      visible.get(current)?.classList.toggle('m3in-has-draft',!current.deliveryCheck && hasDraft(row));
     }
     // The control survives an automatic refresh. Never retarget a held
     // pointer or key to a new proposal, even when both texts are identical.
@@ -2159,7 +2166,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     dismissPreview();
     pendingQuery='';
     channelFilter.hidden=true;
-    reviewJump.remove();
+    for (const filter of reviewCategories) filter.jump.remove();
+    reviewTotal.remove();
     searchText.clear();
     duplicates.clear();
     visible.clear();
@@ -2170,7 +2178,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function wipe() {
     stopFeed();
     setPagination();
-    reviewOpen=foldedSearch=unansweredOnly=false;
+    reviewOpen=foldedSearch=false;
+    reviewFilter=null;
     foreground=null;
     journeys.clear();
     pendingDecision?.controller.abort();
@@ -2333,6 +2342,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         idea.contextual?'Оценка по переписке':'Базовый прогноз'));
   }
   function ideaAction(row) {
+    // recorded/day date the last message, never the delivery failure.
+    if (row.deliveryCheck) return ['Проверить доставку','После ошибки нет ответа в чате'];
     if (row.idea?.backlog) {
       const stamp=row.recorded || row.idea.since;
       const date=stamp?briefTime(stamp)+' МСК':calendarDay(row.day);
@@ -2622,7 +2633,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
     const person=el('div','m3in-contact');
-    const when=row.recorded?briefTime(row.recorded)+' МСК':calendarDay(row.day);
+    const when=row.deliveryCheck?'':row.recorded?briefTime(row.recorded)+' МСК':calendarDay(row.day);
     const who=el('div','');
     who.append(el('h3','',row.name || 'Без имени'),el('small','',[channelLabel(row),when].filter(Boolean).join(' · ')));
     person.append(portrait(row),who);
@@ -2726,7 +2737,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       item.append(meta);
     }
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
-    item.classList.toggle('m3in-has-draft',hasDraft(row));
+    item.classList.toggle('m3in-has-draft',!row.deliveryCheck && hasDraft(row));
     bindPreview(row,item);
     if (ideas && canReply(row)) item.parentElement.append(replyButton(row,item,'m3in-reply','Ответить'));
     return item;
@@ -2820,7 +2831,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const next=target.dataset.view==='ideas';
     if (next!==ideas) {
       ideas=next;
-      reviewOpen=foldedSearch=unansweredOnly=false;
+      reviewOpen=foldedSearch=false;
+      reviewFilter=null;
       title.hidden=ideas;
       cancelOpen();
       cancelHold();
@@ -2901,32 +2913,48 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     let matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
     if (q!==prior?.query || selectedChannel!==prior?.channel) {
       foldedSearch=false;
-      if (prior) unansweredOnly=false;
+      if (prior) reviewFilter=null;
     }
     const review=ideas ? matches.filter(row=>row.idea?.backlog) : [];
-    // Count only admitted matches on this page. An older server that does
-    // not mark unanswered rows cannot produce a guessed count from previews.
-    const unanswered=review.filter(row=>row.idea.unanswered).length;
-    if (!unanswered) {
-      unansweredOnly=false;
-      if (doc.activeElement===unansweredToggle || doc.activeElement===reviewJump) {
+    // Both subsets may contain the same review. Never add their counts or
+    // infer either marker from a preview on an older server.
+    const pending=review.filter(pendingReviews.matches).length;
+    const deliveries=review.filter(deliveryReviews.matches).length;
+    const both=pending>0 && deliveries>0;
+    // Both jumps stay in reach above the scrollable list. Do not repeat a
+    // second pair of filters at the top of the same mobile viewport.
+    const headerFilters=deliveries>0 && !pages.hidden;
+    const local=pagination?.pages>1 ? ' на странице' : '';
+    const total='На разбор'+local+' · '+review.length;
+    if (both) {
+      reviewTotal.textContent=total;
+      if (!pageInfo.contains(reviewTotal)) pageInfo.append(reviewTotal);
+    } else reviewTotal.remove();
+    function showCategory(filter,count) {
+      const {toggle,jump,label}=filter;
+      if (((!count || headerFilters) && doc.activeElement===toggle) || (!count && doc.activeElement===jump)) {
         (review.length ? reviewToggle : search).focus({preventScroll:true});
       }
+      toggle.hidden=!count || headerFilters;
+      if (!count) {
+        if (reviewFilter===filter) reviewFilter=null;
+        jump.remove();
+        return;
+      }
+      toggle.textContent=label+' · '+count;
+      toggle.setAttribute('aria-pressed',String(reviewFilter===filter));
+      jump.setAttribute('aria-pressed',String(reviewFilter===filter));
+      jump.textContent=(both?'':total+'\n')+toggle.textContent;
+      jump.setAttribute('aria-label','Показать '+label.toLowerCase()+' · '+count+' из '+review.length+' в разделе «На разбор»'+local);
+      if (!pages.contains(jump)) pages.insertBefore(jump,pages.contains(deliveryReviews.jump) ? deliveryReviews.jump : null);
     }
-    unansweredToggle.hidden=!unanswered;
-    if (unanswered) {
-      unansweredToggle.textContent='Без ответа · '+unanswered;
-      unansweredToggle.setAttribute('aria-pressed',String(unansweredOnly));
-      const local=pagination?.pages>1 ? ' на странице' : '';
-      reviewJump.textContent='На разбор'+local+' · '+review.length+'\nБез ответа · '+unanswered;
-      reviewJump.setAttribute('aria-label','Показать без ответа · '+unanswered+' из '+review.length+' в разделе «На разбор»'+local);
-      if (!pages.contains(reviewJump)) pages.append(reviewJump);
-    } else reviewJump.remove();
+    showCategory(pendingReviews,pending);
+    showCategory(deliveryReviews,deliveries);
     if (review.length) {
       const expanded=q ? !foldedSearch : reviewOpen;
-      reviewCount.textContent='На разбор · '+review.length;
-      reviewToggle.setAttribute('aria-expanded',String(expanded && !unansweredOnly));
-      if (!expanded || unansweredOnly) matches=matches.filter(row=>!row.idea?.backlog || (expanded && row.idea.unanswered));
+      reviewCount.textContent='На разбор · '+review.length+(headerFilters && reviewFilter ? ' · Показать все' : '');
+      reviewToggle.setAttribute('aria-expanded',String(expanded && !reviewFilter));
+      if (!expanded || reviewFilter) matches=matches.filter(row=>!row.idea?.backlog || (expanded && reviewFilter.matches(row)));
     } else {
       if (doc.activeElement===reviewToggle) search.focus({preventScroll:true});
       reviewGroup.remove();
@@ -3584,7 +3612,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Replacing the loading panel removes its focused back button.
     const backFocused=doc.activeElement===chat.querySelector('.m3in-back');
     const chatFocused=doc.activeElement===chat;
-    const live=view.live && !!composer;
+    const live=view.live && (!!composer || (selected.deliveryCheck && rendered!==null));
     const previous=live && chat.querySelector('.m3in-history');
     const find=live && chat.querySelector('.m3in-find input');
     const query=find && doc.activeElement===find ? [find.value,find.selectionStart,find.selectionEnd] : null;
@@ -3687,7 +3715,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     jumpState=addHistoryJump(history,footer);
     footer.append(refresh);
     chat.append(footer);
-    if (live) {
+    if (selected.deliveryCheck) {
+      status.textContent='Проверка доставки · Только просмотр';
+    } else if (live) {
       composer.refresh(view,footer);
       if (view.ghost) updateGhost(view.ghost,history);
     } else composer=addComposer(view,footer);
@@ -3788,7 +3818,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const browsing=entries.find(([,item],i)=>(i>0 || cardFocus || pagination?.page>1) && item.classList.contains('m3in-featured'));
       const step=active.closest('.m3in-pager')?(active.matches(':last-child')?1:-1):0;
       const numbered=new Set(duplicates);
-      if (moved) reviewOpen=foldedSearch=unansweredOnly=false;
+      if (moved) {
+        reviewOpen=foldedSearch=false;
+        reviewFilter=null;
+      }
       takePage(view);
       searchText.clear();
       // When a namesake joins or leaves, refresh the accessible button labels too.

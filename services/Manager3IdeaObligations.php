@@ -90,7 +90,8 @@ final class Manager3IdeaObligations
         $query->execute($args);
         $out = $pending = [];
         foreach (ManagerReplyQueueService::decorate($query->fetchAll(PDO::FETCH_ASSOC)) as $row) {
-            $restricted = (bool)$row['suspended'] || self::declined($row['input_text'], $row['input_meta']);
+            $declined = self::declined($row['input_text'], $row['input_meta']);
+            $restricted = (bool)$row['suspended'] || $declined;
             $reply = !$restricted && (bool)$row['needed'];
             if ($actor!==null && $now!==null && $reply) $pending[$row['id']]=$row;
             $out[(int)$row['id']] = [
@@ -99,6 +100,9 @@ final class Manager3IdeaObligations
                 'promise'=>in_array($row['kind'], ['send_selection','send_calculation'], true),
                 'task_id'=>$row['task_id'] === null ? null : (int)$row['task_id'],
             ];
+            if ($actor!==null && $role==='admin' && $row['suspended'] && !$declined) {
+                $out[(int)$row['id']]['suspended']=true;
+            }
             if (($actor===null || $now!==null) && !$restricted && ($evidence=Manager3IdeaInterest::evidence($row))!==null) {
                 $out[(int)$row['id']]['evidence']=$evidence;
             }

@@ -217,7 +217,7 @@ final class Manager3TripFit
         return true;
     }
 
-    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true}|array{} */
+    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true,wrong_origin?:true,unknown_origin?:true}|array{} */
     public static function compare(array $request,array $options,int $now): array
     {
         if ($now<946684800 || $now>4102444800 || !self::validParty($request)) return [];
@@ -235,6 +235,8 @@ final class Manager3TripFit
         if ($budget && (!is_int($request['budget']) || $request['budget']<10000 || $request['budget']>10000000)) return [];
         $count=(int)$dates+(int)$nights+(int)$budget;
         $wanted=is_string($request['destination'] ?? null) ? trim($request['destination']) : '';
+        $city=$request['city_key'] ?? null;
+        if ($city!==null && (!is_string($city) || !preg_match('/\A[a-f0-9]{64}\z/D',$city))) return [];
         $party=array_filter(array_intersect_key($request,['adults'=>true,'children'=>true]),'is_int');
         // A lone country or departure can refute an offer, but cannot establish a full match.
         $enough=($request['unresolved'] ?? false)!==true && ($party || $nights || $budget || ($dates && $wanted!==''));
@@ -253,6 +255,10 @@ final class Manager3TripFit
             $place=is_string($option['destination'] ?? null) ? trim($option['destination']) : '';
             $missing=(int)($wanted!=='' && $place==='');
             $wrong=$wanted!=='' && $place!=='' && $place!==$wanted;
+            $origin=$option['city_key'] ?? null;
+            $unknownOrigin=$city!==null && (!is_string($origin) || !preg_match('/\A[a-f0-9]{64}\z/D',$origin));
+            $wrongOrigin=$city!==null && !$unknownOrigin && $city!==$origin;
+            if ($unknownOrigin) ++$missing;
             $wrongParty=false;
             $confirmed=$wanted!=='' && $place===$wanted;
             foreach ($party as $key=>$size) {
@@ -263,20 +269,22 @@ final class Manager3TripFit
                 elseif ($quoted!==$size) $wrongParty=true;
                 else $confirmed=true;
             }
-            $vetoes=(int)$wrong+(int)$wrongParty;
+            $vetoes=(int)$wrong+(int)$wrongParty+(int)$wrongOrigin;
             $fit=match (true) {
                 $vetoes>0=>'mismatch',
                 $found<$count=>($found || $confirmed) ? 'partial' : 'mismatch',
                 $missing || !$enough=>'unknown',
                 default=>'match',
             };
-            // Confirm the country and party before comparing ordinary conditions and price.
+            // Confirm both ends of the route and party before comparing other conditions and price.
             $key=[$vetoes,$missing,$vetoes?0:-$found,$price,$d];
             if ($rank===null || $key<$rank) {
                 $rank=$key;
                 $best=['fit'=>$fit,'departure'=>$d,'amount'=>$price];
                 if ($wrong) $best['wrong_destination']=true;
                 if ($wrongParty) $best['wrong_party']=true;
+                if ($wrongOrigin) $best['wrong_origin']=true;
+                if ($unknownOrigin) $best['unknown_origin']=true;
             }
         }
         return $best;

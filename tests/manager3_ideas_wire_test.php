@@ -160,6 +160,23 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
 $original=$app->page;
 $unanswered=$old+['unanswered'=>true];
+foreach ([$old,$unanswered] as $pending) {
+    $app->page['conversations'][2]=['id'=>10,'next_action'=>'review','idea'=>$pending,'delivery_check'=>true,
+        'fresh_question'=>true,'failure_detail'=>'PRIVATE']+$held;
+    $entry=$read($app,true)[0]['conversations'][2];
+    if ($entry['idea']!==$pending || ($entry['delivery_check']??null)!==true ||
+        array_intersect(['latest_message_id','fresh_question','defer_version','defer_until','failure_detail'],array_keys($entry))) {
+        throw new LogicException('unsafe delivery review projection');
+    }
+    if (isset($read($app,false)[0]['conversations'][2]['delivery_check'])) throw new LogicException('delivery escaped Ideas');
+}
+foreach ([[0,true],[1,true],[2,false],[2,1],[2,null],[2,'PRIVATE']] as [$index,$flag]) {
+    $app->page=$original;
+    $app->page['conversations'][$index]['delivery_check']=$flag;
+    try { $read($app,true); throw new LogicException('invalid delivery review accepted'); }
+    catch (UnexpectedValueException $expected) {}
+}
+$app->page=$original;
 $departure=['action'=>'prepare_selection','reason'=>'urgent','ghost'=>false,'departure_soon'=>true];
 foreach (['reply','assign'] as $next) {
     $item=$next==='assign'?['action'=>'assign']+$departure:$departure;

@@ -170,6 +170,9 @@ final class Manager3IdeaValue
                     if (!$restart && ($item['reply_at'] ?? null)!==$package['at']) continue;
                     if (isset($package['form_city']) && empty($saved[$id]['form_match'])) continue;
                     $out[$id]['sales_check']=$package['sales_check'];
+                    // This is a proved mismatch across the entire delivery.
+                    // An unsuitable price cannot be borrowed for its forecast.
+                    if (in_array($package['sales_check'],['origin','party'],true)) $out[$id]['fit']='mismatch';
                 }
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
@@ -348,14 +351,18 @@ final class Manager3IdeaValue
                 && ($option['departure']<$trip['from'] || $option['departure']>$trip['until']);
             $odds*=($outside || !empty($trip['unresolved'])) ? min(1.0,$timeFactor) : $timeFactor;
         }
-        if (!empty($option['wrong_destination']) || !empty($option['wrong_party'])) {
-            // A high price for another country or party is not this customer's budget.
+        if (!empty($option['wrong_destination']) || !empty($option['wrong_party']) || !empty($option['wrong_origin'])) {
+            // A high price for another route or party is not this customer's budget.
             $base=min($base,ModeledConversionDealValue::UNKNOWN_BASE);
             $odds=min($odds,0.25);
-            if (!empty($option['wrong_party'])) {
+            if (!empty($option['wrong_party']) || !empty($option['wrong_origin'])) {
                 unset($extra['priced']);
                 $base=ModeledConversionDealValue::UNKNOWN_BASE;
             }
+        }
+        if (!empty($option['unknown_origin'])) {
+            unset($extra['priced']);
+            $base=ModeledConversionDealValue::UNKNOWN_BASE;
         }
         if (!$extra && $amount===null) return $forecast;
         $p=$forecast['probability'];
@@ -636,6 +643,18 @@ final class Manager3IdeaValue
                             $item['review']=$fit;
                             $item['options']=$offer['options'];
                         }
+                    }
+                    // The same reply-source validation may admit a complete
+                    // current questionnaire and its own confirmed delivery.
+                    // This flag never creates an action or a contact window.
+                    if (isset($item['review'],$item['options'],$item['package_journal'],$item['profile_id'])
+                        && $item['options'] && !isset($package['sales_check']) && !$item['restart'] && !$action
+                        && ($reply['type'] ?? 'message')==='message' && empty($reply['is_hidden']) && empty($reply['is_spam'])
+                        && empty($reply['linked_message']) && empty($reply['attachments']) && empty($reply['forwarded'])
+                        && empty($reply['is_forwarded']) && empty($reply['forward_origin'])
+                        && $replyAt-$at<=86400 && empty($item['context']['trip']['unresolved'])) {
+                        $item['check_reply']=true;
+                        $item['quote_reply']=true;
                     }
                 }
                 // An explicit reply boundary must agree for routed offers too.
@@ -968,9 +987,17 @@ final class Manager3IdeaValue
                 if (isset($item['check_reply'],$item['reply_source'],$item['reply_at'])
                     && $item['reply_at']<=$cutoff && Manager3TripAnswers::matchesSource($refs,
                         (int)$item['package_journal'],(int)$item['latest_message_id'],...$item['reply_source'])) {
-                    // This is an internal check of the actual delivery only.
-                    // No frozen price, probability, or mismatched offer amount.
-                    unset($item['review'],$item['options'],$item['reply_source']);
+                    if (isset($item['quote_reply'])) {
+                        // The first pass read may predate a concurrent edit.
+                        // Require exactly the options from the verified copy.
+                        require_once __DIR__.'/Manager3IdeaOutreach.php';
+                        $body=json_decode($item['reply_source'][1],true,8)['payload']['text'] ?? null;
+                        if (!is_string($body) || !Manager3IdeaOutreach::matchesQuote($body,$item['options'],$item['reply_at'],$now)) continue;
+                    } else {
+                        // An operational check supplies no price.
+                        unset($item['review'],$item['options']);
+                    }
+                    unset($item['reply_source']);
                     $permitted[$id]=$item+['cursor'=>$cursor,'cutoff'=>$cutoff,'reply_sources'=>$refs,
                         'refs'=>array_fill_keys(array_map(static fn($j)=>'message:journal:'.$j,array_keys($refs)),true)];
                 }
@@ -1053,6 +1080,9 @@ final class Manager3IdeaValue
                 continue;
             }
             if (isset($item['reply_at'])) {
+                if (isset($item['quote_reply'],$item['reply_sources'])
+                    && (!isset($answers['city_key']) || !Manager3TripAnswers::confirmedDates($answers)
+                        || $answers['until']<=$now)) continue;
                 if ($answers && isset($item['review']) && !empty($item['options'])) {
                     $item['review']=Manager3TripFit::compare($item['context']['trip']+$answers,$item['options'],$now);
                 }

@@ -211,8 +211,43 @@ final class Manager3IdeaOutreach
         return self::options(implode("\n",$lines),$sent,$now,true);
     }
 
+    /** A mixed selection needs exactly one route per complete option.
+     * The independent parses must agree with the entire ordered batch. */
+    private static function routeCountries(string $body,array $parsed): array
+    {
+        $count=count($parsed);
+        if ($count<2 || substr_count($body,'✈')!==$count || substr_count($body,'📅')!==$count
+            || substr_count($body,'🔥')!==$count || preg_match_all('~→|↔|⇄|➜|➡|->~u',$body)!==$count) return [];
+        $blocks=preg_split('~\R(?=\h*✈)~u',trim($body));
+        if (count($blocks)!==$count) return [];
+        $countries=[];
+        foreach ($blocks as $i=>$block) {
+            $item=$parsed[$i];
+            if (!$item['amount'] || !$item['departure'] || !$item['date_from'] || !$item['nights']
+                || !str_starts_with(trim($block),'✈') || substr_count($block,'📅')!==1 || substr_count($block,'🔥')!==1
+                || ($country=Manager3TripFit::destination($block,true))===null
+                || ManagerSelectionPackagePrice::parse($block)!==[$item]) return [];
+            $countries[]=$country;
+        }
+        return $countries;
+    }
+
+    /** Recheck a sparse profile's proposed options against the verified native
+     * receipt. No partial batches or incomplete copied itineraries qualify. */
+    public static function matchesQuote(string $body,array $options,int $at,int $now): bool
+    {
+        $body=html_entity_decode($body,ENT_QUOTES|ENT_HTML5,'UTF-8');
+        $count=count($options);
+        if (!$count || substr_count($body,'🔥')!==$count || substr_count($body,'📅')!==$count
+            || substr_count($body,'✈')!==$count || preg_match_all('~→|↔|⇄|➜|➡|->~u',$body)!==$count) return false;
+        $copy=self::options($body,$at,$now,false,$count);
+        foreach ($copy as &$option) unset($option['origin']);
+        unset($option);
+        return $copy===$options;
+    }
+
     /** Keep each total with its own departure and hotel nights. No hotel names or raw text. */
-    private static function options(string $body,int $sent,int $now,bool $included=false): array
+    private static function options(string $body,int $sent,int $now,bool $included=false,?int $expected=null): array
     {
         if (!str_contains($body,'📅') || !str_contains($body,'🔥') || (!$included && !str_contains($body,'✈'))
             || preg_match('~нет мест|снят[аы]? с продажи|сняли с продажи|распродан|аннулир|не актуальн~iu',$body)) return [];
@@ -224,7 +259,10 @@ final class Manager3IdeaOutreach
             '$1 ',$body) ?? $body;
         $options=[];
         $country=$included ? null : Manager3TripFit::destination($body,true);
-        foreach (ManagerSelectionPackagePrice::parse($body) as $option) {
+        $parsed=ManagerSelectionPackagePrice::parse($body);
+        if ($expected!==null && count($parsed)!==$expected) return [];
+        $countries=!$included && $country===null ? self::routeCountries($body,$parsed) : [];
+        foreach ($parsed as $i=>$option) {
             if (!$option['amount'] || (!$included && !$option['departure']) || !$option['nights'] || !$option['date_from']) continue;
             $date=$option['date_from'];
             if (strlen($date)===5) {
@@ -241,7 +279,8 @@ final class Manager3IdeaOutreach
             if ($departure->getTimestamp()<=$now || $departure>$day->modify('+1 year')) continue;
             $options[]=['departure'=>$departure->getTimestamp(),'nights'=>$option['nights'],'amount'=>$option['amount'],
                 'adults'=>$option['adults'],'children'=>$option['children'],
-                'destination'=>$country]+($included ? [] : ['origin'=>$option['departure']]);
+                'destination'=>$countries[$i] ?? $country]+($included ? [] : ['origin'=>$option['departure'],
+                    'city_key'=>Manager3OfferGap::cityKey($option['departure'])]);
         }
         return $options;
     }
@@ -302,7 +341,10 @@ final class Manager3IdeaOutreach
                                 $item['form_city']=$city;
                             }
                         }
-                        foreach ($options as &$option) unset($option['origin']);
+                        foreach ($options as &$option) {
+                            unset($option['origin']);
+                            if (!$forecast) unset($option['city_key']);
+                        }
                         unset($option);
                         $item['options']=$options;
                         $item['package_rub']=min(array_column($options,'amount'));
