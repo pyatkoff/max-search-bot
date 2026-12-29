@@ -1,4 +1,4 @@
-name: Install verified Yandex MCP and local skills
+name: Check installed campaign inventory and reconcile client visibility
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -8,10 +8,9 @@ on:
       - audit/direct-read-20261229-c57c/runner.py
 permissions:
   contents: read
-  actions: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '4b285dbd4d81ce5ce901bbf0edd493c385538b02' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '15b327051fe0e5c6563e002d5dbb907be80b0dde' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 17
     steps:
@@ -33,34 +32,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py wait
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: yandex-package
-          run-id: 52426102573
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/pkg
-      - name: Check stock build and package pinned runtime and reference skills
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd audit/direct-read-20261229-c57c
-          p="$RUNNER_TEMP/pkg"
-          bash node.sh "$p/runtime"
-          mv "$p/runtime/node.tgz" "$RUNNER_TEMP/node.tgz"
-          curl -q -fsS --proto '=https' --retry 2 --max-time 90 -o "$p/src.tgz" https://codeload.github.com/VKirill/ohmy-seo/tar.gz/6609c3403ebe1cb493419538517c77fa75b4019c
-          echo "2d860f133ff170edede1d3efec7c1234f7635016c6cc130ab12f5bf8a1790347  $p/src.tgz" | sha256sum -c -
-          mkdir "$p/source"
-          tar -xzf "$p/src.tgz" --strip-components=1 -C "$p/source"
-          bash docs.sh "$p/source" "$p/skills"
-          /usr/bin/python3 -I -B runner.py pack
-      - name: Install local tools with isolated profile and read-only API tests
+      - name: Read client metadata and recheck identified accounts through the isolated profile
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '2e9a1df831d4e5a382dc871f3db239b8fb968008a8e6124aae702a8b23e403e8'
-          OWNER_PUBLIC: '81b32e68fbbe9dc114602002b28c2c2e3984f32519a67b02991a4c2d45d2e817'
+          READER_SHA256: 'd5db15b88ae7e7ee7477a95a5b9fb2a69494c6070c80a9ceba1bb3ca5a807033'
+          OWNER_PUBLIC: 'c077fdcd932aefe4cb32dc58803857c21f2150638d674c7b69813d6a03a68d5b'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
