@@ -28,7 +28,7 @@ button:disabled{opacity:.6;cursor:progress}
 input{cursor:text;background:white;color:#191b20;text-align:left;border:1px solid #adb3bd;font-weight:400;font-size:17px}
 :focus-visible{outline:3px solid #3c65cd;outline-offset:3px}
 .note{margin-top:14px;font-size:14px;line-height:1.45;color:#626875}
-#message:not(:empty){margin-top:16px;background:#fff2eb;color:#913913;padding:14px;border-radius:12px}
+#message:not(:empty){overflow-wrap:anywhere;white-space:pre-line;margin-top:16px;background:#fff2eb;color:#913913;padding:14px;border-radius:12px}
 #success{border:0;padding:0}
 #success h2{color:#146e46}
 #retry{background:#eef0f4;color:#262d3b}
@@ -63,6 +63,7 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
   <p class="note">Реклама и бюджет не изменились. Можно закрыть эту вкладку.</p>
 </section>
 <p id="message" role="alert"></p>
+<a id="apiSettings" hidden href="https://direct.yandex.ru/registered/main.pl?cmd=apiSettings&amp;api_welcome=yes" target="_blank" rel="noopener noreferrer">Проверить доступ к API в Директе</a>
 <button id="retry" type="button" hidden>Проверить подключение</button>
 </article></main>
 <script>
@@ -90,17 +91,48 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
     invalid_code: 'Яндекс не принял код. Вернитесь к первому шагу и получите новый код.',
     account_mismatch: 'Выбран другой аккаунт. Снова откройте Яндекс и выберите указанный выше профиль.',
     oauth_denied: 'Яндекс не подтвердил разрешение. Откройте Яндекс ещё раз и проверьте выбранный аккаунт.',
-    direct_denied: 'Яндекс Директ не подтвердил доступ. Проверьте права выбранного аккаунта в Директе.',
+    direct_denied: 'Проверка профиля в Директе не завершилась.',
     temporary: 'Ответ сервера не получен. Проверьте подключение, прежде чем вводить новый код.',
     busy: 'Сервер ещё обрабатывает запрос. Через несколько секунд проверьте подключение.',
     bad_request: 'Запрос не принят. Проверьте подключение и повторите шаги с начала.',
     already_exists: 'Такой профиль уже сохранён. Проверьте подключение. Повторно вводить код не нужно.'
   };
-  function error(key) {
+  function explain(d) {
+    const reasons = {
+      api: 'Яндекс Директ вернул ошибку',
+      http: 'Не удалось получить данные из Директа',
+      transport: 'Соединение с Директом прервалось',
+      format: 'Не удалось разобрать ответ Директа',
+      empty: 'Директ вернул пустой список профилей',
+      ambiguous: 'Не удалось определить единственный профиль',
+      login: 'В ответе Директа нет логина',
+      client_id: 'Не удалось проверить идентификатор клиента',
+      type: 'Не удалось определить тип клиента',
+      archived: 'Профиль в архиве'
+    };
+    const tips = {
+      3000: 'Откройте настройки API под указанным логином. Проверьте, принято ли соглашение и разрешён ли доступ с сервера.',
+      513: 'Проверьте, зарегистрирован ли выбранный аккаунт в Директе.',
+      58: 'Владельцу приложения нужно проверить статус заявки на доступ к API Директа.',
+      53: 'Заново подтвердите доступ через Яндекс.',
+      54: 'Проверьте полномочия представителя в Директе.'
+    };
+    el('apiSettings').hidden = d.error_code !== 3000;
+    const label = reasons[d.reason] || 'Ошибка проверки профиля';
+    const parts = [label + (Number.isInteger(d.error_code) ? ' ' + d.error_code : '') + ' (Clients.get).'];
+    if (d.error_string) parts.push(d.error_string);
+    if (d.error_detail && d.error_detail !== d.error_string) parts.push(d.error_detail);
+    if (d.http_status && d.http_status !== 200) parts.push('HTTP ' + d.http_status);
+    if (d.request_id) parts.push('Номер запроса ' + d.request_id);
+    if (tips[d.error_code]) parts.push(tips[d.error_code]);
+    parts.push('Профиль не сохранён. Для новой попытки получите новый код на первом шаге.');
+    return parts.join('\n');
+  }
+  function error(key, diagnostic) {
     if (typeof key !== 'string' || !Object.prototype.hasOwnProperty.call(errors, key)) key = 'temporary';
     const closed = key === 'invalid_invite' || key === 'expired';
     if (closed) forget();
-    el('message').textContent = errors[key];
+    el('message').textContent = key === 'direct_denied' && diagnostic ? explain(diagnostic) : errors[key];
     el('retry').hidden = closed;
     if (closed || ['already_exists','busy','temporary','bad_request'].includes(key)) {
       el('steps').hidden = true;
@@ -109,7 +141,7 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
     }
   }
   function render(reply, action) {
-    if (reply.status === 'error') return error(reply.error);
+    if (reply.status === 'error') return error(reply.error, reply.diagnostic);
     if (typeof reply.login !== 'string' || !/^[A-Za-z0-9.-]{3,48}$/.test(reply.login)) return error('temporary');
     if (reply.status === 'connected') {
       done = true;
@@ -120,7 +152,7 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
       el('login').textContent = '';
       el('title').textContent = 'Профиль подключён';
       el('connectedLogin').textContent = reply.login;
-      el('mode').textContent = reply.read_only === true ? 'Права аккаунта позволяют только чтение.' : 'Управление кампаниями доступно в пределах прав аккаунта.';
+      el('mode').textContent = reply.read_only === true ? 'Права аккаунта позволяют только чтение.' : 'Профиль сохранён для управления кампаниями. Права на изменения зависят от выбранного кабинета.';
       el('success').hidden = false;
       el('success').focus();
       return;
@@ -132,6 +164,7 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
     el('login').textContent = reply.login;
     el('authorize').href = url.href;
     el('steps').hidden = false;
+    if (reply.previous) el('message').textContent = 'Последняя попытка\n' + explain(reply.previous);
   }
   async function send(action, code) {
     if (working || done) return;
@@ -139,6 +172,7 @@ input{cursor:text;background:white;color:#191b20;text-align:left;border:1px soli
     working = true;
     el('message').textContent = '';
     el('retry').hidden = true;
+    el('apiSettings').hidden = true;
     el('confirm').disabled = true;
     el('code').value = '';
     el('progress').textContent = action === 'start' ? 'Проверяем подключение…' : 'Проверяем профиль в Яндекс Директе…';

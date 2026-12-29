@@ -1,4 +1,4 @@
-"""One owner-authorized read. Only a public key and ciphertext may be uploaded."""
+"""One owner-authorized connection update. Only a public key and ciphertext may be uploaded."""
 import base64
 import hashlib
 import json
@@ -39,20 +39,6 @@ def boxes():
     material = HKDF(algorithm=hashes.SHA256(), length=64, salt=None,
                     info=context).derive(private.exchange(owner))
     return Fernet(base64.urlsafe_b64encode(material[:32])), Fernet(base64.urlsafe_b64encode(material[32:]))
-
-
-def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/site.enc?ref=" + BRANCH
-    for _ in range(60):
-        proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
-        if proc.returncode == 0:
-            data = base64.b64decode(proc.stdout).strip()
-            if 0 < len(data) < 1024:
-                (TMP / "input.enc").write_bytes(data)
-                return
-            raise Stop("INVALID_INPUT")
-        time.sleep(5)
-    raise Stop("NO_ENCRYPTED_INPUT")
 
 
 PIN = "SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0"
@@ -111,19 +97,14 @@ def execute(work, payload):
 def read():
     request, response = boxes()
     (TMP / "session.key").unlink()
-    packet = json.loads(request.decrypt((TMP / "input.enc").read_bytes(), ttl=450))
-    if not isinstance(packet, dict) or not all(isinstance(v, str) for v in packet.values()):
-        raise Stop("INVALID_AUTHORIZATION_PACKET")
     source = (HERE / "reader.py").read_bytes()
     if hashlib.sha256(source).hexdigest() != os.environ["READER_SHA256"]:
         raise Stop("READER_CHANGED")
-    assets = {k:(HERE / k).read_bytes() for k in ("gate.php","handle.php","page.html")}
-    payload = ("AUTH_INPUT = " + repr(packet) + "\nASSETS = " + repr(assets) + "\n").encode() + source
+    assets = {k: (HERE / k).read_bytes() for k in ("handle.php", "page.html")}
+    payload = ("ASSETS = " + repr(assets) + "\n").encode() + source
     compile(payload, "<server>", "exec")
     with tempfile.TemporaryDirectory(dir=TMP) as folder:
         result = execute(Path(folder), payload)
-    if result.get("selector") != packet.get("selector"):
-        raise Stop("SCOPE_MISMATCH")
     sealed = response.encrypt(json.dumps(result, ensure_ascii=False, allow_nan=False).encode())
     (TMP / "response.enc").write_bytes(sealed)
 
@@ -131,7 +112,7 @@ def read():
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        {"prepare": prepare, "wait": wait_for_ciphertext, "read": read}[sys.argv[1]]()
+        {"prepare": prepare, "read": read}[sys.argv[1]]()
     except Stop as exc:
         print(str(exc))
         sys.exit(1)

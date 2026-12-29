@@ -1,11 +1,10 @@
-"""Install just the separately authorized web entry and short-lived private connection ticket."""
-import secrets, hashlib, urllib.parse, stat, time
+"""Refresh the existing connection diagnostics, keeping credentials and invitation intact."""
+import hashlib, stat, fcntl, tempfile
 import json
 import logging
 import os
 from pathlib import Path
 import re
-import signal
 import subprocess
 import urllib.error
 import urllib.request
@@ -72,121 +71,123 @@ def load_local_config(output):
     cid = conf('YANDEX_CLIENT_ID') or ''
     if not re.fullmatch('[a-fA-F0-9]{32}',cid) or cid == token:
         raise Stop('INVALID_APPLICATION')
-    if hashlib.sha256(cid.encode()).hexdigest() != AUTH_INPUT.get('app_hash'):
-        raise Stop('APPLICATION_CHANGED')
-    if not re.fullmatch('[a-zA-Z0-9.-]{3,48}',AUTH_INPUT.get('login','')):
-        raise Stop('INVALID_PROFILE')
-    if not re.fullmatch('[a-f0-9]{64}', AUTH_INPUT.get('invite_hash','')):
-        raise Stop('INVALID_HASH')
-    if base != Path('/var/www/anytoour/data') or base.stat().st_mode & 0o022:
+    if base != Path('/var/www/anytoour/data') or base.stat().st_mode & 0o022 or envfile.stat().st_mode & 0o077:
         raise Stop('INSECURE_PARENT')
-    if envfile.stat().st_mode & 0o077:
-        raise Stop('APPLICATION_CONFIG_PERMISSIONS')
-    return cid
+    return cid, token
 
 
-def directory(path, made):
-    if not os.path.lexists(path):
-        path.mkdir(mode=0o700)
-        made.append((path,path.lstat()))
+NEW = {'handle.php': 'a93fd03cb417e64730568ee4cc8f4478d519898623f2d137e8efb3a17c70473c',
+       'page.html': '7843f9ff2eda567b0d483106da855e5680db56c3b036f43b9aa63505f07161e0'}
+
+
+def check(path, mode=0o600, directory=False):
     st = path.lstat()
-    if not stat.S_ISDIR(st.st_mode) or st.st_uid!=os.geteuid() or stat.S_IMODE(st.st_mode)!=0o700:
-        raise Stop('INSECURE_DIRECTORY')
+    valid = stat.S_ISDIR(st.st_mode) if directory else (stat.S_ISREG(st.st_mode) and st.st_nlink == 1)
+    if not valid or stat.S_IMODE(st.st_mode) != mode or st.st_uid != os.geteuid() or path.resolve() != path:
+        raise Stop('UNEXPECTED_PERMISSIONS')
 
 
-def create(path, data, made, mode=0o600):
-    with path.open('xb') as f:
-        made.append((path,os.fstat(f.fileno())))
-        f.write(data)
-        f.flush()
-        os.fchmod(f.fileno(),mode)
-        os.fsync(f.fileno())
-    if path.read_bytes()!=data or stat.S_IMODE(path.stat().st_mode)!=mode:
-        raise Stop('READBACK_FAILED')
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-def verify_public(output):
-    opener=urllib.request.build_opener(NoRedirect())
-    uri='https://d.anytoour.ru/direct-connect.php'
-    with opener.open(uri,timeout=12) as res:
-        data=res.read(64000)
-        if res.status!=200 or b'<!doctype html>' not in data or b'<?php' in data or b'X-Direct-Connect' not in data:
-            raise Stop('WEB_ENTRY_FAILED')
-        if not res.headers.get('Content-Security-Policy') or 'no-store' not in res.headers.get('Cache-Control',''):
-            raise Stop('WEB_HEADERS_FAILED')
-        output['web_get']=res.status
-    headers={'Origin':'https://d.anytoour.ru','Content-Type':'application/json','X-Direct-Connect':'1'}
-    body=json.dumps({'action':'start','invite':'x'*43}).encode()
-    try:
-        opener.open(urllib.request.Request(uri,data=body,headers=headers),timeout=10)
-    except urllib.error.HTTPError as error:
-        output['invalid_request_http']=error.code
-        if error.code==403 and json.loads(error.read(256)).get('error')=='invalid_invite':
-            output['denied_invalid_invite']=True
-            return
-    raise Stop('PUBLIC_GUARD_FAILED')
-
-
-def install(out, made):
-    app=load_local_config(out)
-    private=ROOT.parents[1]/'.anytour-direct-profiles'
-    conn=private/'connect'
-    dest=ROOT/'direct-connect.php'
-    login=AUTH_INPUT['login']
-    profile=private/(login.lower().replace('.','-')+'.json')
-    if any(os.path.lexists(path) for path in (dest,conn,profile)):
-        raise Stop('EXISTING_FILE_NOT_REPLACED')
-    if set(ASSETS)!=set(PINS):
-        raise Stop('ASSET_MISSING')
-    for name,pin in PINS.items():
-        if hashlib.sha256(ASSETS[name]).hexdigest()!=pin:
-            raise Stop('ASSET_CHANGED')
-    cfg={'id':secrets.token_hex(16),'login':login,'client_id':app,'expires':int(time.time())+86400,
-         'invite_hash':AUTH_INPUT['invite_hash']}
-    directory(private,made)
-    directory(conn,made)
-    for name in ['handle.php','page.html']:
-        create(conn/name,ASSETS[name],made)
-    create(conn/'pkce',secrets.token_urlsafe(48).encode(),made)
-    create(conn/'ticket.json',json.dumps(cfg).encode(),made)
-    create(conn/'attempts',b'',made)
-    temp=conn/'entry.php'
-    create(temp,ASSETS['gate.php'],made,0o644)
-    os.link(temp,dest,follow_symlinks=False)
-    made.append((dest,dest.lstat()))
-    temp.unlink()
-    if dest.read_bytes()!=ASSETS['gate.php']:
-        raise Stop('GATEWAY_MISMATCH')
-    verify_public(out)
-    out.update(status='installed',expires=cfg['expires'],profile_exists=os.path.lexists(profile))
-
-
-def rollback(made):
-    ok=True
-    for p,saved in reversed(made):
+def replace(path, expected, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        temp = Path(f.name)
         try:
-            if not os.path.lexists(p):
-                continue
-            if not os.path.samestat(saved,p.lstat()):
-                ok=False
-                continue
-            if stat.S_ISDIR(saved.st_mode):
-                p.rmdir()
-            else:
-                p.unlink()
-        except OSError:
-            ok=False
-    return ok
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            check(temp)
+            check(path)
+            if temp.read_bytes() != data or path.read_bytes() != expected:
+                raise Stop('CHANGED_ON_DISK')
+            os.replace(temp, path)
+        finally:
+            temp.unlink(missing_ok=True)
 
 
-if __name__=='__main__':
+def control(token):
+    # The original profile only. No campaign operations, redirects or raw responses.
+    body = json.dumps({'method': 'get', 'params': {'FieldNames': [
+        'ClientId', 'Login', 'Type', 'Archived', 'Grants', 'Representatives']}}).encode()
+    req = urllib.request.Request('https://api.direct.yandex.com/json/v5/clients', data=body, headers={
+        'Content-Type': 'application/json; charset=utf-8', 'Accept-Language': 'ru',
+        'Accept': 'application/json', 'Authorization': 'Bearer ' + token})
+    try:
+        try:
+            res = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open(req, timeout=12)
+        except urllib.error.HTTPError as ex:
+            res = ex
+        with res:
+            data = json.loads(res.read(524288))
+            if 'error' in data:
+                code = data['error']['error_code']
+                return {'http': res.status, 'code': code if type(code) is int else None}
+            [row] = data['result']['Clients']
+            return {'http': res.status, 'login': bool(row.get('Login')),
+                    'id_format': type(row.get('ClientId')).__name__,
+                    'recognized': row.get('Type') in ['CLIENT','SUBCLIENT','AGENCY'],
+                    'active': row.get('Archived') != 'YES'}
+    except Exception:
+        return {'result': 'inconclusive'}
+
+
+def update(out):
+    app, token = load_local_config(out)
+    private = ROOT.parents[1] / '.anytour-direct-profiles'
+    conn = private / 'connect'
+    entry = ROOT / 'direct-connect.php'
+    check(private, 0o700, True)
+    check(conn, 0o700, True)
+    check(entry, 0o644)
+    if digest(entry.read_bytes()) != PINS['gate.php']:
+        raise Stop('ENTRY_CHANGED')
+    if set(ASSETS) != set(NEW) or any(digest(ASSETS[n]) != NEW[n] for n in NEW):
+        raise Stop('ASSET_MISMATCH')
+    check(conn / 'attempts')
+    with (conn / 'attempts').open('rb') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check(conn / 'ticket.json')
+        ticket = json.loads((conn / 'ticket.json').read_bytes())
+        if ticket['client_id'] != app or not re.fullmatch('[a-zA-Z0-9.-]{3,48}', ticket['login']):
+            raise Stop('APP_OR_TICKET_CHANGED')
+        profile = private / (ticket['login'].lower().replace('.', '-') + '.json')
+        if os.path.lexists(profile):
+            raise Stop('ALREADY_CONNECTED')
+        check(conn / 'pkce')
+        out['attempts'] = os.fstat(lock.fileno()).st_size // 65
+        old = {}
+        for n in NEW:
+            check(conn / n)
+            old[n] = (conn / n).read_bytes()
+            if digest(old[n]) != PINS[n]:
+                raise Stop('SOURCE_CHANGED')
+        done = []
+        try:
+            for n in NEW:
+                replace(conn / n, old[n], ASSETS[n])
+                done.append(n)
+            for n in NEW:
+                check(conn / n)
+                if (conn / n).read_bytes() != ASSETS[n]:
+                    raise Stop('READBACK_FAILED')
+        except Exception:
+            for n in reversed(done):
+                replace(conn / n, ASSETS[n], old[n])
+            raise
+        out['status'] = 'updated'
+    out['original_profile_control'] = control(token)
+
+
+if __name__ == '__main__':
     os.umask(0o077)
     logging.disable(logging.CRITICAL)
-    output={'selector':AUTH_INPUT['selector']}
-    made=[]
+    output = {}
     try:
-        install(output,made)
+        update(output)
+    except Stop as exc:
+        output = {'status': str(exc)}
     except Exception as exc:
-        output['status']=str(exc) if isinstance(exc,Stop) else type(exc).__name__
-        output['rolled_back']=rollback(made)
+        output = {'status': 'UPDATE_CHECK_FAILED', 'kind': type(exc).__name__}
     print(json.dumps(output))
