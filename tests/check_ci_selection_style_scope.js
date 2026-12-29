@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { selectionStyleOnlyChanges, workspaceStyleOnlyChanges } = require('../tools/ci_change_scope');
+const { selectionStyleOnlyChanges, workspaceStyleOnlyChanges, visualDocumentationOnly } = require('../tools/ci_change_scope');
 const root = path.resolve(__dirname, '..');
 const selector = path.join(root, 'tools/ci_change_scope.js');
 const scope = fs.readFileSync(path.join(root, '.github/workflows/ci-change-scope.yml'), 'utf8');
@@ -65,6 +65,18 @@ for (const [oldMode,newMode] of [['100644','100755'],['100755','100755'],['12000
 }
 check(workspaceStyleOnlyChanges([{...changed(workspaceCss),previousPath:'old.css'}]), false, 'workspace copy/rename');
 
+const visualDoc = 'manager/ARCHITECTURE.md';
+check(visualDocumentationOnly([changed(visualDoc)]), true, 'exact existing architecture prose');
+for (const value of [null, [], [changed(visualDoc), changed(visualDoc)],
+  [changed('manager/index.php')], [changed('manager/ARCHITECTURE.md.bak')],
+  [changed(visualDoc), changed('services/ManagerConversationService.php')],
+  [changed(visualDoc), changed('tools/ci_change_scope.js')],
+  ...['A','D','R100','C100','T','U'].map(status=>[{...changed(visualDoc),status}]),
+  [{...changed(visualDoc),newMode:'100755'}],
+  [{...changed(visualDoc),previousPath:'old.md'}]]) {
+  check(visualDocumentationOnly(value), false, 'unknown/mixed/unsafe visual input');
+}
+
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'selection-style-scope-'));
 const repo = path.join(temp, 'repo');
 fs.mkdirSync(repo);
@@ -79,23 +91,36 @@ try {
   for (const file of [css, publicCss, workspaceCss, spec, 'manager/assets/workspace-v2-tour-selection.js', 'manager/lib/ManagerHttp.php',
     'manager/tour-selections-api.php','docs/MANAGER_TOUR_SELECTIONS.md','migrations/999_example.sql']) put(file,'base\n');
   put(editor,JSON.stringify(editorBase));put(publicManifest,JSON.stringify(publicBase));
+  put(visualDoc,'base architecture\n');put('tools/ci_change_scope.js',fs.readFileSync(selector,'utf8'));
   git(['add','.']);git(['commit','-qm','base']);const base=git(['rev-parse','HEAD']);
-  function run(head, expectedMode, expectedBackend, label, override={}) {
-    fs.writeFileSync(eventPath,JSON.stringify({pull_request:{base:{sha:base},head:{sha:head}}}));fs.writeFileSync(output,'');
+  function run(head, expectedMode, expectedBackend, label, override={}, expectedVisual='full') {
+    fs.writeFileSync(eventPath,JSON.stringify({pull_request:{base:{sha:base,ref:'main'},head:{sha:head}}}));fs.writeFileSync(output,'');
     const result=spawnSync('bash',['-e','-c',script],{cwd:repo,encoding:'utf8',env:{...process.env,
-      GITHUB_EVENT_NAME:'pull_request',GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output,...override}});
+      GITHUB_EVENT_NAME:'pull_request',GITHUB_EVENT_PATH:eventPath,GITHUB_OUTPUT:output,GITHUB_SHA:head,...override}});
     check(result.status,0,label+' exits successfully');
     const selected=JSON.parse(result.stdout);
     check(selected.mode,expectedMode,label+' browser scope');
     const fields=Object.fromEntries(fs.readFileSync(output,'utf8').trim().split('\n').map(line=>line.split('=')));
     check(fields,{mode:expectedMode,'tour-proof':String(selected.proveTourSelection===true),
-      'hotel-proof':String(selected.proveHotelCatalogue===true),backend:expectedBackend},label+' exact transported outputs');
+      'hotel-proof':String(selected.proveHotelCatalogue===true),backend:expectedBackend,visual:expectedVisual},label+' exact transported outputs');
     return selected;
   }
-  function scenario(label, mutate, mode='tour-selection', backend='full') {
+  function scenario(label, mutate, mode='tour-selection', backend='full', visual='full') {
     git(['reset','--hard','-q',base]);git(['clean','-fdq']);mutate();git(['add','-A']);git(['commit','-qm',label]);
-    return run(git(['rev-parse','HEAD']),mode,backend,label);
+    return run(git(['rev-parse','HEAD']),mode,backend,label,{},visual);
   }
+  git(['update-ref','refs/remotes/origin/main',base]);
+  const proof=scenario('exact architecture documentation fast visual proof',()=>put(visualDoc,'new prose\n'),'full','full','documentation-only');
+  check(proof.visualProof.base,base,'proof binds base');
+  check(proof.visualProof.head,git(['rev-parse','HEAD']),'proof binds head');
+  check(proof.visualProof.tested,proof.visualProof.head,'proof binds tested tree');
+  check(/^[0-9a-f]{64}$/.test(proof.visualProof.diffSha256),true,'proof binds complete raw diff');
+  run(proof.visualProof.head,'full','full','wrong tested tree',{GITHUB_SHA:base});
+  run(proof.visualProof.head,'full','full','manual documentation',{GITHUB_EVENT_NAME:'workflow_dispatch'});
+  scenario('documentation mixed with UI',()=>{put(visualDoc,'new prose\n');put(css,'changed\n');},'full');
+  scenario('documentation mixed with policy',()=>{put(visualDoc,'new prose\n');put('tools/ci_change_scope.js','changed\n');},'full');
+  scenario('documentation deletion',()=>fs.unlinkSync(path.join(repo,visualDoc)),'full');
+  scenario('documentation rename',()=>fs.renameSync(path.join(repo,visualDoc),path.join(repo,visualDoc+'.old')),'full');
   scenario('CSS only',()=>put(css,'.selection{color:red}\n'),'tour-selection','selection-style');
   const styleHead=git(['rev-parse','HEAD']);
   for (const eventName of ['push','workflow_dispatch','']) run(styleHead,'full','full','manual/non-PR '+eventName,{GITHUB_EVENT_NAME:eventName});
