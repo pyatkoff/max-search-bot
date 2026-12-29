@@ -8,6 +8,17 @@ require_once __DIR__ . '/../contracts/OutboundMetadataMessengerInterface.php';
  */
 class MissingFieldQuestionService
 {
+    public const DEPARTURE_SUGGESTION = 'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.';
+
+    /** The same single-field validation used before sending a rephrased question. */
+    public static function asksDeparture(string $text): bool
+    {
+        if ($text === self::DEPARTURE_SUGGESTION || $text === self::question('city')) return true;
+        require_once __DIR__.'/SolDialogueText.php';
+        return preg_match('~\b(?:из какого города|из каких городов|откуда)\b.*\b(?:вылет(?:а|еть)?|лететь|полететь|полетите)\b~iu', $text)
+            && SolDialogueText::question('city',['sol_field'=>'city','sol_question'=>$text]) !== null;
+    }
+
     /** A fixed return is distinct from a window of possible departures. */
     public static function hasTripDates($chatId): bool
     {
@@ -45,6 +56,16 @@ class MissingFieldQuestionService
                 $broader = $city ? ' Если подойдёт любой аэропорт города, напишите «'.$city.'».' : '';
                 return 'Для проверки вылета именно из аэропорта '.$options['airport_code'].' напишите «Позвать менеджера».'.$broader;
             }
+        }
+        if ($field === 'city' && (!empty($options['departure_choices']) || !empty($options['flexible_departure']))) {
+            $cities = htmlspecialchars(implode(', ', $options['departure_choices'] ?? []), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            if (!empty($options['flexible_departure'])) {
+                $intro = $cities === '' ? 'Поняла, по городу вылета нет предпочтений.' : "Среди этих городов нет предпочтений — $cities.";
+                return $intro.' Чтобы сравнить вылеты с учётом дороги до аэропорта, напишите «Позвать менеджера». '
+                    .'Для самостоятельного поиска на сайте нужен один город.';
+            }
+            return "Варианты вылета — $cities. Для первого поиска на сайте нужен один город. С какого начнём? "
+                .'Чтобы сравнить все варианты, напишите «Позвать менеджера».';
         }
         if ($field === 'city' && !empty($options['known_departure'])) {
             $city = htmlspecialchars($options['known_departure'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');

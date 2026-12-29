@@ -165,6 +165,17 @@ class DialogueController
                 }
                 return true;
             }
+            // The hotel intake can ask about dates before the first missing
+            // search field. Only a verified adjacent city question disambiguates "any".
+            if (($missing[0] ?? '') === 'city' && ProjectConfig::projectId() === 'anytour'
+                && SourceHandlingService::qualifyingTurn($chatId) && MaxSearchApi::getEditMode($chatId) === ''
+                && ($choice = DepartureCityResolver::flexibleAnswer($plainText)) !== null
+                && ($options = self::departureReply(SourceHandlingService::recentDialogueContext($chatId), $choice)) !== null
+                && ($input = ConversationRecorder::solInputId($chatId)) !== null) {
+                if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+                MissingFieldQuestionService::send($chatId, 'city', $options + ['sol_input'=>$input]);
+                return true;
+            }
             // Do not infer a destination or select a departure from two explicit
             // alternatives. Clarify only while the departure question is current.
             if (($missing[0] ?? '') === 'city'
@@ -229,6 +240,30 @@ class DialogueController
             && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         StateMessageHandler::handle($message, $chatId, $status);
         return true;
+    }
+
+    /** Accept adjacent turns only. Never reuse a list across a different question or a quoted reply. */
+    private static function departureReply(array $recent, array $choice): ?array
+    {
+        if (isset($recent['reply_to']) || empty($recent['messages'])) return null;
+        $messages = $recent['messages'];
+        $last = array_pop($messages);
+        $assistant = $last['role'] === 'assistant';
+        if ($assistant && MissingFieldQuestionService::asksDeparture($last['text'])) return $choice;
+        if (empty($choice['flexible_departure'])) return null;
+
+        // The second message may arrive before the list clarification is delivered.
+        $list = $assistant ? array_pop($messages) : $last;
+        if (($list['role'] ?? '') !== 'customer') return null;
+        $previous = DepartureCityResolver::flexibleAnswer($list['text']);
+        if (empty($previous['departure_choices'])) return null;
+        if ($assistant) {
+            if ($last['text'] !== MissingFieldQuestionService::question('city',$previous)) return null;
+        } else {
+            $prompt = array_pop($messages);
+            if (($prompt['role'] ?? '') !== 'assistant' || !MissingFieldQuestionService::asksDeparture($prompt['text'])) return null;
+        }
+        return $choice + $previous;
     }
 
     public function handleIncomingCallback(array $incoming): bool

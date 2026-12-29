@@ -30,7 +30,7 @@ function monthlyGhostEventsRegression(PDO $pdo,string $connection,string $key,ca
     // A changed prompt/schema also changes job IDs. Preserve the outgoing contract in the reader
     // and add a frozen historical case before updating this canary.
     $check(ManagerPreparedReplyService::automaticJobId(9001,16000001)===
-        'a620d2af8afe5917b43440ae13021f384800aed2d85270bb4a3827838b7a3fbd',
+        'a620d2af8afe80e1a8a76170454e403636cc3f47095759f122075f92377d4975',
         'ghost_contract_changed_preserve_previous_binding_before_updating_fixture');
     // Frozen automatic keys for this synthetic conversation, starting with #2201 and #2207.
     $job=static fn(int $i):string=>match($i){

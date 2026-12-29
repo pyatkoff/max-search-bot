@@ -462,6 +462,58 @@ PHP
                 $check($platform.' alternatives neither assign nor queue a manager',
                     [(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),
                      $pdo->query("SELECT manager_id FROM conversations WHERE id={$id}")->fetchColumn()],[0,null]);
+                // A missing city alone cannot tell us what "any" refers to. Mirror the
+                // actual preceding bot prompt and a distinct, earlier post entry.
+                $pdo->prepare("UPDATE post_entries SET created_at='2025-01-01 00:00:00' WHERE conversation_id=?")->execute([$id]);
+                $cityPrompt=MissingFieldQuestionService::question('city');
+                foreach (['Казань, Самара, Москва','из Казани / из Самары или из Москвы',
+                    'Казань или Самара или Москва','Без разницы','Мне неважно','Из любого города'] as $i=>$answer) {
+                    $check($platform.' recorded departure prompt '.$i,ConversationRecorder::outbound($platform,$chat,$cityPrompt),true);
+                    $before=count($sent);
+                    MaxSearchApi::$parameterWrites=[]; AiInvocationService::$calls=[]; DestinationCatalogRepository::$queries=[];
+                    $native($platform,$user,++$mid,$answer);
+                    $reply=end($sent)['text']??'';
+                    $check($platform.' acknowledge flexibility and explain the first search '.$i,
+                        [count($sent)-$before,$reply!==$cityPrompt,str_contains($reply,'один город'),
+                         str_contains($reply,'«Позвать менеджера»'),str_contains($reply,'Казань, Самара, Москва'),
+                         str_contains($reply,'нет предпочтений')],
+                        [1,true,true,true,$i<3,$i>=3]);
+                    $check($platform.' no defaults, extractions or invented manager assignment '.$i,
+                        [MaxSearchApi::getSavedData($chat),DestinationCatalogRepository::$queries,
+                         AiInvocationService::$calls,MaxSearchApi::$parameterWrites,
+                         (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
+                        [$cityNeeds,[],[],[],0]);
+                }
+                foreach ([$cityPrompt, 'Из какого города вам удобно вылететь?',
+                    'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'] as $i=>$prompt) {
+                    ConversationRecorder::outbound($platform,$chat,$prompt);
+                    $before=count($sent);
+                    MaxSearchApi::$parameterWrites=[]; AiInvocationService::$calls=[];
+                    $native($platform,$user,++$mid,'Казань, Минеральные Воды, Самара');
+                    $choice=end($sent)['text']??'';
+                    $check($platform.' actual city prompt recognises multiword names '.$i,
+                        [count($sent)-$before,str_contains($choice,'Казань, Минеральные Воды, Самара')],[1,true]);
+                    // Two inbound updates can be recorded before the first clarification is sent.
+                    if ($i!==1) ConversationRecorder::outbound($platform,$chat,$choice);
+                    $native($platform,$user,++$mid,'Без разницы');
+                    $reply=end($sent)['text']??'';
+                    $check($platform.' flexibility applies only to the listed cities '.$i,
+                        [count($sent)-$before,str_contains($reply,'Казань, Минеральные Воды, Самара'),
+                         str_contains($reply,'нет предпочтений'),str_contains($reply,'«Позвать менеджера»'),
+                         str_contains($reply,'?'),MaxSearchApi::getSavedData($chat),AiInvocationService::$calls,
+                         MaxSearchApi::$parameterWrites],[2,true,true,true,false,$cityNeeds,[],[]]);
+                }
+                foreach (['Самара, @Казань','Самара, не Казань','Казань, Казань','Самара, Москва 25.11',
+                    'Самара, SVO','Самара, Москва?','Казань или Самара, позвать менеджера','Москва, без перелёта'] as $bad) {
+                    $check($platform.' reject non-list or ambiguous input '.$bad,DepartureCityResolver::flexibleAnswer($bad),null);
+                }
+                ConversationRecorder::outbound($platform,$chat,MissingFieldQuestionService::question('country'));
+                AiInvocationService::$answer=['intent'=>'question','parameters'=>[],'reply'=>'Synthetic question route'];
+                $before=count($sent);
+                $native($platform,$user,++$mid,'Без разницы');
+                $check($platform.' no departure inference after a different question',
+                    array_column(array_slice($sent,$before),'text'),['Synthetic question route']);
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
                 $sentBefore=count($sent);
                 $native($platform,$user,++$mid,'Самара');
                 $check($platform.' scalar departure still uses the existing next field',
@@ -512,11 +564,14 @@ PHP
                     ['source start button','Позвать',true],['silent restart','Позвать',false],
                     ['no offer','Позвать',false],['later reply','Позвать',false],['expired offer','Позвать',false],
                     ['negation','Не позвать',false],['question','Позвать?',false],
+                    ['city comparison','Позвать менеджера',true],['flexible city','Позвать',true],
+                    ['full negation','Не позвать менеджера',false],['full question','Позвать менеджера?',false],
                 ] as $case=>[$scenario,$request,$shouldQueue]) {
                     $user=$chatBase+2050+2*$case+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
                     $buttonOffer=in_array($scenario,['period buttons','source start button'],true);
-                    $enter($platform,$user,$buttonOffer?$publications[$platform]['start_payload']:'');
-                    if ($buttonOffer) {
+                    $cityOffer=in_array($scenario,['city comparison','flexible city'],true);
+                    $enter($platform,$user,($buttonOffer||$cityOffer)?$publications[$platform]['start_payload']:'');
+                    if ($buttonOffer||$cityOffer) {
                         $intent=SourceHotelIntentService::current(ConversationControlService::statusByChat($platform,$chat)['id']);
                         (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
                             'callback_data'=>'hotel_intent_same:'.$intent['token'],'callback_id'=>'date.offer.'.(++$mid),
@@ -542,6 +597,21 @@ PHP
                                  ConversationRecorder::outbound($platform,$chat,$reply)],
                                 [1,$period,$seed,true,true,true,true,true,false,true]);
                         }
+                    } elseif ($cityOffer) {
+                        $id=(int)ConversationControlService::statusByChat($platform,$chat)['id'];
+                        $pdo->prepare("UPDATE post_entries SET created_at='2025-01-01 00:00:00' WHERE conversation_id=?")->execute([$id]);
+                        MaxSearchApi::$needs[$chat][73]=$from;
+                        ConversationRecorder::outbound($platform,$chat,MissingFieldQuestionService::question('city'));
+                        $native($platform,$user,++$mid,'Казань, Самара, Минеральные Воды');
+                        ConversationRecorder::outbound($platform,$chat,end($sent)['text']);
+                        if ($scenario==='flexible city') {
+                            $native($platform,$user,++$mid,'Нам всё равно');
+                            ConversationRecorder::outbound($platform,$chat,end($sent)['text']);
+                        }
+                        $check($label.' comparison stays optional until an explicit request',
+                            [str_contains(end($sent)['text'],'Казань, Самара, Минеральные Воды'),
+                             ConversationControlService::statusByChat($platform,$chat)['status'],
+                             MaxSearchApi::getSavedData($chat)],[true,'ai',$seed+[73=>$from]]);
                     } elseif ($buttonOffer) {
                         // Mirror real button metadata. The text alone contains no invitation.
                         $offers=[];
@@ -1306,6 +1376,13 @@ PHP
                 $native($platform,$user,++$mid,$platform==='max'?'Мне без разницы':'В любой день в этом интервале');
                 $check($platform.' flexible departure continues with the remaining city',
                     [end($sent)['text'],isset(MaxSearchApi::$needs[$chat][73])],[MissingFieldQuestionService::question('city'),false]);
+                $pdo->prepare("UPDATE post_entries SET created_at='2025-01-01 00:00:00' WHERE conversation_id=?")->execute([$id]);
+                ConversationRecorder::outbound($platform,$chat,end($sent)['text']);
+                $window=PendingMonthStore::get($chat);
+                $native($platform,$user,++$mid,'Мне без разницы');
+                $check($platform.' a second flexible answer now concerns the city, preserving the window',
+                    [str_contains(end($sent)['text'],'по городу вылета нет предпочтений'),
+                     isset(MaxSearchApi::$needs[$chat][65]),PendingMonthStore::get($chat)===$window],[true,false,true]);
                 $native($platform,$user,++$mid,'Самара');
                 $check($platform.' one qualified handoff without a fabricated fixed date',
                     [(int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),

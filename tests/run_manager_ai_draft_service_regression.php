@@ -978,6 +978,14 @@ foreach (['manual'=>$wireBody,'automatic'=>$fastWire,'active'=>$immediateWire] a
         str_contains($rules,'«Даты поездки»') && str_contains($rules,'«Любой вылет»')
         && str_contains($rules,'день обратного вылета или прилёта домой')
         && str_contains($rules,'ночи в отеле без дороги'));
+    draftCheck($mode.' resolves an ambiguous pair before the other intake questions and respects a fixed return',
+        str_contains($rules,'смысл двух дат неясен')
+        && str_contains($rules,'сначала уточни только')
+        && str_contains($rules,'вся поездка или окно вылета')
+        && str_contains($rules,'жёсткий возврат не сдвигай'));
+    draftCheck($mode.' preserves all candidate departure cities without requiring an artificial priority',
+        str_contains($rules,'Сохрани все варианты вылета')
+        && str_contains($rules,'город не важен') && str_contains($rules,'не требуй выбора одного'));
     draftCheck($mode.' separates party size from an adults-only answer and allows a useful budget question',
         str_contains($rules,'ответ на вопрос только о взрослых')
         && str_contains($rules,'примерный общий бюджет') && str_contains($rules,'после отказа'));

@@ -86,6 +86,34 @@ class DepartureCityResolver
         }
     }
 
+    /** A reply to a verified departure prompt. Never turn a preference into a search ID. */
+    public static function flexibleAnswer(string $text): ?array
+    {
+        $text = trim($text);
+        if ($text === '' || strlen($text) > 384 || preg_match('/[?？\r\n]/u', $text)) return null;
+        if (preg_match('~\A(?:(?:мне|нам)\h+)?(?:без\h+разницы|вс[её]\h+равно|не\h*важно|не\h*принципиально'
+            .'|любой(?:\h+город)?|из\h+любого(?:\h+города)?|нет\h+предпочтений)[.!…]*\z~iu', $text)) {
+            return ['departure_alternatives'=>true, 'flexible_departure'=>true];
+        }
+        if (!preg_match('~\A[\p{L}\h.,;/-]+!?\z~u', $text)) return null;
+        $parts = preg_split('~\h*[,;/]\h*|\h+(?:и|или|либо)\h+~iu', $text);
+        if (!$parts || count($parts)<2 || count($parts)>6) return null;
+        try {
+            $rows = TravelDirectoryRepository::activeDepartures();
+            $cities = [];
+            foreach ($parts as $part) {
+                $name = preg_replace('~\A(?:с\h+вылетом\h+из|вылет(?:ом)?\h+из|из)\h+~iu', '', trim($part));
+                $match = self::bestFieldMatch($name, $rows);
+                if (!$match || $match['city_id'] === DepartureCityValueContract::NO_FLIGHT_ID
+                    || isset($cities[$match['city_id']])) return null;
+                $cities[$match['city_id']] = $match['city'];
+            }
+            return ['departure_alternatives'=>true, 'departure_choices'=>array_values($cities)];
+        } catch (Throwable $ignored) {
+            return null;
+        }
+    }
+
     /** Read-only clarification candidates; alternatives never select a city. */
     public static function resolveFieldAlternatives($text): array
     {

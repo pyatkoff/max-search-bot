@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 if (PHP_SAPI !== 'cli') exit(1);
 require_once dirname(__DIR__,2).'/services/MissingFieldQuestionService.php';
+require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
 
 (static function(): void {
     $ask = static fn(string $field, array $options = []) => MissingFieldQuestionService::question($field,$options);
@@ -20,13 +21,13 @@ require_once dirname(__DIR__,2).'/services/MissingFieldQuestionService.php';
     $price = [...$intake,['ai',ManagerRequestService::onlineMessageText()],['customer','Цена']];
     $dates = [...$intake,['ai',$ask('date',['departure_month'=>$month])],['customer','14-17']];
     $recap = "Правильно понимаю, что вылет из Омска во Вьетнам с 14 по 17 $genitive на 8–10 ночей?";
-    $run = static function(array $turns, string $action, ?string $draft, ?string $advert = null, bool $backup = false, bool $fast=true): array {
-        $waiting = $advert !== null;
-        $channel = $waiting ? 'telegram' : 'max';
+    $run = static function(array $turns, string $action, ?string $draft, ?string $advert = null, bool $backup = false, bool $fast=true, bool $beforeHandoff=false): array {
+        $waiting = $advert !== null && !$beforeHandoff;
+        $channel = $advert !== null ? 'telegram' : 'max';
         $pdo = preparedReplyFixture($channel);
         $pdo->mutate("DELETE FROM messages; UPDATE conversations SET manager_id=NULL,status='"
             .($waiting ? 'waiting_manager' : 'ai')."' WHERE id=101");
-        if ($waiting) {
+        if ($advert !== null) {
             $snapshot = $pdo->quote(json_encode(['title'=>'Тур на двоих','text'=>$advert], JSON_THROW_ON_ERROR));
             $pdo->mutate("ALTER TABLE conversation_sources ADD COLUMN source_key TEXT;
                 ALTER TABLE conversation_sources ADD COLUMN project_id INTEGER;
@@ -77,6 +78,78 @@ require_once dirname(__DIR__,2).'/services/MissingFieldQuestionService.php';
         }
         return compact('result','stored','kind','links','context');
     };
+
+    $year = (int)date('Y')+1;
+    $sourceAsk = SourceQualificationPrompt::text(['date']);
+    $start = [['customer','/start p_demo_post','start'],['ai',$sourceAsk]];
+    $pair = [...$start,['customer',"с 12.06.$year по 20.06.$year"]];
+    $unrelated = 'Из какого города планируете вылет? Вас интересует именно отель из публикации?';
+    $first = $run($pair,'clarify',$unrelated,$post,beforeHandoff:true);
+    $expected = $first['stored']['draft'] ?? '';
+    preparedReplyCheck('an opening date pair needs one question about its meaning before the city or advertised hotel',
+        $first['result']===['state'=>'ready','calls'=>1,'fallback'=>1] && $first['kind']==='fallback' && !$first['links']
+        && $first['stored']['next_action']==='clarify' && $first['stored']['evidence_message_ids']===[2,3]
+        && str_contains($expected,'12.06') && str_contains($expected,'20.06') && str_contains($expected,'поездки')
+        && str_contains($expected,'вылететь') && substr_count($expected,'?')===1
+        && !preg_match('~город|отел|публикац|ноч|сдвиг|бюджет~iu',$expected));
+    $other = [...$start,['customer',"12–20 июня $year"]];
+    $backup = $run($other,'clarify','Откуда вылетаете и интересует ли вас отель из поста?',$post,backup:true,beforeHandoff:true);
+    preparedReplyCheck('an equally ambiguous named month stays a single clarification after backup',
+        $backup['result']['calls']===2 && $backup['kind']==='fallback' && $backup['stored']['draft']===$expected);
+    $short = [['customer','/start p_demo_post'],['ai',$sourceAsk],['customer',"4-12.06.$year"]];
+    $adQuestion = "На 4–12 июня $year года вас интересует именно Example Blue Hotel Resort and Spa 5* из поста? Из какого города планируете вылетать?";
+    $shortSaved = $run($short,'clarify',$adQuestion,$post,beforeHandoff:true);
+    preparedReplyCheck('a shared numeric month is not an implicit choice of flight, property or travel period',
+        $shortSaved['kind']==='fallback' && $shortSaved['stored']['next_action']==='clarify'
+        && str_contains($shortSaved['stored']['draft'],"04.06.{$year}–12.06.{$year}")
+        && str_contains($shortSaved['stored']['draft'],'поездки') && str_contains($shortSaved['stored']['draft'],'вылететь')
+        && substr_count($shortSaved['stored']['draft'],'?')===1 && !$shortSaved['links']);
+    foreach ([
+        'departure'=>[...$start,['customer',"Вылет 12–20 июня $year"]],
+        'hard return'=>[...$start,['customer',"12 июня $year, возврат 20 июня $year"]],
+        'two choices'=>[...$start,['customer',"12 или 20 июня $year"]],
+        'outbound prompt'=>[$start[0],['ai',$ask('date')],$pair[2]],
+        'fixed trip prompt'=>[$start[0],['ai','Назовите даты вылета и возвращения.'],$pair[2]],
+        'previous choice'=>[$start[0],['customer','Нажата кнопка «Любой вылет»','callback'],$start[1],$pair[2]],
+    ] as $case=>$turns) {
+        $saved = $run($turns,'clarify',$unrelated,$post,beforeHandoff:true);
+        preparedReplyCheck('preserve the existing date interpretation for '.$case,
+            $saved['kind']==='sol' && $saved['stored']['draft']===$unrelated && $saved['links']===1);
+    }
+    foreach (['Это даты всей поездки или вылета?', 'В отеле есть бассейн. '.$unrelated,
+        'Вас интересует именно страховка из поста? Из какого города планируете вылет?',
+        'Вас интересует именно отель из поста? Из какого города планируете вылет и когда нужно вернуться?',
+        'Есть ли прямой рейс из вашего города?', null] as $answer) {
+        $saved = $run($pair,$answer===null?'no_contact':'clarify',$answer,$post,beforeHandoff:true);
+        preparedReplyCheck('a date question, useful reply or no-contact decision survives the opening interval',
+            $saved['stored']['draft']===$answer && !$saved['result']['fallback'] && $saved['links']===1);
+    }
+    $gate = new ReflectionMethod(ManagerAutomaticDraftService::class,'adjustedReply');
+    $matching = $first['context'];
+    $matching['origin_posts']['current']['media_count'] = 1;
+    $matching['photo_evidence'] = [['kind'=>'origin_post','status'=>'attached','entry_id'=>1,'version_id'=>1,'image_index'=>1]];
+    $draft = array_replace($first['stored'],['draft'=>$unrelated,'evidence_message_ids'=>[3]]);
+    $correctPair = static fn(array $changes=[])=>$gate->invoke(null,array_replace_recursive($matching,$changes),3,$draft,1);
+    preparedReplyCheck('an attached advertisement does not establish a date choice',($correctPair()['draft'] ?? null)===$expected);
+    $next = $year+1;
+    $cross = $correctPair(['messages'=>[2=>['text'=>'29.12 – 07.01.'.substr((string)$next,-2)]]]);
+    preparedReplyCheck('an explicit short year anchors a cross-year interval without dropping the year',
+        str_starts_with($cross['draft'] ?? '',"29.12.{$year}–07.01.{$next} "));
+    $implicit = $correctPair(['messages'=>[2=>['text'=>'29.12 – 07.01']]]);
+    preparedReplyCheck('do not turn an inferred year into a confirmed fact',
+        $implicit===null || str_starts_with($implicit['draft'],'29.12–07.01 '));
+    foreach ([
+        'wrong photo'=>['photo_evidence'=>[['version_id'=>2]]],
+        'prior post'=>['origin_posts'=>['history'=>[['version_id'=>2]]]],
+        'unavailable post'=>['origin_posts'=>['current'=>['unavailable'=>true]]],
+        'partial history'=>['history_incomplete'=>true],
+        'linked reply'=>['messages'=>[2=>['media_unread'=>true]]],
+        'date button'=>['messages'=>[['event_type'=>'callback','text'=>'Нажата кнопка «Даты поездки»']]],
+        'invalid date'=>['messages'=>[2=>['text'=>"31.06.$year – 02.07.$year"]]],
+        'mixed request'=>['messages'=>[2=>['text'=>"С 12 по 20 июня $year, на 5 ночей"]]],
+    ] as $case=>$changes) {
+        preparedReplyCheck('opening period stays with contextual review for '.$case,$correctPair($changes)===null);
+    }
 
     $offer = $run($price,'check_offer',null,$post);
     $window = $run($dates,'clarify',$recap);
