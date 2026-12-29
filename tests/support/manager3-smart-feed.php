@@ -29,6 +29,46 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Admin can see a pending question without inheriting a private owner draft',
         $oversight()[0]['idea']===['action'=>'prepare_selection','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true,'contextual'=>true]);
 
+    // The profiler publishes the version and its tick in the same commit.
+    // Move the marker between the first read and its cutoff, even in one second.
+    $pdo->mutate("CREATE TEMPORARY TABLE modeled_conversion_profiles_state(project_key VARCHAR(40) PRIMARY KEY,ticks INTEGER);
+        INSERT INTO modeled_conversion_profiles_state VALUES('anytour',5)");
+    $attempts=[];
+    $clock=static function(bool $retry) use (&$attempts,$pdo,$now):int {
+        $attempts[]=$retry;
+        if (!$retry) $pdo->mutate('UPDATE modeled_conversion_profiles_state SET ticks=ticks+1');
+        return $now+(int)$retry;
+    };
+    $live=Manager3IdeaFeed::livePage($pdo,1,'manager',1,$clock,$asOf,$pager);
+    preparedReplyCheck('Ideas discards a mixed generation and restarts the entire page with a fresh cutoff',
+        $attempts===[false,true] && $asOf===$now+1 && $pager['ideas_total']===1
+        && count($live)===1 && $live[0]['idea']===$first['conversations'][0]['idea']);
+    $changes=0;
+    $moving=static function() use (&$changes,$pdo,$now):int {
+        ++$changes;
+        $pdo->mutate('UPDATE modeled_conversion_profiles_state SET ticks=ticks+1');
+        return $now;
+    };
+    $rejected=false;
+    try { Manager3IdeaFeed::livePage($pdo,1,'manager',1,$moving,$asOf,$pager); }
+    catch (Manager3IdeaChanged $expected) { $rejected=true; }
+    preparedReplyCheck('Ideas treats two concurrent updates as transient without an unbounded retry',
+        $rejected && $changes===2);
+    $advance=static function(PreparedReplyPdo $db):void {
+        $db->mutate('UPDATE modeled_conversion_profiles_state SET ticks=ticks+1');
+    };
+    $pdo->beforeIdeaCandidates=$advance;
+    $retryCalls=0;
+    $verify=static function()use(&$retryCalls):int { ++$retryCalls; return 1; };
+    preparedReplyCheck('The interactive inbox checks the session again before a profile retry',
+        Manager3InboxSnapshot::read($verify,null,true)===$first && $retryCalls===4 && $pdo->beforeIdeaCandidates===null);
+    $pdo->beforeIdeaCandidates=$advance;
+    $retryCalls=0;
+    $revoked=static function()use(&$retryCalls):int { return ++$retryCalls===3 ? 0 : 1; };
+    preparedReplyCheck('A session lost before a retry never receives the mixed page',
+        Manager3InboxSnapshot::read($revoked,null,true)===null && $retryCalls===3);
+    $pdo->mutate('DROP TABLE modeled_conversion_profiles_state');
+
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
         (3,101,'inbound','customer','Другой состав','telegram',".$stamp(-90)."),
         (4,101,'inbound','customer','Двое детей','telegram',".$stamp(-60).");

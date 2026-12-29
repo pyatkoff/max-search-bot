@@ -10,7 +10,7 @@ require_once __DIR__.'/Manager3TripFit.php';
 final class Manager3IdeaInterest
 {
     /** Use the already admitted last human input. Never retain its text or metadata.
-     * @return array{id:int,at:int,interest:?string,trip?:array,end?:int}|null */
+     * @return array{id:int,at:int,interest:?string,booking_question?:true,trip?:array,end?:int}|null */
     public static function evidence(array $row): ?array
     {
         $at = ConversationRecordClock::read($row['input_meta'] ?? null);
@@ -19,7 +19,8 @@ final class Manager3IdeaInterest
         $meta = json_decode($row['input_meta'],true,32);
         if (!self::direct($meta)) return null;
         $text=(string)($row['input_text'] ?? '');
-        $out=['id'=>$id,'at'=>$at,'interest'=>self::classify($text,$meta)];
+        $out=['id'=>$id,'at'=>$at,'interest'=>self::interest($text,$meta,$bookingQuestion)];
+        if ($bookingQuestion) $out['booking_question']=true;
         if (empty($meta['attachments']) && !isset($meta['edited_at']) && mb_strlen($text,'UTF-8')<=256
             && !in_array($out['interest'],['decline','pause','price','ping','courtesy'],true)
             && !in_array(Manager3TurnSignals::classify($text,$meta),['support','declined'],true)) {
@@ -66,6 +67,11 @@ final class Manager3IdeaInterest
 
     public static function classify(string $text, array $metadata): ?string
     {
+        return self::interest($text,$metadata);
+    }
+
+    private static function interest(string $text,array $metadata,?bool &$bookingQuestion=null): ?string
+    {
         // The obligations read has one extra character to detect a clipped reversal.
         if (mb_strlen($text,'UTF-8')>256 || !self::direct($metadata)
             || preg_match('~[«»"“”„>]|https?:~iu',$text)) return null;
@@ -99,6 +105,18 @@ final class Manager3IdeaInterest
             .'|не будем|не поедем|не интересует|не подбирайте|не ищите|отменили|не ?актуально|в прошлом году)\b~iu',$text)) return null;
         $signals = ModeledConversionTextSignals::scan($text);
         if ($signals['explicit_decline']) return null;
+        // Only a complete question about how to buy, never the state of an existing booking.
+        if (empty($metadata['is_hidden']) && empty($metadata['is_spam']) && !isset($metadata['edited_at'])
+            && preg_match('~\A(?:(?:а|и|подскажите|пожалуйста|спасибо|здравствуйте|добрый день)[ ,.!]+){0,3}'
+                .'(?:как (?:у вас )?(?:(?:происходит|проходит) (?:у вас )?бронирование(?: тура)?'
+                .'|бронирование(?: тура)? (?:происходит|проходит))(?: у вас)?'
+                .'|как (?:(?:можно|мне|нам|у вас) ){0,2}(?:забронировать(?: (?:этот )?(?:тур|вариант|отель))?'
+                .'|(?:купить|оформить) (?:этот )?тур|оформить бронь(?: на (?:этот )?тур)?)'
+                .'|что (?:нужно|требуется) для бронирования(?: тура)?)'
+                .'(?:[ ,]+пожалуйста)?[ .?!…]*\z~iu',$text)) {
+            $bookingQuestion=true;
+            return 'offer';
+        }
         if (preg_match('~\b(?:как (?:можно )?оплатить|какая предоплата|можно (?:ли )?оплатить (?:картой|частями)'
             .'|подробнее (?:по этому (?:предложению|варианту|туру)|об этом (?:предложении|варианте|туре))'
             .'|(?:можно(?: ли)?|можете) добавить (?:ещ[её] )?реб[её]нка'

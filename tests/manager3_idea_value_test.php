@@ -197,6 +197,8 @@ foreach ([
     'Дорого, можно что-то дешевле?'=>['request',$priors['concrete_request']],
     'Пришлите туры в Египет на 9 ночей'=>['request',$priors['concrete_request']],
     'Можно оплатить картой?'=>['offer',$priors['exact_offer_discussion']],
+    'Подскажите, как происходит бронирование тура?'=>['offer',$priors['exact_offer_discussion']],
+    'А как бронирование тура происходит?'=>['offer',$priors['exact_offer_discussion']],
     'Расскажите подробнее об этом варианте?'=>['offer',$priors['exact_offer_discussion']],
     'Можно подробнее по этому предложению?'=>['offer',$priors['exact_offer_discussion']],
     'Можно ли добавить ребёнка пяти лет?'=>['offer',$priors['exact_offer_discussion']],
@@ -217,6 +219,7 @@ foreach ([
 ] as $text=>[$kind,$p]) {
     $turn = $forTurn($text);
     $bound=match ($text) {
+        'Подскажите, как происходит бронирование тура?', 'А как бронирование тура происходит?'=>['booking_question'=>true],
         '24–25 декабря'=>['trip'=>['from'=>strtotime('2027-12-24 00:00:00 Europe/Moscow'),
             'until'=>strtotime('2027-12-25 00:00:00 Europe/Moscow')],'end'=>strtotime('2027-12-26 00:00:00 Europe/Moscow')],
         'Пришлите туры в Египет на 9 ночей'=>['trip'=>['min_nights'=>9,'max_nights'=>9,'destination'=>'Египет']],
@@ -571,6 +574,54 @@ $notice=$answered($at+9*86400);
 valueCheck(!empty($notice['behavioural']) && $notice['value_rub']<$handoff['value_rub']
     && $answered($answerAt+14*86400+1)===$neutral,
     'a system notice cannot imply intent or extend the activity window');
+$pdo->exec("SAVEPOINT pending_notice;
+    ALTER TABLE conversation_events ADD COLUMN id INTEGER;
+    ALTER TABLE conversation_events ADD COLUMN payload_json TEXT;
+    UPDATE messages SET sender_id=NULL,text='Обращение принято' WHERE id=101");
+$noticeEvidence=Manager3IdeaInterest::evidence($pdo->query("SELECT id input_id,text input_text,metadata_json input_meta
+    FROM messages WHERE id=100")->fetch(PDO::FETCH_ASSOC));
+$noticeQueue=[10=>['needed'=>true,'restricted'=>false,'since'=>$at,'evidence'=>$noticeEvidence]];
+$noticeSignal=Manager3IdeaSignals::actionable($pdo,null,$after,'admin',$noticeQueue);
+$interruptedSignal=Manager3IdeaSignals::interrupted($pdo,$after);
+valueCheck($noticeSignal===[10=>$interruptedSignal[10]+['evidence'=>$noticeEvidence]]
+    && $noticeSignal[10]['input_at']===$at && !isset($noticeSignal[10]['input_id']) && !isset($noticeSignal[10]['idea_preview'])
+    && $read($after,$noticeSignal)===[], 'an interrupted question has no current input for a saved price or a draft');
+$pendingNotice=static fn(array $change=[])=>$forecast($after,[10=>$change+$noticeSignal[10]],$at+9*86400)[10];
+valueCheck($pendingNotice()===$notice && $notice['base_rub']===10000 && !isset($notice['priced']) && !isset($notice['days']),
+    'pending and resolved questions before a system notice retain the same verified participation only');
+$noticeCard=$ranked($noticeSignal[10],$pendingNotice());
+valueCheck($noticeCard['turn']===null && !$noticeCard['idea']['ghost'] && $noticeCard['idea']['action']==='review'
+    && !$forecast($after,[10=>['next_action'=>'no_contact']+$noticeSignal[10]],$answerAt),
+    'a system notification grants no draft, reply shortcut or contact permission');
+foreach ([['input_at'=>$at-1],['input_id'=>110],['idea_preview'=>'x'],['sol'=>[]],['evidence'=>['id'=>90,'at'=>$at]],
+    ['evidence'=>['id'=>100,'at'=>$at-1]]] as $change) {
+    valueCheck($pendingNotice($change)===$neutral,'a pending notice must match the exact unanswered question');
+}
+valueCheck($forecast($after,$noticeSignal,$at+14*86400+1)[10]===$neutral && $forecast($after,[10=>[]],$answerAt)[10]===$neutral,
+    'a system notice cannot extend a pending turn or promote a bare handoff');
+foreach (["UPDATE messages SET text='replaced' WHERE id=100","UPDATE messages SET direction='inbound' WHERE id=101",
+    "UPDATE messages SET channel='max' WHERE id=101",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_spam',1) WHERE id=101",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_forwarded',1) WHERE id=101",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=100",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied') WHERE id=10",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.profile.observation_input.evidence',json('[]')) WHERE id=10"
+] as $change) {
+    $pdo->exec('SAVEPOINT altered_notice; '.$change);
+    valueCheck($pendingNotice()===$neutral,'no participation after an invalid notice or withdrawn observation');
+    $pdo->exec('ROLLBACK TO altered_notice; RELEASE altered_notice');
+}
+foreach (['is_spam','forwarded','is_hidden'] as $flag) {
+    $pdo->exec('SAVEPOINT invalid_source');
+    $badInput=json_encode(ConversationRecordClock::stamp([$flag=>true],$at));
+    $badHash=hash('sha256',json_encode(['inbound','customer',$question,$badInput],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=100")->execute([$badInput]);
+    $pdo->exec("UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,
+        '$.payload_sha256','$badHash') WHERE id=30");
+    valueCheck($pendingNotice()===$neutral,'a journalled but ineligible message cannot establish participation');
+    $pdo->exec('ROLLBACK TO invalid_source; RELEASE invalid_source');
+}
+$pdo->exec('ROLLBACK TO pending_notice; RELEASE pending_notice');
 $pdo->prepare("UPDATE messages SET metadata_json=? WHERE id=101")->execute([json_encode(ConversationRecordClock::stamp([], $at+8*86400))]);
 valueCheck($answered($at+9*86400)===$notice,'a later service notification cannot reset the last customer action');
 $pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=100");

@@ -235,8 +235,13 @@ final class DialogueReviewReadService
                 if($this->pdo!==ConversationDb::connection()||ProjectConfig::projectId()!=='anytour'
                     ||Manager3ReadAccess::role($admin)!=='admin')self::fail('forbidden');
                 ProjectAccessService::initializeReadOnly();
-                $cutoff=gmdate('Y-m-d H:i:s',$this->now());
-                $page=Manager3IdeaFeed::page($this->pdo,$admin,'admin',$cutoff,1,$meta);
+                $clock=function(bool $retry) use ($admin,$before):int {
+                    $this->budget();
+                    if($retry&&($this->permission($admin)!==$before||Manager3ReadAccess::role($admin)!=='admin'))self::fail('permission_changed');
+                    return $this->now();
+                };
+                $page=Manager3IdeaFeed::livePage($this->pdo,$admin,'admin',1,$clock,$asOf,$meta);
+                $cutoff=gmdate('Y-m-d H:i:s',$asOf);
                 $active=$meta['ideas_total']-($meta['backlog_total']??0);
                 $cards=array_slice($page,0,min(10,$ideaRequest['limit']??10,$active));
                 unset($page);

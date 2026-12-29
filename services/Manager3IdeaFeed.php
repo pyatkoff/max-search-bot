@@ -77,6 +77,12 @@ final class Manager3IdeaFeed
         $requestId=$input['input_id'] ?? $input['form_dispatch']['id'] ?? null;
         $bound=$pending && $requestId!==null && isset($input['input_at']) && $requestId===($evidence['id'] ?? null)
             && $latest===($evidence['at'] ?? null) && $latest<=$now && $latest>$now-3*self::DAY;
+        // A later tail with a bound input ID is a verified handoff acknowledgement.
+        // An unrelated new wait, preview or form-only dispatch cannot revive a question.
+        $bookingQuestion=$bound && isset($input['input_id']) && $latest>$now-self::DAY && !isset($input['idea_preview'])
+            && !empty($evidence['booking_question']) && ($evidence['interest'] ?? null)==='offer'
+            && ($interest==='offer' || ($row['latest_message_id'] ?? 0)>$requestId);
+        if ($bookingQuestion) $interest='offer';
         if ($confirmedRequest && $bound
             && ($evidence['interest'] ?? null)===null && !isset($input['idea_preview'])
             && ($input['next_action'] ?? null)!=='no_contact') $interest='request';
@@ -214,7 +220,10 @@ final class Manager3IdeaFeed
         }
         // The forecast already discounts older requests. A clock boundary must
         // not bury a concrete recalculation beneath every recent fragment.
-        $key = [$band, $week && !$imminent ? -2 : (int)($commercial && !$imminent && $age>=self::DAY && $band!==5),
+        // A live booking question competes with private checkout checks by expected commission.
+        $priority=$week && !$imminent ? -2 : (int)($commercial && !$imminent && $age>=self::DAY && $band!==5);
+        if ($band===5 && $bookingQuestion && $valueRub>0) $priority=-1;
+        $key = [$band, $priority,
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
             $backlog && !$useTask ? PHP_INT_MAX : ($at ?? PHP_INT_MAX), $work['promise'] ? 0 : 1,
@@ -222,6 +231,42 @@ final class Manager3IdeaFeed
             $ghost ? 0 : 1, (int)$row['id']];
         return ['idea'=>$idea, 'idea_next'=>$next, 'turn'=>$turn, 'due'=>$dueNow ? $due : null,
             'task_id'=>$work['task_id'], 'sort'=>$key];
+    }
+
+    // The profiler updates this marker in the transaction that publishes its
+    // sources and forecasts. A page may span many independent, unlocked reads.
+    private static function profileTick(PDO $pdo): ?string
+    {
+        try {
+            $tick=$pdo->query("SELECT ticks FROM modeled_conversion_profiles_state WHERE project_key='anytour'")->fetchColumn();
+            return $tick===false ? null : (string)$tick;
+        } catch (PDOException $e) {
+            // Before migration 066 there is no profile producer to race with.
+            if ($e->getCode()==='42S02' || str_contains($e->getMessage(),'no such table: modeled_conversion_profiles_state')) return null;
+            throw $e;
+        }
+    }
+
+    /** @param Closure(bool):int $start Recheck the caller on retry and take a new cutoff. */
+    public static function livePage(PDO $pdo,int $actor,string $role,int $page,Closure $start,
+        ?int &$now,?array &$pagination): array
+    {
+        $before=self::profileTick($pdo);
+        for ($attempt=0;$attempt<2;++$attempt) {
+            $asOf=$start($attempt>0);
+            $cards=self::page($pdo,$actor,$role,gmdate('Y-m-d H:i:s',$asOf),$page,$meta);
+            $after=self::profileTick($pdo);
+            if ($after===$before) {
+                $now=$asOf;
+                $pagination=$meta;
+                return $cards;
+            }
+            // A new profile can be newer than the cutoff or replace the
+            // source between reads, producing a spurious general forecast.
+            // Discard the whole order, including candidates outside the page.
+            $before=$after;
+        }
+        throw new Manager3IdeaChanged();
     }
 
     /** The first page keeps bounded candidates. Deeper pages retain sort keys

@@ -506,7 +506,7 @@ final class Manager3IdeaValue
         // inbound can scan the entire message table per row with cold MySQL statistics.
         $restart=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
         $tail=$cover ? "CASE WHEN NOT $restart THEN 1 ELSE 0 END AS restart,
-            t.sender_type AS last_role,t.channel AS last_channel,
+            t.sender_type AS last_role,t.channel AS last_channel,t.direction AS last_direction,
             CASE WHEN LENGTH(t.metadata_json)<=8192
             THEN t.metadata_json END AS reply_meta,CASE WHEN LENGTH(s.metadata_json)<=4096
             THEN s.metadata_json END AS input_meta," : '';
@@ -664,9 +664,17 @@ final class Manager3IdeaValue
             // A customer's last action can be followed by a bot handoff,
             // a system notice or a manual resolution. Only use the current
             // input, never a displaced question, quote or older saved score.
+            // The queue retains only the question clock behind a system
+            // notice. Keep the question non-fresh and require its journal
+            // evidence on the interaction-only path below.
+            $pendingNotice=$cover && $hasSignal && !$verified && $matches && !$item['restart']
+                && $item['last_role']==='system' && $item['last_direction']==='outbound'
+                && $item['input_id']<$item['latest_message_id'] && $at>=$now-self::ACTIVITY_WINDOW
+                && !isset($input['input_id']) && !isset($input['sol']) && !isset($input['idea_preview'])
+                && ($input['input_at'] ?? null)===$at;
             if ($cover && !$item['excluded'] && isset($item['profile_id'],$item['input_id'])
                 && $item['last_channel']===$item['channel'] && $at>0 && $at<=$now
-                && (!$hasSignal || $verified) && (!$item['manager_tail'] || isset($item['reply_at']))) {
+                && (!$hasSignal || $verified || $pendingNotice) && (!$item['manager_tail'] || isset($item['reply_at']))) {
                 $active=ConversationRecordClock::read($item['reply_meta']);
                 $origin=json_decode($item['input_meta'] ?? '',true,32);
                 $last=json_decode($item['reply_meta'] ?? '',true,32);
@@ -674,7 +682,12 @@ final class Manager3IdeaValue
                 $direct=($origin['type'] ?? 'message')==='message' && $matches
                     && ($hint['id'] ?? null)===(int)$item['input_id'] && ($hint['at'] ?? null)===$at;
                 $role=$item['last_role'];
-                if (($direct || ($button && isset($item['package_journal']))) && $active!==null && $active>=$at && $active<=$now
+                $admitted=$pendingNotice
+                    ? $direct && empty($origin['is_hidden']) && empty($last['is_hidden']) && empty($last['is_spam'])
+                        && empty($last['forwarded']) && empty($last['is_forwarded']) && empty($last['forward_origin'])
+                        && empty($last['linked_message'])
+                    : $direct || ($button && isset($item['package_journal']));
+                if ($admitted && $active!==null && $active>=$at && $active<=$now
                     && $active>=$now-self::ACTIVITY_WINDOW && is_array($origin) && is_array($last)
                     && !isset($origin['edited_at']) && empty($origin['is_deleted']) && empty($origin['is_bot'])
                     && empty($origin['is_spam']) && empty($origin['forwarded']) && empty($origin['is_forwarded'])
