@@ -195,6 +195,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===1040607 && hash('sha256',substr($source,0,$offset))==='b007e46bc67dece2ddc4f44e5e2ae2ad8f7bcedc20a6c391f0ba5b061d5dade8') {
         // Same typed reader and immutable history. Only the additional Telegram editor changes.
         $previous='1de48697914d5856bccba2ff965d294127c16994c5f13079d7f4791d4b2b0dfb';
+    } elseif ($offset===1043965 && hash('sha256',substr($source,0,$offset))==='8c396286a6f2cd8a1e9c4309f7c6e71bec49e7399021454db3d94e67580a1dbe') {
+        // MAX170 renderer compatibility. The history reader and replay policy are unchanged.
+        $previous='22d2a8488456003e2912b912e7bf93ac23f74c72e26bcb99e19d9019e199943b';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);

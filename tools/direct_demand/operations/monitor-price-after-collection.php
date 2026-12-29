@@ -73,13 +73,16 @@ function hook_append($lock,array $state):void {
     if(function_exists('fsync'))hook_need(fsync($lock),'hook_journal_sync_failed');
     MonitorJournalWriter::appended($lock,$raw);
 }
-function hook_get(string $url,int $max=4000000,int $timeout=40,?string &$revision=null,?string &$telegramRevision=null):string {
+function hook_get(string $url,int $max=4000000,int $timeout=40,?string &$revision=null,?string &$telegramRevision=null,?string &$supplementRevision=null):string {
     $u=parse_url($url);hook_need(($u['scheme']??'')==='https'&&in_array($u['host']??'',['anytoour.ru','app.anytoour.ru'],true),'hook_read_host_invalid');
     $raw='';$c=curl_init($url);curl_setopt_array($c,[CURLOPT_FOLLOWLOCATION=>false,CURLOPT_CONNECTTIMEOUT=>min(10,$timeout),CURLOPT_TIMEOUT=>$timeout,CURLOPT_SSL_VERIFYPEER=>true,CURLOPT_SSL_VERIFYHOST=>2,CURLOPT_HTTPHEADER=>['Cache-Control: no-cache'],CURLOPT_WRITEFUNCTION=>static function($c,string $chunk)use(&$raw,$max):int{if(strlen($raw)+strlen($chunk)>$max)return 0;$raw.=$chunk;return strlen($chunk);}]);
     if(func_num_args()>=4){
-        $revision=$telegramRevision=null;
-        curl_setopt($c,CURLOPT_HEADERFUNCTION,static function($c,string $line)use(&$revision,&$telegramRevision):int{
-            if(str_starts_with($line,'HTTP/'))$revision=$telegramRevision=null;
+        $revision=$telegramRevision=$supplementRevision=null;
+        curl_setopt($c,CURLOPT_HEADERFUNCTION,static function($c,string $line)use(&$revision,&$telegramRevision,&$supplementRevision):int{
+            if(str_starts_with($line,'HTTP/'))$revision=$telegramRevision=$supplementRevision=null;
+            if(stripos($line,'X-AnyTour-Max-Supplement-Revision:')===0){
+                $supplementRevision=$supplementRevision===null?trim(explode(':',$line,2)[1]):'';
+            }
             if(stripos($line,'X-AnyTour-Telegram-Revision:')===0){
                 $telegramRevision=$telegramRevision===null?trim(explode(':',$line,2)[1]):'';
             }
@@ -138,6 +141,10 @@ function hook_verify_live_feed(string $url,string $expected,int $deadline,?array
     $mode=monitor_price_live_mode();
     $telegram=$mode==='both'&&$file!=='hotel-posts-max.xml';
     $max=$file!=='hotel-posts-telegram.xml';
+    $supplement=$max&&defined('PRICE_MAX170_ACTIVE')&&PRICE_MAX170_ACTIVE;
+    // Expanded MAX reads the full READY catalogue. Its base header still
+    // identifies the original MAX subset, not the Telegram revision.
+    $full=$telegram||$supplement;
     // A long-running CLI cannot reload a new release of an already loaded class.
     static $loaded=null;
     hook_need($mode!=='static'&&($telegram||$max)&&($loaded===null||$loaded===$mode),$pending);
@@ -148,16 +155,18 @@ function hook_verify_live_feed(string $url,string $expected,int $deadline,?array
         clearstatcache(true,$path);
         $original=hook_read($path,4000000);
         hook_need(hash('sha256',$original)===$expected&&monitor_price_live_mode()===$mode,$pending);
-        $revision=$telegramRevision=null;
+        $revision=$telegramRevision=$supplementRevision=null;
         try{
-            $public=hook_get($url,4000000,$timeout(),$revision,$telegramRevision);
+            $public=hook_get($url,4000000,$timeout(),$revision,$telegramRevision,$supplementRevision);
             $valid=static fn($value):bool=>is_string($value)&&preg_match('/^[a-f0-9]{64}$/D',$value)===1;
             hook_need(($max?$valid($revision):$revision===null)
-                &&($telegram?$valid($telegramRevision):$telegramRevision===null),$pending);
-            $snapshot=$telegram?HotelOfferFeed::snapshot($timeout(),true):HotelOfferFeed::snapshot($timeout());
-            hook_need($valid($snapshot['revision']??null)&&(!$telegram||$valid($snapshot['maxRevision']??null)),$pending);
+                &&($telegram?$valid($telegramRevision):$telegramRevision===null)
+                &&($supplement?$valid($supplementRevision):$supplementRevision===null),$pending);
+            $snapshot=$full?HotelOfferFeed::snapshot($timeout(),true):HotelOfferFeed::snapshot($timeout());
+            hook_need($valid($snapshot['revision']??null)&&(!$full||$valid($snapshot['maxRevision']??null)),$pending);
             if(($telegram&&$telegramRevision!==$snapshot['revision'])
-                ||($max&&$revision!==$snapshot[$telegram?'maxRevision':'revision'])){
+                ||($max&&$revision!==$snapshot[$full?'maxRevision':'revision'])
+                ||($supplement&&$supplementRevision!==HotelOfferFeed::max190Revision($snapshot))){
                 throw new RuntimeException('hook_public_revision_changed');
             }
             hook_need(HotelOfferFeed::verify($original,$public,$file,$snapshot,time()),$pending);
@@ -167,6 +176,7 @@ function hook_verify_live_feed(string $url,string $expected,int $deadline,?array
                 // Export evidence only after checking the whole public response and the unchanged template.
                 $proof=['mode'=>$mode,'file'=>$file,'template'=>$expected,'public'=>hash('sha256',$public),
                     'max'=>$revision,'telegram'=>$telegramRevision,'at'=>gmdate('c')];
+                if($supplement)$proof['supplement']=$supplementRevision;
                 if($mode==='both'&&$file==='hotel-posts-all.xml')$proof['snapshot']=$snapshot;
             }
             return $public;
@@ -754,6 +764,12 @@ function hook_route_feeds(array &$cache,?int $deadline,?array &$evidence=null):a
         }
         $feeds['local'][$file]=hook_route_index($local);
         $feeds['public'][$file]=$local===$public?$feeds['local'][$file]:hook_route_index($public);
+    }
+    // Both the price publisher and the Telegram-only read path use these proofs.
+    if(defined('PRICE_MAX170_ACTIVE')&&PRICE_MAX170_ACTIVE){
+        $revision=$readbacks['hotel-posts-all.xml']['supplement']??null;
+        hook_need(is_string($revision)&&($readbacks['hotel-posts-max.xml']['supplement']??null)===$revision
+            &&!isset($readbacks['hotel-posts-telegram.xml']['supplement']),'hook_route_feed_unavailable_stop');
     }
     $evidence=$readbacks;
     return $cache=$feeds;

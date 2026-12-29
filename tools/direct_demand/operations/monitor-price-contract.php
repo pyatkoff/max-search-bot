@@ -656,7 +656,7 @@ function monitor_price_preview_channel(array $files,array $journal,array $bindin
 
 /**
  * A deployed rewrite, never a request header, switches authority. Both the
- * planner and the child check the same three files. Installing the reader
+ * planner and the child check the complete release. Installing the reader
  * alone leaves the original static publication and recovery rules in force.
  */
 function monitor_price_previous_excluded():array{return array_fill_keys([269,302,330,541,548,560,622,671,731,783,796,797,968,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2968,2980,2981,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4403,7449,7458,7470,7856,7871,7889,7935,8017,8019,8020,8033,8094,8105,8169,9395,9401,11401,12117,12141,12201,13935,15799,15852,15857,15859,15862,17683,20963,22718,22785,22789,23253,23264,23723,23738,23755,23756,23760,24925,28505,28662,32213,32226,32412,33306,35036,36449,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42534,42552,43743,44420,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65251,66371,66375,66450,66611,66666,67048,68194,68663,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103272,103273,103396,103745,104035,104048,104626,108039,109149,109889,110940,111488,111489,112109,112365,112772,113096,113553,115812,115905,116451,116764,116893,121699,125787,126013,126101,126329,127009,127988,128830,129510,130774,131884,132315,158417],true);}
@@ -698,7 +698,23 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     // Original posts for the verified blocked copies. Both renderers retain all 288 exclusions.
     $originals47=$excluded47;
     $originals47['services/HotelOfferFeed.php']='d81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a';
-    $extended=$deployed===$excluded47 || $deployed===$originals47;
+    // The opt-in is evaluated only by the exact renderer. Both OFF and ON
+    // require the entire five-file release, never a partial file transfer.
+    $next=$both;
+    $next['feed/hotel-offers.php']='1693bf87a029e6e6ef2cd72c5db7b7bf74ea6599d3d5e05a9252bd0104a3aba6';
+    $next['services/HotelOfferFeed.php']='9fe2e3c78f00e9d4563d270e890917f3efaecec9aab078e326b3bc1c974d1486';
+    $supplement=$deployed===$next;
+    foreach([
+        'services/Max190FeedSupplement.php'=>'1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171',
+        'resources/max190-feed-supplement.json'=>'f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827',
+    ] as $file=>$digest){
+        $path=$root.'/'.$file;
+        clearstatcache(true,$path);
+        monitor_price_require($supplement
+            ? realpath($path)===$path&&!is_link($path)&&is_file($path)&&filesize($path)<262144&&hash_file('sha256',$path)===$digest
+            : !file_exists($path)&&!is_link($path),'hook_public_feed_readback_pending');
+    }
+    $extended=$deployed===$excluded47 || $deployed===$originals47 || $supplement;
     $filtered=$deployed===$bothFiltered||$deployed===$bothRecovered||$extended;
     $originals=$deployed===$bothOriginals||$filtered;
     monitor_price_require($deployed===$max||$deployed===$both||$deployed===$bothReady||$deployed===$bothExcluded||$originals,'hook_public_feed_readback_pending');
@@ -709,7 +725,8 @@ function monitor_price_live_mode(bool $requireReady=false):string {
         $reader=$root.'/services/HotelOfferFeed.php';
         require_once $reader;
         monitor_price_require((new \ReflectionClass(HotelOfferFeed::class))->getFileName()===$reader
-            && defined(HotelOfferFeed::class.'::TELEGRAM_ORIGINALS'),'hook_public_feed_readback_pending');
+            && defined(HotelOfferFeed::class.'::TELEGRAM_ORIGINALS')
+            && method_exists(HotelOfferFeed::class,'expandedEnabled')===$supplement,'hook_public_feed_readback_pending');
         if(!defined('PRICE_TG_ORIGINALS')){
             monitor_price_require(!defined('PRICE_TG_HIDE_CONFLICTS'),'hook_public_feed_readback_pending');
             define('PRICE_TG_ORIGINALS',HotelOfferFeed::TELEGRAM_ORIGINALS);
@@ -720,6 +737,10 @@ function monitor_price_live_mode(bool $requireReady=false):string {
     }else monitor_price_require(!defined('PRICE_TG_ORIGINALS'),'hook_public_feed_readback_pending');
     monitor_price_require(defined('PRICE_TG_HIDE_CONFLICTS')===($filtered),'hook_public_feed_readback_pending');
     monitor_price_require(defined('PRICE_TG_EXCLUSION47')===($extended),'hook_public_feed_readback_pending');
+    // A worker cannot reload a PHP class or switch catalogue midway through a batch.
+    $active=$supplement&&HotelOfferFeed::expandedEnabled();
+    if(!defined('PRICE_MAX170_ACTIVE'))define('PRICE_MAX170_ACTIVE',$active);
+    monitor_price_require(PRICE_MAX170_ACTIVE===$active,'hook_public_feed_readback_pending');
     return $deployed===$max?'max':'both';
 }
 function monitor_price_live_max():bool {

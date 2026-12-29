@@ -1453,12 +1453,14 @@ function delivery_live_catalogue(array $evidence,array $receipt,array &$out,int 
     $max=$snapshot['maxRevision']??null;$tg=$snapshot['revision']??null;
     hook_need(is_string($max)&&is_string($tg)&&preg_match('/^[a-f0-9]{64}$/D',$max)===1
         &&preg_match('/^[a-f0-9]{64}$/D',$tg)===1&&count($evidence)===3,$pending);
+    $supplement=defined('PRICE_MAX170_ACTIVE')&&PRICE_MAX170_ACTIVE?HotelOfferFeed::max190Revision($snapshot):null;
     foreach(['telegram','max','all'] as $name){
         $file='hotel-posts-'.$name.'.xml';
         $proof=$evidence[$file]??[];
         hook_need(($proof['file']??null)===$file && ($proof['mode']??null)==='both'
             && $proof['max']===($name==='telegram'?null:$max)
             && $proof['telegram']===($name==='max'?null:$tg)
+            && ($proof['supplement']??null)===($name==='telegram'?null:$supplement)
             && hash('sha256',hook_read(getcwd().'/feed/'.$file,4000000))===$proof['template'],$pending);
         $files[$file]=$proof['template'];$bodies[$file]=$proof['public'];$times[$file]=$proof['at'];
     }
@@ -1472,7 +1474,7 @@ function delivery_live_catalogue(array $evidence,array $receipt,array &$out,int 
     }
     $out['channel_delivery']['xml']['batches'][]=['mode'=>'live_read_only','files'=>$files,'public_sha256'=>$bodies,
         'max_revision'=>$max,'telegram_revision'=>$tg,'at'=>gmdate('c'),'receipt_sha256'=>$receipt['receipt_sha256'],
-        'verified_at'=>$times];
+        'verified_at'=>$times]+($supplement===null?[]:['max_supplement_revision'=>$supplement]);
     return $offers;
 }
 

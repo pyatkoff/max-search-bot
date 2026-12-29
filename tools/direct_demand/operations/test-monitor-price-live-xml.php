@@ -17,6 +17,9 @@ function rejects(callable $run,string $why='hook_public_feed_readback_pending'):
 function hook_need(bool $ok,string $why):void {if(!$ok)throw new RuntimeException($why);}
 function time():int{return $GLOBALS['clock'];}
 function sleep(int $n):int{$GLOBALS['clock']+=$n;return 0;}
+function extendedXml(string $body):string {
+    return str_replace('</offers>','<offer id="max_19"><url>https://max.ru/test?startapp=tag19</url><description>Additional</description></offer></offers>',$body);
+}
 function curl_init(string $url):object {
     check(in_array($url,$GLOBALS['urls'],true),'unexpected_url');
     return (object)['url'=>$url,'options'=>[]];
@@ -33,6 +36,7 @@ function curl_exec(object $c):bool {
     $reply=array_shift($GLOBALS['replies']);
     check(is_array($reply),'unexpected_read');
     [$bytes,$versions]=$reply;
+    foreach($reply[3]??[] as $version)($c->options[CURLOPT_HEADERFUNCTION])($c,'X-AnyTour-Max-Supplement-Revision: '.$version."\r\n");
     foreach($reply[2]??[] as $version)($c->options[CURLOPT_HEADERFUNCTION])($c,'X-AnyTour-Telegram-Revision: '.$version."\r\n");
     foreach($versions as $version)($c->options[CURLOPT_HEADERFUNCTION])($c,'X-AnyTour-Price-Revision: '.$version."\r\n");
     return ($c->options[CURLOPT_WRITEFUNCTION])($c,$bytes)===strlen($bytes);
@@ -40,7 +44,11 @@ function curl_exec(object $c):bool {
 function curl_getinfo(object $c,int $key):int{return 200;}
 function curl_close(object $c):void {}
 
-$combined=($argv[1]??'')==='--telegram';
+$release=$argv[1]??'';
+$extension=in_array($release,['--max170-off','--max170-on'],true);
+$active=$release==='--max170-on';
+$modern=$extension||$release==='--current';
+$combined=$modern||$release==='--telegram';
 $checks=0;$clock=1800000000;
 // Eight historical TG offer IDs are publication aliases. The new renderer
 // suppresses their prices. They must never become post editor targets.
@@ -63,9 +71,10 @@ final class HotelOfferFeed {
     }
     public static function verify(string $original,string $public,string $file,array $snapshot,int $now):bool {
         $telegram=$GLOBALS['combined']&&$file!=='hotel-posts-max.xml';
-        check($now===time()&&$snapshot['revision']===$GLOBALS[$telegram?'tgStable':'stable'],'projection_inputs');
+        check($now===time()&&$snapshot['revision']===$GLOBALS[($telegram||$GLOBALS['active'])?'tgStable':'stable'],'projection_inputs');
         if(!empty($GLOBALS['drift']))file_put_contents('feed/'.$file,$original.'!');
         $expected=str_replace('MAX-template','MAX-live',$original);
+        if($GLOBALS['active']&&$file!=='hotel-posts-telegram.xml')$expected=extendedXml($expected);
         return $public===($telegram?str_replace('TG-template','TG-live',$expected):$expected);
     }
 }
@@ -90,6 +99,43 @@ $contract=str_replace('bdc15a61aa9a7cab050daec3634e15cd29680d23e932b04bf3e54d0b6
 $readyRenderer=$readyReader;
 $excludedRenderer=$fixture['services/HotelOfferFeed.php']."\n/* excluded */\n";
 $contract=str_replace('f598f1066b7665e38b9aceae0a12b947035e0db3da45490d6d07969d18ac266e',hash('sha256',$excludedRenderer),$contract);
+// The three current release cases run in separate CLI processes. Only
+// substitute exact file hashes in this private, network-free fixture.
+if($modern){
+    $reader='services/HotelOfferFeed.php';
+    $current=str_replace('final class HotelOfferFeed {', "final class HotelOfferFeed {\n    public const TELEGRAM_ORIGINALS=[];", $fixture[$reader]);
+    $next=str_replace('public const TELEGRAM_ORIGINALS=[];', <<<'METHODS'
+public const TELEGRAM_ORIGINALS=[];
+    public static function expandedEnabled():bool{return $GLOBALS['active'];}
+    public static function max190Revision(array $snapshot):string{
+        check($snapshot['revision']===$GLOBALS['tgStable'],'expanded_snapshot');
+        return $GLOBALS['supplementStable'];
+    }
+METHODS,$current);
+    $endpoint="<?php /* exact MAX170 entry point */\n";
+    $helper="<?php /* exact supplement reader */\n";
+    $catalogueFile='{"rows":[17]}';
+    $pins=[
+        'd81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a'=>$current,
+        '9fe2e3c78f00e9d4563d270e890917f3efaecec9aab078e326b3bc1c974d1486'=>$next,
+        '1693bf87a029e6e6ef2cd72c5db7b7bf74ea6599d3d5e05a9252bd0104a3aba6'=>$endpoint,
+        '1cbaa2ee89a27200742fde9957172b86ee594f9f211305fe3ec0ac44d23f4171'=>$helper,
+        'f51fbfc3fd31cbd488498927b65a49e9fcfae09e4886863b134553097b351827'=>$catalogueFile,
+    ];
+    foreach($pins as $digest=>$raw){
+        check(substr_count($contract,$digest)===1,'unexpected_pin');
+        $contract=str_replace($digest,hash('sha256',$raw),$contract);
+    }
+    $fixture[$reader]=$current;
+    $originalEndpoint=$fixture['feed/hotel-offers.php'];
+    $extraPaths=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile];
+    if($extension){
+        $fixture[$reader]=$next;
+        $fixture['feed/hotel-offers.php']=$endpoint;
+        $fixture=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile]+$fixture;
+    }
+    check(mkdir($root.'/resources'),'resources');
+}
 $source=file_get_contents(__DIR__.'/monitor-price-after-collection.php');
 $start=strpos($source,'function hook_read(');
 $end=strpos($source,'function hook_journal(');
@@ -129,6 +175,77 @@ try{
         file_put_contents($path,$data);
     }
     check(monitor_price_live_max(),'live');
+    if($modern){
+        check(monitor_price_live_mode(true)==='both' && PRICE_MAX170_ACTIVE===$active,'exact_tuple');
+        hook_ready_renderer_gate(false);
+        foreach($fixture as $path=>$bytes){
+            file_put_contents($path,$bytes.'!');
+            rejects(fn()=>hook_ready_renderer_gate(false));
+            file_put_contents($path,$bytes);
+        }
+        foreach($extraPaths as $path=>$bytes){
+            if($extension)unlink($path);
+            else file_put_contents($path,$bytes);
+            rejects(fn()=>monitor_price_live_mode(true));
+            if($extension){
+                file_put_contents($path.'.else',$bytes);
+                symlink(basename($path).'.else',$path);
+                rejects(fn()=>monitor_price_live_mode(true));unlink($path.'.else');
+            }
+            unlink($path);
+            if($extension)file_put_contents($path,$bytes);
+        }
+        file_put_contents('feed/hotel-offers.php',$extension?$originalEndpoint:$endpoint);
+        rejects(fn()=>monitor_price_live_mode(true));
+        file_put_contents('feed/hotel-offers.php',$fixture['feed/hotel-offers.php']);
+        if($extension){
+            $active=!$active;
+            rejects(fn()=>monitor_price_live_mode(true));
+            $active=!$active;
+        }
+        $supplementStable=str_repeat('e',64);
+        $catalogue=['generatedAt'=>gmdate('c',time()),'items'=>[]];
+        $good=[];
+        foreach($names as $i=>$name){
+            $expectTelegram=$i!==0||$active;
+            $bytes=str_replace(['MAX-template','TG-template'],['MAX-live','TG-live'],$files[$i]);
+            $supp=$i!==2&&$active;
+            $good[$i]=[$supp?extendedXml($bytes):$bytes,$i===2?[]:[$stable],$i===0?[]:[$tgStable],$supp?[$supplementStable]:[]];
+            $reads=[];$replies=[$good[$i]];$verify($i);
+            check($reads===[$urls[$i]],'scope');
+            $invalid=$supp?[[],['invalid'],[$supplementStable,$supplementStable]]:[[$supplementStable]];
+            foreach($invalid as $header){
+                $bad=$good[$i];$bad[3]=$header;
+                $reads=[];$replies=[$bad];rejects(fn()=>$verify($i));check(count($reads)===1,'wrong_supplement');
+            }
+            if($supp){
+                $bad=$good[$i];$bad[3]=[$stale];
+                $reads=[];$replies=[$bad,$good[$i]];$verify($i);check(count($reads)===2,'retry_supplement');
+                $bad=$good[$i];$bad[0]=$bytes;
+                $reads=[];$replies=[$bad];rejects(fn()=>$verify($i));
+            }
+        }
+        $delivery=file_get_contents(__DIR__.'/monitor-price-delivery.php');
+        foreach(['hook_route_index','hook_route_feeds','delivery_live_catalogue']as $fn){
+            $unit=str_starts_with($fn,'hook_')?$source:$delivery;
+            $begin=strpos($unit,'function '.$fn.'(');$last=strpos($unit,"\n}",$begin);
+            eval('namespace '.__NAMESPACE__.'; use DOMDocument; use RuntimeException; '.substr($unit,$begin,$last-$begin+2));
+        }
+        $bulk=true;$reads=[];$replies=[$good[2],$good[0],$good[1]];
+        $feeds=$evidence=$out=[];
+        hook_route_feeds($feeds,time()+60,$evidence);
+        $run=static function($proof)use(&$out){return delivery_live_catalogue($proof,['receipt_sha256'=>str_repeat('f',64)],$out,time()+60);};
+        check($run($evidence)===[]&&count($reads)===3,'catalogue');
+        $batch=$out['channel_delivery']['xml']['batches'][0];
+        check(($batch['max_supplement_revision']??null)===($active?$supplementStable:null),'receipt_revision');
+        foreach($names as $name){
+            $bad=$evidence;$bad[$name]['supplement']=$stale;
+            rejects(fn()=>$run($bad));
+        }
+        check(count($out['channel_delivery']['xml']['batches'])===1,'invalid_receipt');
+        echo "LIVE_FEED_RELEASE_OK release=$release checks=$checks network=0 posts=0\n";
+        return;
+    }
     if($combined){file_put_contents('services/HotelOfferFeed.php',$readyReader);check(monitor_price_live_mode()==='both','exact_ready_live');file_put_contents('services/HotelOfferFeed.php',$readyReader.'!');rejects(fn()=>monitor_price_live_mode());file_put_contents('services/HotelOfferFeed.php',$fixture['services/HotelOfferFeed.php']);}
     check($render(0)===$files[0]&&$render(2)===$legacy[2],'max_frozen_telegram_identical');
     check(str_contains($render(1),$max)&&str_contains($render(1),'TG-new')&&!str_contains($render(1),'MAX-old-price'),'all_preserves_max');
@@ -272,5 +389,6 @@ try{
     foreach([...array_keys($fixture),...array_map(fn($n)=>'feed/'.$n,$names)] as $path){
         if(is_file($root.'/'.$path))unlink($root.'/'.$path);
     }
+    if($modern)rmdir($root.'/resources');
     rmdir($root.'/feed');rmdir($root.'/services');rmdir($root);
 }
