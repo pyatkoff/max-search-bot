@@ -315,6 +315,89 @@ final class Manager3IdeaFeed
         return $q->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    /** A send can fail without leaving a manager message. Only inspect
+     * admitted rows. Never infer non-delivery or a right to retry from a timeout. */
+    private static function deliveryChecks(PDO $pdo,int $actor,array $rows,array $work,int $now): array
+    {
+        $page=[];
+        foreach ($rows as $row) {
+            $id=$row['id'];
+            if ($row['status']!=='manager' || !isset($work[$id])
+                || (!$row['first_reply'] && ($work[$id]['last_human'] ?? 0)!==(int)$row['latest_message_id'])
+                || isset($work[$id]['task_id']) || ($work[$id]['restricted'] && empty($work[$id]['suspended']))
+                || !in_array($row['channel'],['max','telegram'],true)
+                || !in_array($row['lead_outcome'],[null,'open'],true)
+                || in_array($row['lead_stage_key'],['won','lost','booking'],true)) continue;
+            $page[$id]=$row;
+        }
+        if (!$page || $pdo!==ConversationDb::connection() || Manager3ReadAccess::role($actor)!=='admin') return [];
+        $marks=implode(',',array_fill(0,count($page),'?'));
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $owner=InternalOwnerDialogueScope::conversationSql('c');
+        $human=ManagerReplyQueueService::humanSql('h',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql')
+            .' AND '.Manager3TurnSignals::notRestartSql('h');
+        try {
+            $query=$pdo->prepare("SELECT c.id,c.manager_id,c.customer_id,c.customer_channel_id,c.channel,
+                    c.lead_outcome,c.lead_stage_key,m.id latest_message_id,f.id failure_id,f.actor_id,
+                    CASE WHEN LENGTH(f.payload_json)<=8192 THEN f.payload_json END failure_json,
+                    CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END tail_json,
+                    (SELECT MAX(a.updated_at) FROM manager_send_attempts a
+                        WHERE a.conversation_id=c.id AND a.state='confirmed') last_confirmation,
+                    EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id
+                        AND e.event_type='manager_message' AND e.id<f.id) previous_send
+                FROM conversations c
+                JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                    AND cc.project_key=c.project_key AND cc.channel=c.channel AND HEX(cc.external_chat_id)=HEX(c.external_chat_id)
+                    AND cc.external_chat_id<>'' AND cc.external_user_id<>''
+                JOIN conversation_events f ON f.id=(SELECT x.id FROM conversation_events x
+                    WHERE x.conversation_id=c.id AND x.event_type='manager_message_failed' ORDER BY x.id DESC LIMIT 1)
+                    AND f.actor_type='manager'
+                JOIN messages m ON m.id=(SELECT t.id FROM messages t WHERE t.conversation_id=c.id ORDER BY t.id DESC LIMIT 1)
+                    AND m.channel=c.channel
+                WHERE c.id IN ($marks) AND $open AND NOT $owner
+                    AND (EXISTS (SELECT 1 FROM messages h WHERE h.conversation_id=c.id AND $human)
+                        OR EXISTS (SELECT 1 FROM conversation_events w WHERE w.conversation_id=c.id
+                            AND w.event_type='waiting_manager' AND w.actor_type='customer' AND w.id<f.id))
+                    AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id
+                        AND (e.event_type='tour_booking_record' OR
+                            (e.id>f.id AND e.event_type IN ('manager_message','bot_started','waiting_manager','manager_taken','manager_reassigned',
+                                'manager_released','ai_resumed','conversation_closed','conversation_reopened'))))
+                    AND NOT EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id
+                        AND (a.state IS NULL OR a.state NOT IN ('cancelled','rejected','confirmed')
+                            OR (a.state='confirmed' AND a.updated_at IS NULL)))");
+            $query->execute(array_keys($page));
+            $result=$query->fetchAll(PDO::FETCH_ASSOC);
+        } catch (PDOException) {
+            // An unavailable attempt ledger cannot authorize even a delivery flag.
+            return [];
+        }
+        $checks=[];
+        foreach ($result as $r) {
+            $id=$r['id'];
+            foreach (['manager_id','customer_id','customer_channel_id','channel','lead_outcome','lead_stage_key','latest_message_id'] as $key) {
+                if ($r[$key]!==$page[$id][$key]) continue 2;
+            }
+            $meta=json_decode($r['failure_json'] ?? '',true,16);
+            $tail=ConversationRecordClock::read($r['tail_json']);
+            $at=ConversationRecordClock::read($r['failure_json']);
+            if ($tail===null || $at===null || $at<=$tail || $at>$now || $at<$now-Manager3IdeaValue::ACTIVITY_WINDOW
+                || (string)$r['actor_id']!==(string)$r['manager_id'] || ($meta['project_key'] ?? null)!=='anytour'
+                || ($meta['channel'] ?? null)!==$r['channel']
+                || !in_array($meta['category'] ?? null,['unknown','blocked','suspended','unavailable','temporary',
+                    'provider_rejected','connection_unavailable'],true)
+                || !empty($meta['suppressed_retry'])) continue;
+            // Confirmations use UTC in ManagerSendAttemptService. A successful
+            // earlier turn can coexist with a failure only after another input.
+            if ($page[$id]['first_reply'] && ($r['previous_send'] || $r['last_confirmation']!==null)) continue;
+            if ($r['last_confirmation']!==null) {
+                $confirmed=strtotime($r['last_confirmation'].' UTC');
+                if (!$confirmed || gmdate('Y-m-d H:i:s',$confirmed)!==$r['last_confirmation'] || $confirmed>=$tail) continue;
+            }
+            $checks[$id]=['id'=>(int)$r['failure_id'],'at'=>$at];
+        }
+        return $checks;
+    }
+
     private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null): array
     {
         if (!$rows) return [];
@@ -339,6 +422,7 @@ final class Manager3IdeaFeed
         unset($reminder);
         $gaps=$audit ? [] : null;
         $values = Manager3IdeaValue::forecasts($pdo,$candidates,$inputs,$now,$settled,$packages,$gaps);
+        $checks=$role==='admin' ? self::deliveryChecks($pdo,$actor,$rows,$work,$now) : [];
         $ranked = [];
         foreach ($rows as $row) {
             $id = $row['id'];
@@ -348,6 +432,13 @@ final class Manager3IdeaFeed
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
                 ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
                 $forecast['deadline_days'] ?? null) ?? $reminders[$id] ?? null;
+            if (isset($checks[$id]) && ($entry===null || !empty($entry['idea']['backlog']))) {
+                $entry ??= ['idea'=>['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true],
+                    'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null];
+                $entry['delivery_check']=true;
+                $entry['delivery_event']=$checks[$id]['id'];
+                $entry['sort']=[20,-$checks[$id]['at'],(int)$id];
+            }
             if ($entry !== null) {
                 if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
                     $entry['idea']['unanswered']=true;

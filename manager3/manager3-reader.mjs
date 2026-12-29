@@ -167,6 +167,11 @@ function inbox(result, ideas = false) {
     seen.add(item.id);
     if (ideas) item.idea = ideaSummary(row.idea);
     if (item.idea?.backlog || item.idea?.offerAt || item.idea?.salesCheck) requireValid(row.next_action === 'review');
+    if (ideas && Object.hasOwn(row,'delivery_check')) {
+      requireValid(row.delivery_check===true && item.idea.backlog &&
+        Object.keys(row.idea).length===(item.idea.unanswered ? 5 : 4));
+      item.deliveryCheck=true;
+    }
     if (item.idea?.departureSoon) requireValid(row.next_action===(item.idea.action==='assign'?'assign':'reply'));
     if (parseMessageTime(row.recorded_at)!==null) item.recorded=row.recorded_at;
     if (typeof row.message_day==='string' && /^\d{4}-\d\d-\d\d$/.test(row.message_day)
@@ -314,6 +319,9 @@ function transcript(result, selected) {
       .map(row => ({name:row.name, tvid:row.tvid, createdAt:row.created_at}));
     if (entries.length) view.catalogEntries = entries;
   }
+  // Inspect the transcript only. A prepared answer in this independent
+  // conversation read must not start a reply or a Ghost watch for a question.
+  if (selected.deliveryCheck) return {view, questionId:null};
   // Event flags can change which question a reply answers without changing
   // any displayed text. Keep the normalized ID private to the read series.
   const source = latestQuestion(result.messages);

@@ -5,6 +5,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../services/Manager3IdeaValue.php';
 require_once __DIR__.'/../services/Manager3IdeaInterest.php';
 require_once __DIR__.'/../services/Manager3IdeaFeed.php';
+require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
 require_once __DIR__.'/../services/ArchiveResearchSemanticExtractor.php';
 
 final class IdeaValueDb extends PDO
@@ -888,14 +889,75 @@ $doc['payload_sha256']=hash('sha256',json_encode(['outbound','manager',$text,$me
 $sparse['source_references'][13]['snapshot_sha256']=hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES));
 $pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($sparse)]);
 $pdo->prepare("UPDATE modeled_conversion_stream_versions SET snapshot_json=? WHERE id=88")->execute([json_encode($doc)]);
-$gap=static function(?string $city=null)use($pdo,$after,$tail,$at):array {
-    $package=['id'=>101,'at'=>$at+2,'sales_check'=>'origin','estimate_only'=>true];
+$gap=static function(?string $city=null,string $check='origin')use($pdo,$after,$tail,$at):array {
+    $package=['id'=>101,'at'=>$at+2,'sales_check'=>$check,'estimate_only'=>true];
     if ($city!==null) $package['form_city']=Manager3OfferGap::cityKey($city);
     return Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$tail]],$at+18000,$done,[10=>$package])[10];
 };
 valueCheck(($gap()['sales_check'] ?? null)==='origin' && !isset($gap()['priced']) && $gap()['base_rub']===10000
     && ($gap('Сочи')['sales_check'] ?? null)==='origin' && !isset($gap('Казань')['sales_check'])
     && !isset($gap('Сочи')['form_match']),'bind an unpriced sales check to the current source pair and exact form city');
+valueCheck(($gap('Сочи')['fit'] ?? null)==='mismatch' && ($gap(null,'party')['fit'] ?? null)==='mismatch'
+    && !isset($gap(null,'checkout')['fit']) && !isset($gap('Казань')['fit']),
+    'count only proven city or group mismatches, never an unverified suggestion or checkout');
+
+// A correctly delivered package needs the same journal guarantees as an
+// internal mismatch check, even when the semantic extractor had no turns.
+$pdo->exec('SAVEPOINT sparse_quote');
+$quotedDate=gmdate('d.m.Y',$at+5*86400+10800);
+$quoted=static function(string $city) use($pdo,$sparse,$doc,$meta,$quotedDate,$at):array {
+    $body="✈️ из $city → Египет, Хургада\n📅 $quotedDate на 🌙 7 ночей\n🌴 Test Bay 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 175 000 RUB";
+    $pdo->prepare("UPDATE messages SET text=? WHERE id=101")->execute([$body]);
+    $doc['payload']['text']=$body;
+    $doc['payload_sha256']=hash('sha256',json_encode(['outbound','manager',$body,$meta],JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES));
+    $sparse['source_references'][13]['snapshot_sha256']=hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES));
+    $pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($sparse)]);
+    $pdo->prepare("UPDATE modeled_conversion_stream_versions SET snapshot_json=? WHERE id=88")->execute([json_encode($doc)]);
+    $options=(new ReflectionMethod(Manager3IdeaOutreach::class,'options'))->invoke(null,$body,$at+2,$at+18000);
+    foreach ($options as &$option) unset($option['origin']);
+    return ['at'=>$at+2,'id'=>101,'rub'=>175000,'options'=>$options,'estimate_only'=>false];
+};
+$sparseQuote=static function(array $package,int $age=18000) use($pdo,$after,$tail,$at):array {
+    return Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$tail]],$at+$age,$done,[10=>$package])[10];
+};
+$requestedOffer=$quoted('Сочи');
+$matched=$sparseQuote($requestedOffer);
+valueCheck(($matched['fit'] ?? null)==='match' && $matched['base_rub']===12250 && !empty($matched['priced'])
+    && !empty($matched['contextual']) && $matched['days']===5 && $matched['source']==='baseline'
+    && !isset($matched['sales_check']) && !isset($matched['city_key']),
+    'a current verified full questionnaire and an exact delivery can refine a private sparse estimate');
+$detached=$requestedOffer;
+$detached['options'][0]['amount']=400000;
+valueCheck($sparseQuote($detached)===$neutral && $sparseQuote($requestedOffer,6*86400)===$neutral,
+    'a different amount or past departure cannot reuse a verified receipt');
+foreach (["UPDATE messages SET external_message_id='' WHERE id=101",
+    "UPDATE messages SET sender_id='8' WHERE id=101",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.source_references[7]')",
+    "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.source_references[13]')",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.payload.text','changed') WHERE source_id=101",
+    "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=91",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=92",
+    "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101"] as $change) {
+    $pdo->exec("SAVEPOINT detached_quote; $change");
+    valueCheck($sparseQuote($requestedOffer)===$neutral,'a disconnected question, reply or source cannot grant an estimate');
+    $pdo->exec('ROLLBACK TO detached_quote; RELEASE detached_quote');
+}
+$awayPackage=$quoted('Москвы');
+$away=$sparseQuote($awayPackage,90000);
+valueCheck(($away['fit'] ?? null)==='mismatch' && !isset($away['priced']) && $away['base_rub']===10000
+    && !isset($away['sales_check']), 'a wrong origin stays mismatched outside the reminder interval');
+$observed=$sparse;
+foreach (range(90,100,2) as $answerId) {
+    $observed['profile']['observation_input']['evidence'][]=['kind'=>'customer_message','id'=>'message:journal:'.($answerId-70)];
+}
+$pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($observed)]);
+$ordinary=$sparseQuote($awayPackage,90000);
+valueCheck(($ordinary['fit'] ?? null)==='mismatch' && !isset($ordinary['priced']),
+    'a profile with admitted observations also uses the exact departure city');
+$uncertain=$sparseQuote($quoted('Неведомого'));
+valueCheck(($uncertain['fit'] ?? null)!=='match' && !isset($uncertain['priced']), 'an unknown departure city cannot price a match');
+$pdo->exec('ROLLBACK TO sparse_quote; RELEASE sparse_quote');
 foreach (["UPDATE messages SET external_message_id='' WHERE id=101",
     "UPDATE messages SET sender_id='8' WHERE id=101",
     "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied')",

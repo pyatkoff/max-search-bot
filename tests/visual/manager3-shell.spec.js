@@ -3556,7 +3556,10 @@ for (const width of [320,390,430,768,1440]) {
 }
 
 base('Manager3 Ideas unanswered reviews stay visible by count and never offer contact',async({page},testInfo)=>{
-  await page.clock.install();
+  // Rendering five viewport sizes can exceed a real polling interval on CI.
+  const now=Date.now();
+  await page.clock.install({time:now-60000});
+  await page.clock.pauseAt(now);
   const departure={id:1,display_name:'Олег',channel:'telegram',project_key:'anytour',priority_reason:'recent',
     next_action:'reply',last_preview_text:'Есть вылет завтра?',fresh_question:true,latest_message_id:20,
     idea:{action:'prepare_selection',reason:'urgent',ghost:false,departure_soon:true}};
@@ -3638,6 +3641,148 @@ base('Manager3 Ideas counts unanswered reviews only on the current page and jump
   await expect(first).toContainText('Гость 89');
   await expect(first).toBeInViewport();
   await bounded(page);
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas delivery checks overlap unanswered work without drafts or contact actions',async({page},testInfo)=>{
+  await page.clock.install();
+  const review=(id,name,flags={})=>({id,display_name:name,channel:id===9?'max':'telegram',project_key:'anytour',
+    priority_reason:'recent',next_action:'review',last_preview_text:'Проверка переписки',
+    idea:{action:'review',reason:'review',ghost:false,backlog:true,...(flags.pending?{unanswered:true}:{})},
+    ...(flags.delivery?{delivery_check:true}:{})});
+  const one=review(7,'Гость',{delivery:true}),both=review(8,'Анна',{pending:true,delivery:true});
+  const pending=review(9,'Елена',{pending:true}),other=review(10,'Олег');
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:4,deferred_total:0,backlog_total:4,
+    conversations:[one,both,pending,other]};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,prepared:true,draft:'Черновик для проверки'});
+  const rows=page.locator('.m3in-row'),all=page.locator('.m3in-review-toggle');
+  const jump=page.locator('.m3in-delivery-jump'),wait=page.locator('.m3in-review-jump');
+  await expect(page.locator('.m3in-review-total')).toHaveText('На разбор · 4');
+  await expect(jump).toHaveText('Ошибки доставки · 2');
+  await expect(wait).toHaveText('Без ответа · 2');
+  await jump.click();
+  await expect(all).toBeFocused();
+  await expect(jump).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('.m3in-review button:visible')).toHaveCount(1);
+  await expect(rows.locator('strong')).toHaveText(['Гость','Анна']);
+  await expect(rows.first()).toContainText('Проверить доставку');
+  await expect(rows.first()).toContainText('После ошибки нет ответа в чате');
+  await expect(page.locator('.m3in-first .m3in-start button')).toHaveText(['Открыть переписку']);
+  const shortcuts=page.locator('.m3in-ghost,.m3in-reply,.m3in-ready,.m3in-decide,.m3in-compose,.m3in-has-draft');
+  await expect(shortcuts).toHaveCount(0);
+  for (const width of [1440,768,430,390,320]) {
+    await page.setViewportSize({width,height:780});
+    await page.emulateMedia({colorScheme:width===430?'dark':'light',reducedMotion:'reduce'});
+    await bounded(page);
+    for (const button of [all,jump,wait]) {
+      expect(await button.evaluate(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1)).toBe(true);
+    }
+    if ([1440,390,320,430].includes(width)) await testInfo.attach('delivery-'+width,
+      {body:await page.screenshot(),contentType:'image/png'});
+  }
+  await wait.click();
+  await expect(rows.locator('strong')).toHaveText(['Анна','Елена']);
+  await jump.click();
+  await expect(rows.locator('strong')).toHaveText(['Гость','Анна']);
+  await all.click();
+  await expect(rows).toHaveCount(4);
+  await page.locator('.m3in-search').fill('Гость');
+  await expect(wait).toHaveCount(0);
+  await expect(jump).toHaveText('На разбор · 1 Ошибки доставки · 1');
+  await page.locator('.m3in-search').fill('');
+  await jump.click();
+  await all.press('ArrowDown');
+  await expect(rows.first()).toBeFocused();
+  await rows.first().press('Enter');
+  await expect(page.locator('.m3in-footer')).toContainText('Только просмотр');
+  await expect(page.locator('.m3in-history')).toContainText('Сообщение 49');
+  await expect(shortcuts).toHaveCount(0);
+  await page.getByRole('button',{name:'Обновить диалог'}).click();
+  await expect(page.locator('.m3in-footer')).toContainText('Только просмотр');
+  await expect(shortcuts).toHaveCount(0);
+  await page.locator('.m3in-back').click();
+  await expect(rows.locator('strong')).toHaveText(['Гость','Анна']);
+  await expect(jump).toHaveAttribute('aria-pressed','true');
+  await expect.poll(()=>calls.filter(([action])=>action==='ideas').length).toBeGreaterThan(1);
+  await jump.click();
+  smartIdeas.conversations=[review(7,'Гость'),review(8,'Анна',{pending:true}),pending,other];
+  await page.clock.fastForward(5100);
+  await expect(jump).toHaveCount(0);
+  await expect(all).toBeFocused();
+  await expect(wait).toHaveText('На разбор · 4 Без ответа · 2');
+  await expect(rows).toHaveCount(4);
+  expect(calls.filter(([action])=>!['session','ideas','conversation'].includes(action))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas delivery checks stay read-only from quick view, card and across a tab switch',async({page})=>{
+  await page.clock.install();
+  const entry={id:7,display_name:'Гость',channel:'telegram',project_key:'anytour',priority_reason:'recent',
+    next_action:'review',last_preview_text:'Проверка',recorded_at:'2026-12-29T05:30:00Z',delivery_check:true,
+    idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:1,deferred_total:0,backlog_total:1,conversations:[entry]};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,prepared:true,draft:'Черновик для проверки'});
+  const jump=page.locator('.m3in-delivery-jump'),row=page.locator('.m3in-row');
+  await expect(jump).toHaveText('На разбор · 1 Ошибки доставки · 1');
+  await jump.click();
+  const forbidden=page.locator('.m3in-ghost,.m3in-reply,.m3in-ready,.m3in-decide,.m3in-compose,textarea,.m3in-resume');
+  await expect(row).not.toContainText('МСК');
+  await expect(page.locator('.m3in-first')).not.toContainText('МСК');
+  await page.locator('.m3in-first .m3in-primary').click();
+  await expect(page.locator('.m3in-footer')).toContainText('Только просмотр');
+  await expect(forbidden).toHaveCount(0);
+  await page.locator('.m3in-back').click();
+  await page.setViewportSize({width:390,height:720});
+  await expect(row).toBeInViewport();
+  const touch={pointerType:'touch',pointerId:42,isPrimary:true,button:0,clientX:80,clientY:120};
+  await row.dispatchEvent('pointerdown',touch);
+  await page.clock.fastForward(600);
+  await row.dispatchEvent('pointerup',touch);
+  const sheet=page.locator('.m3in-sheet');
+  await expect(sheet.locator('button')).toHaveText(['Закрыть','Открыть диалог']);
+  await expect(sheet).not.toContainText('МСК');
+  await sheet.locator('.m3in-enter').click();
+  await expect(page.locator('.m3in-footer')).toContainText('Только просмотр');
+  await page.locator('.m3in-history').press('Space');
+  await page.keyboard.press('Enter');
+  await expect(forbidden).toHaveCount(0);
+  await page.getByRole('button',{name:'Диалоги',exact:true}).click();
+  await expect(jump).toHaveCount(0);
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  await expect(page.locator('.m3in-footer')).toContainText('Только просмотр');
+  await expect(forbidden).toHaveCount(0);
+  expect(calls.filter(([action])=>!['session','ideas','inbox','conversation'].includes(action))).toEqual([]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 Ideas delivery checks jump to the loaded subset across a long page',async({page},testInfo)=>{
+  const now=Date.now();
+  await page.clock.install({time:now-60000});
+  await page.clock.pauseAt(now);
+  const conversations=Array.from({length:100},(_,i)=>({id:i+1,display_name:'Гость '+(i+1),
+    channel:'max',project_key:'anytour',priority_reason:'recent',next_action:i<80?'reply':'review',
+    ...(i>=98?{delivery_check:true}:{}),
+    idea:i<80 ? {action:'reply',reason:'incoming',ghost:false}
+      : {action:'review',reason:'review',ghost:false,backlog:true,...(i>=88?{unanswered:true}:{})}}));
+  const smartIdeas={ideas_page:1,ideas_pages:2,ideas_total:120,deferred_total:0,backlog_total:40,
+    has_more:true,conversations};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas});
+  await page.setViewportSize({width:320,height:640});
+  const jump=page.locator('.m3in-delivery-jump'),rows=page.locator('.m3in-row');
+  await expect(page.locator('.m3in-review-total')).toHaveText('На разбор на странице · 20');
+  await expect(jump).toHaveText('Ошибки доставки · 2');
+  await expect(page.locator('.m3in-review-toggle')).not.toBeInViewport();
+  await jump.click();
+  await expect(rows).toHaveCount(82);
+  await expect(rows.nth(80)).toContainText('Гость 99');
+  await expect(rows.nth(80)).toBeInViewport();
+  await testInfo.attach('delivery-page-320',{body:await page.screenshot(),contentType:'image/png'});
+  await bounded(page);
+  await page.locator('.m3in-review-jump').click();
+  await expect(rows).toHaveCount(92);
+  await expect(rows.nth(80)).toContainText('Гость 89');
+  await expect(rows.nth(80)).toBeInViewport();
   expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
   expect(errors).toEqual([]);
 });

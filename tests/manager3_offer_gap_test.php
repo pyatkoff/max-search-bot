@@ -174,3 +174,26 @@ foreach ([$oldForm,[...$questionnaire,['customer','Казань']], [...$questio
 }
 if (isset($read([...$questionnaire,['manager',$two]],86400)['form_city'])
     || isset($read([...$questionnaire,['manager',$two]],30,false)['form_city'])) throw new RuntimeException('legacy form candidate');
+
+$turkey=str_replace(['из Казани','Египет, Хургада','Test Bay','175 000'],['из Москвы','Турция, Анталья','Blue Beach','105 000'],$two);
+$mixed=$read([['customer','Подберите тур в Египет'],['manager',$two."\n".$turkey]])['options'];
+if (array_column($mixed,'destination')!==['Египет','Турция']
+    || array_column($mixed,'city_key')!==[Manager3OfferGap::cityKey('Казань'),Manager3OfferGap::cityKey('Москва')]
+    || isset($mixed[0]['origin']) || isset($mixed[1]['origin'])) throw new RuntimeException('mixed route mapping');
+$wanted=['destination'=>'Египет','min_nights'=>7,'max_nights'=>7];
+$selected=Manager3TripFit::compare($wanted,$mixed,$now);
+if ($selected['fit']!=='match' || $selected['amount']!==175000) throw new RuntimeException('mixed package chosen');
+echo "PASS two complete routes keep their own country, departure and total\n";
+if (!Manager3IdeaOutreach::matchesQuote($two."\n".$turkey,$mixed,$now-30,$now)
+    || Manager3IdeaOutreach::matchesQuote($two."\n".$turkey."\n🌴 Extra hotel 4*",$mixed,$now-30,$now)
+    || Manager3IdeaOutreach::matchesQuote($two."\n".$turkey."\nСамара → Египет",$mixed,$now-30,$now)) {
+    throw new RuntimeException('partial matches cannot establish a full copy');
+}
+echo "PASS incomplete rows and extra routes prevent a sparse quote comparison\n";
+foreach ([$two."\n".str_replace('RUB','USD',$turkey),$two."\n".$turkey."\n✈️ из Уфы → Египет",
+    $two."\n".str_replace('Турция, Анталья','Неизвестный курорт',$turkey),
+    $two."\n".$turkey."\n🔥 17 000 RUB"] as $i=>$mixedText) {
+    $quoted=$read([['customer','Подберите тур в Египет'],['manager',$mixedText]])['options'] ?? [];
+    if (!$quoted || array_filter(array_column($quoted,'destination'))) throw new RuntimeException('ambiguous mixed offer '.$i);
+    echo "PASS do not infer a country from an incomplete batch $i\n";
+}

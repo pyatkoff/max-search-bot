@@ -233,6 +233,15 @@ final class Manager3ReadV1
                     if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
                     }
+                    // Legacy readers require exactly five idea keys for an unanswered review.
+                    // Keep the independent delivery marker on the row, without provider details.
+                    if (array_key_exists('delivery_check',$row)) {
+                        if ($row['delivery_check']!==true || !isset($idea['backlog'])) {
+                            throw new UnexpectedValueException('invalid_manager3_delivery_check');
+                        }
+                        $entry['delivery_check']=true;
+                        unset($entry['fresh_question'],$entry['latest_message_id']);
+                    }
                     if (isset($idea['departure_soon'])) {
                         if ($entry['next_action']!==($idea['action']==='assign' ? 'assign' : 'reply')) {
                             throw new UnexpectedValueException('invalid_manager3_departure');

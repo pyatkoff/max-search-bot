@@ -60,7 +60,7 @@ final class Manager3FeedHealth
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>0,
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>0,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
-            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0];
+            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0,'delivery_checks'=>0];
         $behavioural=$historyOnly=$valued=$gapReasons=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
@@ -117,6 +117,7 @@ final class Manager3FeedHealth
                 $expected[$id]=true;
                 if (!empty($entry['idea']['backlog'])) {
                     ++$focus['backlog'];
+                    if (!empty($entry['delivery_check'])) ++$focus['delivery_checks'];
                     if (isset($pending[$id])) ++$focus['pending_backlog'];
                 }
                 if (isset($entry['idea']['offer_at'])) {

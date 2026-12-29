@@ -234,6 +234,104 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Only a confirmed selection after one quiet day and before day seven allows internal review',
         $offers===[401=>['action'=>'check_offer','reason'=>'review','ghost'=>false,
             'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-$day)]] && $offers===$supervisor);
+
+    // A failed first response is a supervisor check only. A manual disposition
+    // stays resolved, and a fresh question keeps its existing priority.
+    $failure=static fn(int $at,string $category='unknown')=>$pdo->quote($stamp($at,[
+        'channel'=>'telegram','project_key'=>'anytour','category'=>$category,'message'=>'PRIVATE_ERROR']));
+    $checks=static fn()=>array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
+    foreach ([491,492,493,494,495,496,497,498,499] as $cid) {
+        $seed($cid,'working',1,$cid===498?'Не пишите мне':'Подберите тур на двоих');
+        $at=match($cid) {493=>$now-15*$day,494=>$now+1,default=>$now-$day};
+        $payload=$failure($at,$cid===492 || $cid===498?'suspended':'unknown');
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+            VALUES($cid,$cid,'manager_message_failed','manager',1,$payload,'".$utc($at)."')");
+        if ($cid!==495) $pdo->mutate('DELETE FROM messages WHERE id='.($cid*100+1));
+        if (!in_array($cid,[492,496,498],true)) {
+            $manual=$pdo->quote($stamp($now-60,['current'=>['through_request_event_id'=>0,'through_message_id'=>$cid*100]]));
+            $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+                VALUES(".(1000+$cid).",$cid,'manager_reply_queue','manager',1,$manual)");
+        }
+    }
+    $callback=$pdo->quote($stamp($now-$day-120,['type'=>'callback']));
+    $maxFailure=$pdo->quote($stamp($now-$day,['channel'=>'max','project_key'=>'anytour','category'=>'suspended']));
+    $pdo->mutate("UPDATE conversation_events SET actor_id='2' WHERE id=497;
+        UPDATE customer_channels SET external_chat_id='ROOM499' WHERE id=499;
+        UPDATE customer_channels SET channel='max' WHERE id=492;
+        UPDATE conversations SET channel='max' WHERE id=492;
+        UPDATE messages SET channel='max',metadata_json=$callback WHERE id=49200;
+        UPDATE conversation_events SET payload_json=$maxFailure WHERE id=492;
+        INSERT INTO manager_send_attempts(conversation_id,state) VALUES(492,'rejected')");
+    preparedReplyCheck('A callback without a manager request is not a failed handoff',empty($checks()[492]['delivery_check']));
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json)
+        VALUES(490,492,'waiting_manager','customer','{}')");
+    $all=$checks();
+    $marked=array_keys(array_filter($all,static fn($r)=>isset($r['delivery_check'])));
+    $mine=$read();
+    preparedReplyCheck('Only recent failed first responses for the same recipient and owner reach supervisor review',
+        $marked===[491,492] && !isset($mine[491]) && !isset($mine[492]) && isset($mine[496])
+        && isset($all[496]) && empty($all[496]['idea']['backlog'])
+        && $all[491]['idea']===['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true]
+        && $all[492]['idea']===$all[491]['idea'] && $all[491]['turn']===null && !isset($all[491]['deferral']));
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+        VALUES(1601,491,'manager_message_failed','manager',1,".$failure($now-$day)."),
+              (1602,492,'waiting_manager','customer',NULL,'{}')");
+    $changed=false;
+    try { Manager3IdeaFeed::stillOpen($pdo,[$all[491]],2,'admin',$utc($now)); }
+    catch (Manager3IdeaChanged) { $changed=true; }
+    $pdo->mutate("INSERT INTO manager_send_attempts(conversation_id,state) VALUES(491,'confirmed')");
+    preparedReplyCheck('A superseded failed send cannot survive a refresh, confirmation or new handoff',
+        $changed && !array_filter($checks(),static fn($r)=>isset($r['delivery_check'])));
+    $live=time();
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=491;
+        UPDATE conversations SET closed_at='2026-12-20 12:00:00' WHERE id BETWEEN 492 AND 499;
+        UPDATE conversation_events SET payload_json=".$failure($live-30)." WHERE id=1601;
+        UPDATE messages SET metadata_json=".$pdo->quote($stamp($live-120))." WHERE id=49100");
+    $snapshot=static fn()=>array_column(Manager3InboxSnapshot::read(static fn()=>2,null,true)['conversations'],null,'id');
+    $wire=$snapshot()[491] ?? [];
+    require_once dirname(__DIR__,2).'/services/Manager3FeedHealth.php';
+    $delivery=Manager3FeedHealth::collect($pdo);
+    preparedReplyCheck('Repeated supervisor snapshots retain only the review marker, with an independent aggregate',
+        $delivery['delivery_checks']===1 && ($wire['delivery_check'] ?? false)===true
+        && $wire['next_action']==='review' && $wire===$snapshot()[491]
+        && !array_intersect_key($wire,array_flip(['fresh_question','latest_message_id','delivery_event','defer_until']))
+        && !str_contains(json_encode($wire),'PRIVATE_ERROR'));
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json)
+        VALUES(1603,491,'manager_reassigned','manager','{}')");
+    preparedReplyCheck('A reassignment invalidates delivery evidence even after the owner changes back',
+        empty($snapshot()[491]['delivery_check']));
+    $seed(489,'working',2,'Подскажите стоимость');
+    $again=$pdo->quote($stamp($now-$day-120));
+    $laterFailure=$pdo->quote($stamp($now-$day,['channel'=>'max','project_key'=>'anytour','category'=>'suspended']));
+    $pdo->mutate("UPDATE customer_channels SET channel='max' WHERE id=489;
+        UPDATE conversations SET channel='max' WHERE id=489;
+        UPDATE messages SET channel='max' WHERE conversation_id=489;
+        INSERT INTO messages VALUES(48902,489,'inbound','customer','Один взрослый и двое подростков',
+            '".$utc($now-$day-120)."','max',$again,'guest489','in48902');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+            VALUES(1604,489,'manager_message','manager',1,'{}','".$utc($now-2*$day)."'),
+                  (1605,489,'manager_message_failed','manager',1,$laterFailure,'".$utc($now-$day)."');
+        INSERT INTO manager_send_attempts(conversation_id,state,updated_at)
+            VALUES(489,'confirmed','".$utc($now-2*$day)."'),(489,'rejected','".$utc($now-$day)."')");
+    preparedReplyCheck('A previous answer cannot mask a failed response to the next genuine question',
+        !empty($checks()[489]['delivery_check']) && !isset($read()[489]));
+    $pdo->mutate("UPDATE manager_send_attempts SET updated_at='".$utc($now-10)."' WHERE state='confirmed' AND conversation_id=489");
+    preparedReplyCheck('A newer provider confirmation vetoes review even before its message becomes visible',
+        empty($checks()[489]['delivery_check']));
+    $pdo->mutate("UPDATE manager_send_attempts SET updated_at='".$utc($now-2*$day)."' WHERE state='confirmed' AND conversation_id=489;
+        DELETE FROM messages WHERE id=48902");
+    preparedReplyCheck('A second failed manager message without another customer question is not a new wait',
+        empty($checks()[489]['delivery_check']));
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=489;
+        DELETE FROM conversation_events WHERE conversation_id=489;
+        DELETE FROM messages WHERE conversation_id=489;
+        DELETE FROM conversations WHERE id=489;
+        DELETE FROM customer_channels WHERE id=489");
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id IN (491,492);
+        DELETE FROM conversation_events WHERE conversation_id BETWEEN 491 AND 499;
+        DELETE FROM messages WHERE conversation_id BETWEEN 491 AND 499;
+        DELETE FROM conversations WHERE id BETWEEN 491 AND 499;
+        DELETE FROM customer_channels WHERE id BETWEEN 491 AND 499");
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') {
         // CAST(manager_id AS CHAR) inherits the connection collation. A mismatch
         // with messages.sender_id used to silently remove all team offers.
@@ -550,7 +648,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'top_other'=>0,'top_old_waits'=>0,'top_under_day'=>10,
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
-            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10,
+            'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10,'delivery_checks'=>0,
             'recent14_open'=>101,'recent14_eligible'=>101,'recent14_forecasted'=>101,
             'recent14_individual'=>101,'recent14_behavioural'=>0,'recent14_general'=>0,
             'recent14_missing'=>0,'recent14_valued'=>0,'recent14_departures'=>0,

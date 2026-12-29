@@ -110,6 +110,8 @@ $group=['adults'=>4,'children'=>0];
 $family=['adults'=>2,'children'=>1];
 $pair=$best+['adults'=>2,'children'=>null];
 $groupOffer=$just+['adults'=>4];
+$check($fit($group,[$groupOffer])['fit']==='unknown' && $fit($group,[$pair])['fit']==='mismatch',
+    'a matching headcount alone cannot validate a trip after an interrupted questionnaire');
 $four=$ask('на 4 взрослых');
 $check($four===['adults'=>4] && $ask('4 взрослых без детей')===$group
     && $ask('нас 2 взрослых и 1 ребёнок')===$family && $ask('Двое взрослых + один ребенок')===$family,
@@ -156,6 +158,17 @@ $check($fit($askFull+$family,[$pair])['fit']==='unknown'
 $check($fit($askFull+$family,[$pair,$just+$family])['amount']===240000
     && $fit($askFull+$family,[$pair,$just+['adults'=>1,'children'=>1]])['fit']==='unknown',
     'never combine the adult and child counts of different offers');
+$city=['city_key'=>hash('sha256','Самара')];
+$wrongCity=['city_key'=>hash('sha256','Казань')];
+$check($fit($askFull+$city,[$best+$wrongCity])['fit']==='mismatch'
+    && $fit($askFull+$city,[$best+$wrongCity])['wrong_origin']===true
+    && $fit($askFull+$city,[$best])['fit']==='unknown'
+    && $fit($askFull+$city,[$best+$city])['fit']==='match',
+    'a confirmed departure city must match the same verified option');
+$check($fit($askFull+$city,[$best+$wrongCity,$just+$city])['amount']===$just['amount']
+    && $fit($askFull+$city,[$best,$just+$city])['amount']===$just['amount']
+    && $fit($askFull+$city,[$best+['city_key'=>'?']])['fit']==='unknown',
+    'unknown or cheaper wrong departure cannot win over the requested city');
 $unresolved=['unresolved'=>true];
 $check($fit($askFull+$unresolved,[$best])['fit']==='unknown'
     && $fit($askFull+$unresolved,[$short])['fit']==='partial'

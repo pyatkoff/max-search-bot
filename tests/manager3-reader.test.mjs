@@ -605,6 +605,39 @@ test('unanswered reviews and imminent departures never grant reply or deferral s
   assert.equal(await f.reader.refreshIdeas(v=>assert.ok(!v.rows[0].idea.departureSoon)),true);
 });
 
+test('delivery checks stay outside the legacy idea shape and open a transcript without drafts',async()=>{
+  const review={action:'review',reason:'review',ghost:false,backlog:true};
+  const check={...row(11),next_action:'review',idea:review,delivery_check:true,failure_detail:'PRIVATE'};
+  const data=detail(11);
+  data.messages.length=1;
+  data.current_source_id=44;
+  data.ghost_audit={viewer_id:7,conversation_id:11,latest_message_id:44,last_tourist_message_id:44,
+    state:'ready',draft:'PRIVATE',expires_at:'2099-12-12 12:30:00'};
+  let entry=check;
+  const f=fixture({ideas:()=>({...list(),conversations:[entry]}),conversation:()=>data});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  const plain=f.rows[0];
+  assert.equal(plain.deliveryCheck,true);
+  assert.deepEqual(plain.idea,review);
+  assert.ok(!plain.deferral && !plain.latest && !plain.freshQuestion && !JSON.stringify(plain).includes('PRIVATE'));
+  entry={...check,idea:{...review,unanswered:true}};
+  let both;
+  assert.equal(await f.reader.refreshIdeas(v=>{both=v.rows[0]}),true);
+  assert.ok(both.deliveryCheck && both.idea.unanswered);
+  assert.equal(await f.reader.open(both),true);
+  assert.equal(f.messages.length,1);
+  assert.ok(!f.views.at(-1).ghost && f.views.at(-1).questionIndex===undefined);
+  for (const patch of [{delivery_check:false},{delivery_check:1},{delivery_check:null},{delivery_check:'PRIVATE'},
+    {next_action:'reply'},{idea:{...review,backlog:false}},{idea:{...review,ghost:true}},
+    {idea:{...review,profit:true}},{idea:{...review,since:idea.since}}]) {
+    entry={...check,...patch};
+    assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  }
+  entry={...check};
+  delete entry.delivery_check;
+  assert.equal(await f.reader.refreshIdeas(v=>assert.ok(!v.rows[0].deliveryCheck)),true);
+});
+
 test('sales checks are closed review summaries without reply, Ghost or deferral',async()=>{
   const checks=[['checkout','check_booking'],['origin','check_offer'],['party','check_offer']];
   const reviews=checks.map(([sales_check,action],i)=>({...row(i+1),next_action:'review',
