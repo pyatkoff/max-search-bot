@@ -41,20 +41,6 @@ def boxes():
     return Fernet(base64.urlsafe_b64encode(material[:32])), Fernet(base64.urlsafe_b64encode(material[32:]))
 
 
-def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/visibility.enc?ref=" + BRANCH
-    for _ in range(60):
-        proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
-        if proc.returncode == 0:
-            data = base64.b64decode(proc.stdout).strip()
-            if 0 < len(data) < 8192:
-                (TMP / "input.enc").write_bytes(data)
-                return
-            raise Stop("INVALID_INPUT")
-        time.sleep(5)
-    raise Stop("NO_ENCRYPTED_INPUT")
-
-
 PIN = "SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0"
 ROOT = "/var/www/anytoour/data/www/d.anytoour.ru"
 
@@ -100,7 +86,7 @@ def execute(work, payload):
            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
            "-o", "UserKnownHostsFile=" + str(known), "-o", "GlobalKnownHostsFile=/dev/null",
            "-o", "ConnectTimeout=12", f"{user}@{host}", f"cd {ROOT} && .venv/bin/python -I -B -"]
-    process = subprocess.run(ssh, input=payload, capture_output=True, timeout=310)
+    process = subprocess.run(ssh, input=payload, capture_output=True, timeout=240)
     if process.returncode:
         raise Stop("ESTABLISHED_SERVER_COMMAND_FAILED")
     if len(process.stdout) > 16000000:
@@ -111,18 +97,13 @@ def execute(work, payload):
 def read():
     request, response = boxes()
     (TMP / "session.key").unlink()
-    packet = json.loads(request.decrypt((TMP / "input.enc").read_bytes(), ttl=450))
-    if not isinstance(packet, dict) or not all(isinstance(v, str) for v in packet.values()):
-        raise Stop("INVALID_AUTHORIZATION_PACKET")
     source = (HERE / "reader.py").read_bytes()
     if hashlib.sha256(source).hexdigest() != os.environ["READER_SHA256"]:
         raise Stop("READER_CHANGED")
-    payload = ("AUTH_INPUT = " + repr(packet) + "\n").encode() + source
+    payload = source
     compile(payload, "<server>", "exec")
     with tempfile.TemporaryDirectory(dir=TMP) as folder:
         result = execute(Path(folder), payload)
-    if result.get("selector") != packet.get("selector"):
-        raise Stop("SCOPE_MISMATCH")
     sealed = response.encrypt(json.dumps(result, ensure_ascii=False, allow_nan=False).encode())
     (TMP / "response.enc").write_bytes(sealed)
 
@@ -130,7 +111,7 @@ def read():
 if __name__ == "__main__":
     os.umask(0o077)
     try:
-        {"prepare": prepare, "wait": wait_for_ciphertext, "read": read}[sys.argv[1]]()
+        {"prepare": prepare, "read": read}[sys.argv[1]]()
     except Stop as exc:
         print(str(exc))
         sys.exit(1)

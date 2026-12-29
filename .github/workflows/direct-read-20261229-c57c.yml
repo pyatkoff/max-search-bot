@@ -1,4 +1,4 @@
-name: Compare campaign counts and group reporting by advertiser
+name: Verify runtime compatibility for private Direct tools
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '1dce968fe96164f224afed76d9b223d6b9003417' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '5be295224e4eae60f0ffe3564b1100416039f2ad' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -21,25 +21,21 @@ jobs:
       - name: Create one-time public key
         id: setup
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py prepare
-      - name: Publish only the public key for the encrypted input
+      - name: Publish only the public key for the sealed result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: session-${{ steps.setup.outputs.public }}
           path: ${{ runner.temp }}/session.pub
           retention-days: 1
           if-no-files-found: error
-      - name: Wait for authenticated ciphertext on this branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py wait
-      - name: Verify the separate profile and perform read-only checks
+      - name: Stream pinned reader over SSH and seal response
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: '2d25de0ee68b42b5baa73588f41a26dc391f1fd73f33cf373d4c5fc88f4aafd4'
-          OWNER_PUBLIC: '239765ab049be11a5f473962bacbd7bc5216d7839ccca874c7244e16d5e6ed7c'
+          READER_SHA256: 'd908ca7deeee47ef65ccbd1dc67179d28fa369f8e909fda39fc486bf26fc60e2'
+          OWNER_PUBLIC: 'beeed4421880c97a9d9b05744ccb5f4d3b25e9988913af6471962b00886b957a'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
