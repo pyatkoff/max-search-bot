@@ -48,10 +48,10 @@ foreach (range(10,209) as $id) {
         'status'=>'manager','manager_id'=>7,'source_id'=>1,'profile_id'=>null,'excluded'=>false,'latest_message_id'=>$id*10];
 }
 $check=static function(bool $ok,string $why): void { if (!$ok) throw new RuntimeException($why); };
-$read=static function(array $batch) use ($db,$now): array {
+$read=static function(array $batch,?int $cutoff=null) use ($db,$now): array {
     $db->calls=0;
     $db->exec('PRAGMA query_only=ON');
-    try { return Manager3OfferHistory::read($db,$batch,$now); }
+    try { return Manager3OfferHistory::read($db,$batch,$cutoff ?? $now); }
     finally { $db->exec('PRAGMA query_only=OFF'); }
 };
 $all=$read($current);
@@ -143,6 +143,50 @@ $message->execute([2170,10,'outbound','manager','Подборка https://exampl
 $last=$one(['latest_message_id'=>2170]);
 $check($last['status']==='no_options' && $last['offer_id']===2170,'never revive earlier options');
 $db->exec('ROLLBACK TO older; RELEASE older');
+
+// A bare Qui-Quo link has no itinerary of its own. Replay a local observation
+// at a fixed clock, without fetching the page or invoking the capture worker.
+require_once __DIR__.'/../services/ManagerSentSelectionSnapshot.php';
+$db->exec("SAVEPOINT qui;
+    ALTER TABLE messages ADD COLUMN created_at TEXT;
+    CREATE TABLE manager_sent_selection_snapshots(message_id INTEGER PRIMARY KEY,source_sha256 TEXT,
+        observed_at_unix INTEGER,snapshot_json TEXT,snapshot_sha256 TEXT);
+    UPDATE messages SET text='Нужен тур из Казани с 12 января на 7 ночей' WHERE id=98;
+    DELETE FROM messages WHERE id=100");
+$url='https://qui-quo.ru/AB12-CD34';
+$sent=$now-1500;
+$observed=$sent+12;
+$db->prepare('UPDATE messages SET text=?,created_at=?,metadata_json=? WHERE id=99')->execute([
+    $url,gmdate('Y-m-d H:i:s',$sent),$stamp($sent,['project_key'=>'anytour','type'=>'message',
+        '_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>98,'request_event_id'=>0]])]);
+$msg=$db->query('SELECT *,channel AS platform,10 AS customer_key FROM messages WHERE id=99')->fetch(PDO::FETCH_ASSOC);
+$source=ManagerSentSelectionSnapshot::source($msg+['created_at_unix'=>$sent],$msg);
+$snapshot=['version'=>1,'observed_at_unix'=>$observed,'ordinal_safe'=>true,'offers'=>[[
+    'hotel'=>'Synthetic Hotel 5★','amount'=>210000,'display_rub'=>210000,'departure'=>'Казань',
+    'date_from'=>'2027-01-12','nights'=>7,'adults'=>2,'children'=>0,'room'=>'Standard','meal'=>'AI']]];
+$json=json_encode($snapshot,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR);
+$db->prepare('INSERT INTO manager_sent_selection_snapshots VALUES(99,?,?,?,?)')->execute([
+    $source,$observed,$json,hash('sha256',"manager_sent_selection_v1\0".$source."\0".$json)]);
+$check(ManagerSentSelectionSnapshot::forMessage($db,10,99,$url,$sent,$observed)===$snapshot,'valid frozen Qui-Quo snapshot');
+$asOf=static fn(int $at)=>$read([10=>['latest_message_id'=>99]+$current[10]],$at)[10] ?? [];
+$link=$asOf($observed);
+$check(($link['fit'] ?? null)==='match' && $link['offer_id']===99 && $link['fresh'],'bare link uses confirmed trip facts');
+$check(!array_diff_key($link,$all[10]),'no page contents in the fit projection');
+$noFit=static fn(array $r)=>($r['offer_id'] ?? null)===99 && !isset($r['fit']) && !isset($r['sent_fit']) && empty($r['fresh']);
+$check($noFit($asOf($observed-1)),'future observations cannot explain past forecasts');
+$db->exec('SAVEPOINT reply');
+$db->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json,sender_id,external_message_id)
+    VALUES(100,10,'inbound','customer','Какая предоплата?','telegram',?,'user10','again10')")->execute([$stamp($observed+1)]);
+$check(($one()['fit'] ?? null)==='match','question following the observation preserves fit');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=100')->execute([$stamp($observed-1)]);
+$check($noFit($one()),'a page seen after the customer reply cannot establish even historical fit');
+$db->exec('ROLLBACK TO reply; RELEASE reply');
+$db->exec("UPDATE messages SET text='https://qui-quo.ru/AB12-CD35' WHERE id=99");
+$check($noFit($asOf($now)),'snapshot cannot transfer to another link');
+$db->exec("UPDATE messages SET text='$url' WHERE id=99;
+    UPDATE manager_sent_selection_snapshots SET snapshot_json=json_set(snapshot_json,'$.offers[0].nights',8)");
+$check($noFit($asOf($now)),'tampered observation cannot influence fit');
+$db->exec('ROLLBACK TO qui; RELEASE qui');
 
 // The native message, the profile source and the captured version must agree.
 $subject=['project_key'=>'anytour','platform'=>'telegram','customer_key'=>'10','conversation_id'=>'10'];

@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Manager3IdeaValue.php';
 require_once __DIR__.'/Manager3OfferComparison.php';
+require_once __DIR__.'/ManagerSentSelectionSnapshot.php';
 
 /**
  * Private annotation of an already admitted open forecast. A later question,
@@ -35,12 +36,13 @@ final class Manager3OfferHistory
             }
         }
         foreach (array_chunk($scopes,16,true) as $page) {
-            $published=[];
+            $published=$links=[];
             foreach (Manager3DialogueActivity::recent($pdo,$page,$mysql,true) as $id=>$rows) {
                 if (!isset($page[$id])) continue;
-                $result=self::review($page[$id],$hints[$id],$rows,$now,$published);
+                $result=self::review($page[$id],$hints[$id],$rows,$now,$published,$links);
                 if ($result) $out[$id]=$result;
             }
+            if ($links) self::applySnapshots($pdo,$links,$out,$now);
             if ($published) {
                 require_once __DIR__.'/Manager3PublishedOffers.php';
                 foreach (Manager3PublishedOffers::read($pdo,$published) as $id=>$options) {
@@ -51,6 +53,39 @@ final class Manager3OfferHistory
             }
         }
         return $out;
+    }
+
+    /** One existence check per page. For hits only, the canonical reader
+     * verifies the original private observation against the exact send.
+     * Never refresh a selection link or trust its current remote contents. */
+    private static function applySnapshots(PDO $pdo,array $links,array &$out,int $now): void
+    {
+        $marks=implode(',',array_fill(0,count($links),'?'));
+        try {
+            $q=$pdo->prepare("SELECT message_id FROM manager_sent_selection_snapshots WHERE message_id IN ($marks)");
+            $q->execute(array_keys($links));
+            $ids=$q->fetchAll(PDO::FETCH_COLUMN);
+        } catch (PDOException $e) {
+            if ((int)($e->errorInfo[1] ?? 0)===1146 || str_contains($e->getMessage(),'no such table:')) return;
+            throw $e;
+        }
+        foreach ($ids as $mid) {
+            [$id,$turns,$index]=$links[$mid];
+            $send=$turns[$index];
+            $snapshot=ManagerSentSelectionSnapshot::forMessage($pdo,$id,(int)$mid,$send['text'],$send['at'],$now);
+            if (!$snapshot) continue;
+            // A customer may have answered before the worker observed the
+            // page. Such a page cannot even explain the original choice.
+            foreach (array_slice($turns,$index+1) as $later) {
+                if ($later['role']!=='customer') continue;
+                if ($later['at']===null || $later['at']<$snapshot['observed_at_unix']) continue 2;
+                break;
+            }
+            $options=Manager3OfferComparison::snapshotOptions($snapshot);
+            if (!$options) continue;
+            $turns[$index]['options']=$options;
+            $out[$id]=self::compare($turns,$index,$now,$snapshot['observed_at_unix'])+$out[$id];
+        }
     }
 
     /** Scan manager sends in every dialogue, including older ones. Only
@@ -69,7 +104,7 @@ final class Manager3OfferHistory
         $card="INSTR(m.metadata_json,'\"tour_selection\"')>0";
         $fast="$card OR ".implode(' OR ',array_map($has,['🔥','📅','✈','→','➜','🏨','🌴','*','★','⭐','₽','руб',
             'Руб','РУБ','отель','Отель','ОТЕЛЬ']))." OR INSTR(LOWER(m.text),'rub')>0 OR INSTR(LOWER(m.text),'http')>0";
-        $certain="$card OR (".$has('📅').' AND '.$has('🔥').") OR
+        $certain="$card OR INSTR(LOWER(m.text),'://qui-quo.ru/')>0 OR INSTR(LOWER(m.text),'://www.qui-quo.ru/')>0 OR (".$has('📅').' AND '.$has('🔥').") OR
             (INSTR(LOWER(m.text),'http')>0 AND (".$has('подборк').' OR '.$has('Подборк').'))';
         $q=$pdo->prepare("SELECT a.cid,a.offer_id,ev.event_type,w.id AS waiting_id,
                 CASE WHEN LENGTH(w.payload_json)<=8192 THEN w.payload_json END AS waiting_meta,
@@ -89,7 +124,7 @@ final class Manager3OfferHistory
         return $out;
     }
 
-    private static function review(array $item,array $hint,array $rows,int $now,array &$published): array
+    private static function review(array $item,array $hint,array $rows,int $now,array &$published,array &$links): array
     {
         ksort($rows,SORT_NUMERIC);
         $latest=(int)$item['latest_message_id'];
@@ -160,6 +195,11 @@ final class Manager3OfferHistory
             }
             return ['status'=>'unverified']+$base;
         }
+        if ($turns[$index]['verified'] && ManagerSentSelectionPage::eligible($turns[$index]['text'])
+            && !(str_contains($turns[$index]['text'],'🔥') && str_contains($turns[$index]['text'],'📅'))) {
+            $links[$offer]=[(int)$item['id'],$turns,$index];
+            return ['status'=>'no_options']+$base;
+        }
         $result=self::compare($turns,$index,$now);
         return ($result ?: ['status'=>'unverified'])+$base;
     }
@@ -167,13 +207,13 @@ final class Manager3OfferHistory
     /** A later change may invalidate the live offer without making the
      * original delivery unknowable. Replay only the authorized prefix.
      * Never pass a historical fit to the live odds or the observation job. */
-    private static function compare(array $turns,int $index,int $now): array
+    private static function compare(array $turns,int $index,int $now,?int $observed=null): array
     {
         $result=Manager3OfferComparison::evaluate($turns,$now);
         $offer=$turns[$index];
         if ($offer['verified'] && $offer['at']!==null && $offer['at']<=$now
             && in_array($result['status'] ?? null,['expired','changed','unverified'],true)) {
-            $atSend=Manager3OfferComparison::evaluate(array_slice($turns,0,$index+1),$offer['at']);
+            $atSend=Manager3OfferComparison::evaluate(array_slice($turns,0,$index+1),$observed ?? $offer['at']);
             if (($atSend['status'] ?? null)==='compared' && $atSend['offer_id']===$offer['id']) {
                 $result['sent_fit']=$atSend['fit'];
             }

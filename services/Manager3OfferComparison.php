@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Manager3IdeaOutreach.php';
 require_once __DIR__.'/Manager3IdeaInterest.php';
 require_once __DIR__.'/ManagerSelectionOfferChoice.php';
+require_once __DIR__.'/ManagerSentSelectionSnapshot.php';
 require_once __DIR__.'/DateParser.php';
 
 /** Private comparison of one delivered selection and its request. No text,
@@ -15,10 +16,22 @@ final class Manager3OfferComparison
     {
         if (str_contains($text,'📅') && str_contains($text,'🔥')) return true;
         if (strlen($text)>32768 || !preg_match('//u',$text)) return false;
+        if (ManagerSentSelectionPage::eligible($text)) return true;
         if (preg_match('~https?://\S+~iu',$text) && preg_match('~\bподборк\pL*\b~iu',$text)) return true;
         $hotel=preg_match('~🌴|🏨|[1-5]\h*[*★⭐]|\bотель\b~iu',$text);
         return $hotel && preg_match('~📅|\d{1,2}[./]\d{1,2}~u',$text)
             && preg_match('~🔥|₽|руб|\bRUB\b|\d\h*ноч(?:ь|и|ей)\b~iu',$text)===1;
+    }
+
+    /** A locally bound page is a distinct source from a delivered native
+     * card. Strip unknown-basis display amounts before any comparison. */
+    public static function snapshotOptions(array $snapshot): array
+    {
+        if (!ManagerSentSelectionPage::valid($snapshot)) return [];
+        foreach ($snapshot['offers'] as &$row) {
+            if ($row['amount']===null) $row['display_rub']=null;
+        }
+        return ['page'=>$snapshot];
     }
 
     /**
@@ -48,11 +61,28 @@ final class Manager3OfferComparison
         $result=static fn(string $status):array=>['offer_id'=>$message['id'],'status'=>$status,'fresh'=>false];
         if (isset($invalid[$offer]) || !empty($message['questionnaire_only'])) return $result('unverified');
         $sent=$message['at'];
+        $page=null;
         if (array_key_exists('options',$message)) {
             // Only the history adapter can assert a verified publication.
             if (($message['offer'] ?? false)!==true || ($message['verified'] ?? false)!==true) return $result('unverified');
             $body=null;
-            $options=self::cards($message['options'],$sent);
+            if (isset($message['options']['page'])) {
+                $page=$message['options']['page'];
+                if (!ManagerSentSelectionPage::eligible($message['text']) || !ManagerSentSelectionPage::valid($page)
+                    || $page['observed_at_unix']<$sent || $page['observed_at_unix']>$now
+                    || $page['observed_at_unix']-$sent>ManagerSentSelectionSnapshot::MAX_AGE_SECONDS) return $result('unverified');
+                for ($i=$offer+1;$i<count($turns);++$i) {
+                    if ($turns[$i]['role']!=='customer') continue;
+                    if (isset($invalid[$i]) || $turns[$i]['at']<$page['observed_at_unix']) return $result('unverified');
+                    break;
+                }
+                $options=[];
+                foreach ($page['offers'] as $entry) {
+                    if ($entry['date_from']===null) return $result('no_options');
+                    $options[]=['departure'=>(new DateTimeImmutable($entry['date_from'],new DateTimeZone('Europe/Moscow')))->getTimestamp(),
+                        'city_key'=>Manager3OfferGap::cityKey($entry['departure'] ?? ''),'destination'=>null]+$entry;
+                }
+            } else $options=self::cards($message['options'],$sent);
         } else {
             $body=self::body($message['text'],$sent);
             $options=Manager3IdeaOutreach::comparisonOptions($body,$sent);
@@ -82,14 +112,15 @@ final class Manager3OfferComparison
             if (self::reset($text)) return $result('changed');
             $interest=Manager3IdeaInterest::classify($text,[]);
             if (in_array($interest,['price','pause'],true) || preg_match('~\b(?:подумать|посоветуюсь|дороговато|подумаем|возможно,? позже)\b~iu',$text)) $fresh=false;
+            if ($page!==null && preg_match('~\A(?:(?:бронируем|бер[её]м|подходит|выбрали)\h+)?(?:первый|второй|третий|четв[её]ртый|пятый|последний|№?\d{1,2})(?:[.!?])?\z~iu',trim($text))) return $result('changed');
             if (preg_match('~\b(?:первый|второй|третий|четв[её]ртый|пятый|последний|\d{1,2}-?й?)\h+(?:вариант|отель|тур)\b'
                 .'|\bвариант\h*№?\h*\d|(?:нравится|понравил\pL*|выбрал\pL*|бронируем).{0,30}[a-z]{3}~iu',$text)) {
                 if (preg_match('~\b(?:не|нет|если|либо|или)\b~iu',$text)) return $result('changed');
-                $quoted=$body===null ? $options : ManagerSelectionPackagePrice::parse($body);
+                $quoted=$page['offers'] ?? ($body===null ? $options : ManagerSelectionPackagePrice::parse($body));
                 if (array_column($quoted,'amount')!==array_column($options,'amount')) return $result('changed');
                 // The shared conservative resolver otherwise sees the
                 // letters «не понрав» inside the affirmative «мне понравился».
-                $choice=ManagerSelectionOfferChoice::index(preg_replace('~\bмне\h+(?=понрав)~iu','',$text),$quoted,true,false);
+                $choice=ManagerSelectionOfferChoice::index(preg_replace('~\bмне\h+(?=понрав)~iu','',$text),$quoted,$page['ordinal_safe'] ?? true,false);
                 if ($choice===null || ($pick!==null && $pick!==$choice)) return $result('changed');
                 $pick=$choice;
             }
@@ -109,6 +140,13 @@ final class Manager3OfferComparison
         if (!$known) return $result('no_request');
         if (isset($wanted['destination'],$wanted['resort'])) self::regions($wanted,$options,$body);
         if ($pick!==null) $options=[$options[$pick]];
+        if ($page!==null) {
+            $fit=self::pageFit($wanted,$options,$now);
+            if (!$fit) return $result('no_options');
+            if ($fit==='expired') return $result('expired');
+            return ['fit'=>$fit==='incomplete'?'partial':$fit,
+                'fresh'=>$fresh && empty($wanted['unresolved']) && $fit!=='incomplete']+$result('compared');
+        }
         $fit=Manager3TripFit::compare($wanted,$options,$now);
         if (!$fit) return $result('expired');
         if ($fit['fit']==='unknown') return $result('no_request');
@@ -126,6 +164,54 @@ final class Manager3OfferComparison
             $out['days']=intdiv($fit['departure']-$day->getTimestamp(),86400);
         }
         return $out;
+    }
+
+    /** No invented total or destination for a partial page. Keep all
+     * criteria on a single variant, including variants of the same hotel. */
+    private static function pageFit(array $request,array $options,int $now): ?string
+    {
+        $live=$partial=$incomplete=$conflict=$opaque=false;
+        foreach ($options as $o) {
+            if ($o['departure']<=$now) continue;
+            $live=true;
+            $good=$bad=0;
+            $unknown=isset($request['destination']);
+            foreach (['city_key','adults','children'] as $key) {
+                if (!isset($request[$key])) continue;
+                if (!isset($o[$key])) $unknown=true;
+                elseif ($request[$key]!==$o[$key]) {
+                    $conflict=true;
+                    continue 2;
+                } else ++$good;
+            }
+            if (isset($request['from'])) {
+                if ($o['departure']>=$request['from'] && $o['departure']<=$request['until']) ++$good;
+                else ++$bad;
+            }
+            if (isset($request['min_nights'])) {
+                if ($o['nights']===null) $unknown=true;
+                elseif ($o['nights']>=$request['min_nights'] && $o['nights']<=$request['max_nights']) ++$good;
+                else ++$bad;
+            }
+            if (isset($request['return_by'])) {
+                if ($o['nights']===null) $unknown=true;
+                elseif ($o['departure']+$o['nights']*86400>$request['return_by']) ++$bad;
+            }
+            if (isset($request['budget'])) {
+                if ($o['amount']===null) $unknown=true;
+                elseif ($o['amount']<=$request['budget']) ++$good;
+                else ++$bad;
+            }
+            if ($good && !$bad && !$unknown && empty($request['unresolved'])
+                && (isset($request['min_nights']) || isset($request['budget']) || ($good>1 && isset($request['from'])))) return 'match';
+            if ($good && $bad) $partial=true;
+            elseif ($good && $unknown) $incomplete=true;
+            elseif ($bad) $conflict=true;
+            else $opaque=true;
+        }
+        return match(true) {
+            !$live=>'expired',$incomplete=>'incomplete',$opaque=>null,$partial=>'partial',$conflict=>'mismatch',default=>null,
+        };
     }
 
     /** A later direct request can invalidate the sent dates. This reason
