@@ -9,7 +9,39 @@ require_once __DIR__.'/InternalOwnerDialogueScope.php';
 final class Manager3FeedHealth
 {
     private const LIMIT = 10000;
-    private const SECONDS = 15;
+    // The full audit also checks inactive conversations and their source
+    // journals. This clock is never used by interactive feed reads.
+    private const SECONDS = 30;
+
+    /** A probe has its own time and outcome. No exception messages, user
+     * data or query text may enter either successful or partial snapshots. */
+    public static function snapshot(Closure $read): array
+    {
+        if (PHP_SAPI!=='cli') throw new LogicException('invalid_audit_context');
+        $out=['ok'=>false,'checks'=>[]];
+        foreach (['inventory','collect','retrospective','crm','dialogue'] as $name) {
+            $start=hrtime(true);
+            try {
+                $values=$read($name);
+                if (!is_array($values)) throw new UnexpectedValueException();
+                if ($name==='inventory') $out['ok']=($values['ok'] ?? false)===true;
+                $out+=$values;
+                $status='complete';
+            } catch (Throwable $e) {
+                $status=match (true) {
+                    $e instanceof PDOException=>'database',
+                    $e instanceof Manager3IdeaChanged=>'changed',
+                    $e instanceof TypeError=>'type',
+                    $e instanceof JsonException=>'json',
+                    in_array($e->getMessage(),['audit_limit','validation_limit'],true)=>'limit',
+                    in_array($e->getMessage(),['audit_unavailable','invalid_audit_context','access_changed'],true)=>'access',
+                    default=>'unavailable',
+                };
+            }
+            $out['checks'][$name]=[$status,min(60000,(int)((hrtime(true)-$start)/1000000))];
+        }
+        return $out;
+    }
 
     public static function collect(PDO $pdo,?array $firstReplyIds=null): array
     {

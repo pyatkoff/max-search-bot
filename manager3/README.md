@@ -139,6 +139,8 @@ The count `priced_reviews` covers reviews whose baseline used an itinerary amoun
 
 Incomplete reads, even a change during the scan, are not proof of coverage. A failed or over-budget scan can yield just `ok=false`. Check the next normal snapshot before diagnosing a persistent gap. Do not repair business records to make a counter green.
 
+The CLI allows up to 30 seconds for the complete inventory, including old conversations with no action. The interactive page uses its own unchanged limits. New reports include a `checks` map with a fixed result code and elapsed milliseconds for the inventory and each independent comparison. Only a complete, validated group has counters. An absent group is unavailable. A failed inventory keeps `ok=false` even if an independent CRM comparison completed. A completed inventory may also report a real coverage defect. No raw exception or query text is exported.
+
 ### Offline validation against CRM
 
 The dialogue audit checks the same authorized CRM population without requiring a trip binding. A conversation may cover multiple requests, so these results cannot be used to adjust prices or probabilities. It counts wins separately at every step. For each of up to 100 recent outcomes it checks two independent sources.

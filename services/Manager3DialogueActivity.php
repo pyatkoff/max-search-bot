@@ -21,7 +21,7 @@ final class Manager3DialogueActivity
                 || !$item['latest_message_id'] || $item['channel']!==$item['last_channel']
                 || !in_array($item['channel'],['telegram','max'],true) || !array_key_exists('inbound_id',$item)
                 || (string)$item['inbound_id']!==(string)$item['input_id']) continue;
-            if (array_key_exists($id,$inputs) && !self::bind($item,$inputs[$id])) continue;
+            if (array_key_exists($id,$inputs) && (!is_array($inputs[$id]) || !self::bind($item,$inputs[$id]))) continue;
             $allowed[$id]=$item;
         }
         if (!$allowed) return [];
@@ -43,7 +43,7 @@ final class Manager3DialogueActivity
     /** A pending input must point to a real turn. An earlier evidence ID
      * must be the nearest verified person behind navigation. Never carry
      * details, previous forecasts, or a stale question into a new handoff. */
-    private static function bind(array &$item,?array $input): bool
+    private static function bind(array &$item,array $input): bool
     {
         if (!$input || !$item['input_id'] || isset($input['idea_preview']) || !empty($input['restricted'])
             || !empty($input['support']) || ($input['next_action'] ?? null)==='no_contact'
@@ -79,14 +79,25 @@ final class Manager3DialogueActivity
         $doc="CASE WHEN LENGTH(p.profile_json)<=131072 AND JSON_VALID(p.profile_json) THEN p.profile_json ELSE '{}' END";
         $fields="JSON_EXTRACT($doc,'$.access_status','$.subject','$.profile.prediction_at','$.semantic_prediction',
             '$.deal_value_prediction','$.source_references','$.profile.observation_input.evidence')";
+        // Pages of older native conversations often have no profile at
+        // all. Still recheck both indexed frontiers. The all-source test
+        // includes every denial and avoids a second probe of the same key.
+        $profileColumns='NULL AS profile_id';
+        $join='';
+        $admitted="$latest IS NULL AND NOT $tracked";
+        if (array_filter(array_column($allowed,'profile_id'))) {
+            $profileColumns="p.id AS profile_id,p.journal_cursor,p.observed_at_unix,
+                CASE WHEN p.id IS NOT NULL THEN $fields END AS parts";
+            $join="LEFT JOIN modeled_conversion_profile_versions p ON p.id=$latest";
+            $admitted="CASE WHEN p.id IS NULL THEN NOT $tracked ELSE NOT $denied END";
+        }
+        $index=$mysql ? ' FORCE INDEX (idx_conversation_events_conversation)' : '';
         $q=$pdo->prepare("SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,
-                p.id AS profile_id,p.journal_cursor,p.observed_at_unix,
-                CASE WHEN p.id IS NOT NULL THEN $fields END AS parts
-            FROM conversations c
-            LEFT JOIN modeled_conversion_profile_versions p ON p.id=$latest
+                $profileColumns
+            FROM conversations c $join
             WHERE c.id IN ($marks) AND $open AND NOT $owner AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
-                AND NOT $denied AND (p.id IS NOT NULL OR NOT $tracked)
-                AND NOT EXISTS (SELECT 1 FROM conversation_events e
+                AND ($admitted)
+                AND NOT EXISTS (SELECT 1 FROM conversation_events e$index
                     WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')");
         $q->execute(array_keys($allowed));
         $scopes=[];
@@ -115,7 +126,9 @@ final class Manager3DialogueActivity
                 if (!$money || $money['payment_hold_observed']) continue;
                 // This gate may outlive the forecast horizon. A previous
                 // prediction, price, journey or timing never enters estimate().
-                $item['refs']=Manager3TripAnswers::sourceRefs(json_encode($parts[5]),(int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
+                $refs=json_encode($parts[5]);
+                if ($refs===false) continue;
+                $item['refs']=Manager3TripAnswers::sourceRefs($refs,(int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
                 if (!$item['refs']) continue;
                 $item['evidence']=[];
                 foreach ($parts[6] as $entry) {
@@ -141,8 +154,17 @@ final class Manager3DialogueActivity
      * barriers. Do not fetch text from native messages or any bare DATETIME. */
     private static function recent(PDO $pdo,array $scopes,bool $mysql): array
     {
-        if (!$mysql) new ModeledConversionStream($pdo);
-        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $profiles=array_filter($scopes,static fn(array $item)=>$item['profile_id']!==null);
+        $journalFields=$journalJoin='';
+        if ($profiles) {
+            if (!$mysql) new ModeledConversionStream($pdo);
+            $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+            $journalFields="x.source_status,x.platform,x.customer_key,x.conversation_id AS scope_id,j.observed_at_unix,
+                CASE WHEN x.journal_id IS NOT NULL THEN $hash END AS digest,
+                CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END AS snapshot,";
+            $journalJoin="LEFT JOIN modeled_conversion_stream_versions j ON j.id=x.journal_id AND j.project_key='anytour'
+                AND j.source_kind='message' AND j.source_id=s.id AND j.version_no=1";
+        }
         $sender=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
         $index=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
         $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT 12) recent";
@@ -150,24 +172,27 @@ final class Manager3DialogueActivity
         $open=Manager3ReadAccess::openPredicate($pdo);
         $limit=count($scopes)*12;
         $ordinary=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
+        $customer="s.direction='inbound' AND s.sender_type='customer'";
+        // Begin at the bounded ID slice. A join starting at the open
+        // conversations can instead visit the entire message history.
+        $join=$mysql ? 'STRAIGHT_JOIN' : 'CROSS JOIN';
+        $versions=$mysql ? ' FORCE INDEX (uq_modeled_source_version)' : '';
         $q=$pdo->prepare("SELECT s.id,s.conversation_id AS cid,s.direction,s.sender_type,s.channel,
                 c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,c.channel AS platform_now,
                 TRIM(s.external_message_id)<>'' AS delivered,s.sender_id IS NULL AS automated,
                 s.sender_id=$sender AS owned, HEX(s.sender_id)=HEX(cc.external_user_id) AND TRIM(cc.external_user_id)<>'' AS peer,
-                TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' AS substantive,NOT $ordinary AS restart,
+                CASE WHEN $customer THEN TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' END AS substantive,
+                CASE WHEN $customer AND INSTR(s.text,'/')>0 THEN NOT $ordinary ELSE 0 END AS restart,
                 CASE WHEN s.metadata_json IS NULL THEN '{}' WHEN LENGTH(s.metadata_json)<=8192 THEN s.metadata_json END AS meta,
-                x.source_status,x.platform,x.customer_key,x.conversation_id AS scope_id,x.journal_id,j.observed_at_unix,
-                CASE WHEN x.journal_id IS NOT NULL THEN $hash END AS digest,
-                CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END AS snapshot,
-                EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v WHERE v.project_key='anytour'
+                $journalFields x.journal_id,
+                EXISTS (SELECT 1 FROM modeled_conversion_stream_versions v$versions WHERE v.project_key='anytour'
                     AND v.source_kind='message' AND v.source_id=s.id AND (x.journal_id IS NULL OR v.version_no>1)) AS conflict
-            FROM (SELECT id FROM ($batch) page LIMIT $limit) turns JOIN messages s ON s.id=turns.id
-            JOIN conversations c ON c.id=s.conversation_id
-            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+            FROM (SELECT id FROM ($batch) page LIMIT $limit) turns $join messages s ON s.id=turns.id
+            $join conversations c ON c.id=s.conversation_id
+            $join customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND cc.project_key=c.project_key AND cc.channel=c.channel
             LEFT JOIN modeled_conversion_profile_sources x ON x.project_key='anytour' AND x.source_kind='message' AND x.source_id=s.id
-            LEFT JOIN modeled_conversion_stream_versions j ON j.id=x.journal_id AND j.project_key='anytour'
-                AND j.source_kind='message' AND j.source_id=s.id AND j.version_no=1
+            $journalJoin
             WHERE $open AND (c.lead_outcome IS NULL OR c.lead_outcome='open')");
         $q->execute(array_keys($scopes));
         $rows=[];
@@ -191,8 +216,12 @@ final class Manager3DialogueActivity
             || (string)($doc['conversation_id'] ?? '')!==(string)$item['id']
             || ($doc['payload_sha256'] ?? '')!==$row['digest']) return false;
         if ($at!==null) {
-            return $at<=$observed && (int)($doc['source_created_at_unix'] ?? 0)===$at
-                && Manager3TripAnswers::matchesSource($item['refs'],$jid,(int)$row['id'],$observed,$row['snapshot']);
+            if ($at>$observed || (int)($doc['source_created_at_unix'] ?? 0)!==$at) return false;
+            try {
+                return Manager3TripAnswers::matchesSource($item['refs'],$jid,(int)$row['id'],$observed,$row['snapshot']);
+            } catch (JsonException $invalidSnapshot) {
+                return false;
+            }
         }
         // This legacy timestamp cannot establish age. Bind only the immutable
         // source and payload to prove sender and direction, never its time.
@@ -202,7 +231,8 @@ final class Manager3DialogueActivity
             || !is_array($doc['payload'] ?? null)) return false;
         ksort($doc,SORT_STRING);
         ksort($doc['payload'],SORT_STRING);
-        return hash_equals($ref['hash'],hash('sha256',json_encode($doc,JSON_UNESCAPED_SLASHES)));
+        $canonical=json_encode($doc,JSON_UNESCAPED_SLASHES);
+        return is_string($canonical) && hash_equals($ref['hash'],hash('sha256',$canonical));
     }
 
     private static function estimate(array $item,array $rows,array $base,int $now): ?array

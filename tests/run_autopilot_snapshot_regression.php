@@ -121,7 +121,42 @@ aCheck('public diagnostics retain aggregate preparation health',($public['manage
 aCheck('feed coverage survives the actual publication path',($public['manager3_feed']??null)===$feed&&!str_contains($publicRaw,'PRIVATE FEED'));
 $failedFeed=['ok'=>false];
 $anomaly=array_replace($feed,['ok'=>false,'covered_pending'=>101,'owner_missing'=>1,'missing'=>1]);
+require_once $root.'/services/Manager3FeedHealth.php';
+require_once $root.'/tools/sanitize_public_diagnostics.php';
+$groups=publicManager3OutcomeGroups();
+$outcomes=array_intersect_key($feed,array_flip(array_merge(...array_values($groups))));
+$coverage=array_diff_key($feed,$outcomes);
+$testRead=static function(string $probe)use($groups,$coverage,$outcomes):array {
+    return $probe==='inventory' ? $coverage : array_intersect_key($outcomes,array_flip($groups[$probe]));
+};
+$fresh=Manager3FeedHealth::snapshot($testRead);
+$valid=$coverage+['checks'=>$fresh['checks']]+$outcomes;
+$limited=Manager3FeedHealth::snapshot(static function(string $probe)use($testRead):array {
+    if ($probe==='inventory') throw new RuntimeException('audit_limit');
+    return $testRead($probe);
+});
+$frozen=['ok'=>false,'checks'=>$limited['checks']]+$outcomes;
+aCheck('inventory failure preserves independently measured sales only', $limited['checks']['inventory'][0]==='limit'
+    && $limited['ok']===false && !isset($limited['open']) && $limited['crm_sales']===21 && $limited['dialogue_closed_sales']===6);
+$broken=Manager3FeedHealth::snapshot(static function(string $probe)use($testRead):array {
+    if ($probe==='crm') throw new PDOException('PRIVATE FEED DATABASE EXCEPTION');
+    return $testRead($probe);
+});
+aCheck('private exception messages never enter a new snapshot', $broken['checks']['crm'][0]==='database'
+    && !isset($broken['crm_total']) && $broken['ok']===true && $broken['dialogue_closed']===20
+    && !str_contains(json_encode($broken),'PRIVATE'));
+$noCrm=array_diff_key($valid,array_flip($groups['crm']));
+$noCrm['checks']['crm'][0]='invalid';
+$unsafe=$fresh;
+$unsafe['checks']['inventory'][0]='PRIVATE FEED OPERATOR';
+$invalid=$valid;
+$invalid['checks']['inventory'][0]='invalid';
 $cases=[
+    ['new independent snapshot',$fresh+$extra,$valid],
+    ['time limit survives both sanitizers',$limited+$extra+$coverage,$frozen],
+    ['damaged inventory cannot invent measurements',['open'=>-1]+$fresh,$failedFeed+['checks'=>$invalid['checks']]+$outcomes],
+    ['invalid sales score leaves other checks unchanged',['crm_proxy_ready'=>0]+$fresh,$noCrm],
+    ['private diagnostic code',$unsafe,$failedFeed],
     ['healthy with private extras',$feed+$extra,$feed],
     ['pre-reconciliation counters remain valid',$legacyFeed+$extra,$legacyFeed],
     ['private first reply list',['first_queued'=>['conversation_id'=>55]]+$feed,$failedFeed],

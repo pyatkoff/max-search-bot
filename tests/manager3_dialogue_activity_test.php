@@ -223,6 +223,8 @@ $journal=static function(string $platform,array $evidence=[]) use ($db,$now):voi
 };
 $journal('telegram');
 activityCheck($value()===$repeat,'an independently verified legacy receipt still carries no time or price');
+activityCheck($forecast($load(10,11))===[10=>$repeat,11=>$all[11]],
+    'mixed profile and native pages preserve both independent estimates');
 activityCheck($value(60*86400)===$repeat,'the native ordinal facts are independent of an expired probability');
 foreach ([
     "UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,'$.access_status','denied')",
@@ -233,6 +235,7 @@ foreach ([
     "UPDATE modeled_conversion_profile_sources SET customer_key='11' WHERE source_id=99",
     "UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=100",
     "UPDATE modeled_conversion_stream_versions SET observed_at_unix=1800000001 WHERE source_id=99",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.bad',json('1e9999')) WHERE source_id=99",
     "UPDATE messages SET text='Изменено' WHERE id=99",
     "DELETE FROM modeled_conversion_stream_versions WHERE source_id=100",
     "INSERT INTO modeled_conversion_stream_versions VALUES(101,'anytour','message',99,2,1800000000,'{}')",
@@ -278,6 +281,7 @@ foreach ([
     "UPDATE messages SET text='другой текст' WHERE id=101",
     "UPDATE messages SET sender_id='other' WHERE id=103",
     "DELETE FROM modeled_conversion_stream_versions WHERE source_id=102",
+    "UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.bad',json('1e9999')) WHERE source_id=101",
     "UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[0]')",
     "UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=104",
 ] as $change) {
@@ -285,4 +289,15 @@ foreach ([
     activityCheck($pending($signals)===$neutral,'no estimate from broken participation or control records');
     $db->exec('ROLLBACK TO mismatch; RELEASE mismatch');
 }
+// Exercise the actual query. Large outbound offers should never go through
+// the restart command normalizer, even when they contain many links.
+$normalizations=0;
+$db->sqliteCreateFunction('replace',static function($text,$search,$replacement) use (&$normalizations) {
+    if ($text===null) return null;
+    if (strlen($text)>4096) ++$normalizations;
+    return str_replace($search,$replacement,$text);
+},3);
+$db->prepare('UPDATE messages SET text=? WHERE id=110')->execute([str_repeat('long/offer ',1200)]);
+activityCheck($forecast($load(11,11))===[11=>$all[11]] && $normalizations===0,
+    'a long outbound offer is never normalized as an inbound command');
 echo "PASS Manager3 bounded activity, receipt and legacy evidence\n";
