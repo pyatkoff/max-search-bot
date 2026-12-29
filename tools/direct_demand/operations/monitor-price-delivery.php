@@ -217,11 +217,60 @@ function delivery_pending_operation_matches(int $tv,array $pending):bool {
         &&($pending['plan']['old']??null)===($proof['old_caption']??null)&&($pending['plan']['target']??null)===($proof['new_caption']??null);
 }
 
+/** Prepared and dispatch-started are separately durable under the parent lock.
+ * Only a persisted prepared state proves that the editor could not have been invoked. */
+function delivery_reselection_dispatch_start(int $tv,array &$state,$lock,int $until):void {
+    $pending=$state['telegram_pending'][$tv]??null;
+    hook_need(is_array($pending)&&isset($pending['telegram_reselection'])&&delivery_pending_operation_matches($tv,$pending)
+        &&($pending['telegram_dispatch']??null)==='prepared'&&is_resource($lock)&&time()+15<$until,'telegram_reselection_dispatch_unavailable');
+    $next=$state;$next['telegram_pending'][$tv]['telegram_dispatch']='started';
+    hook_append($lock,$next);$state=$next;
+}
+function delivery_reselection_undispatched_plan(array $state,int $tv,string $url,array $evidence,int $now):?array {
+    $pending=$state['telegram_pending'][$tv]??null;
+    if(!is_array($pending)||!isset($pending['telegram_reselection'])||($pending['telegram_dispatch']??null)!=='prepared'
+        ||!delivery_pending_operation_matches($tv,$pending)||($pending['plan']['url']??null)!==$url||$url===''
+        ||!is_int($pending['until']??null)||$pending['until']>=$now||isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])
+        ||isset($state['telegram_verify'][$tv])||isset($state['telegram_withdrawal'][$tv])
+        ||($state['holds'][$tv]['operation']??null)===$pending['operation']||($state['completed'][$tv]['operation']??null)===$pending['operation']
+        ||!price_ready_pass_sha($pending['manifest_hash']??null)||!price_ready_pass_sha($pending['receipt_sha256']??null))return null;
+    $proof=$pending['telegram_reselection'];$prior=$state['telegram_confirmed'][$tv]??null;
+    if(!is_array($prior)||($prior['record_id']??null)!==$proof['prior_record']
+        ||($prior['operation']??('commercial-monitor-price-h'.$tv.'-'.$proof['prior_record']))!==$proof['prior_operation']
+        ||monitor_hook_preflight_utc_time($prior['at']??null)!==$proof['prior_confirmed']
+        ||$evidence!==['child_absent'=>true,'old_public_and_registry'=>true,'dispatch'=>'prepared'])return null;
+    $digest=hash('sha256',json_encode(['telegram_reselection_undispatched_v1',$pending,$evidence],JSON_THROW_ON_ERROR));
+    if(isset($state['telegram_reselection_undispatched'][$digest]))return null;
+    $next=$state;$next['telegram_reselection_undispatched'][$digest]=['original'=>$pending,'evidence'=>$evidence,'at'=>gmdate('c',$now)];
+    unset($next['telegram_pending'][$tv]);return $next;
+}
+function delivery_reselection_child_absent(string $op):bool {
+    if(!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}-d[a-f0-9]{64}\z/D',$op))return false;
+    $path='/var/www/anytoour/data/channel-post-operations/'.$op;clearstatcache(true,$path);
+    return !file_exists($path)&&!is_link($path)&&hook_journal($op)===null;
+}
+function delivery_reselection_retire_undispatched(int $tv,string $url,$registry,array &$state,$lock,array &$out,int $until):bool {
+    $evidence=['child_absent'=>true,'old_public_and_registry'=>true,'dispatch'=>'prepared'];
+    if(!is_resource($lock)||time()+45>=$until||delivery_reselection_undispatched_plan($state,$tv,$url,$evidence,time())===null)return false;
+    $pending=$state['telegram_pending'][$tv];$op=$pending['operation'];
+    if(!delivery_reselection_child_absent($op))return false;
+    if(hook_attempt_post_readback($registry,'telegram',$pending['plan'],$pending['mark']['record_id'],null,$until)!=='old')return false;
+    if(time()>=$until||!delivery_reselection_child_absent($op))return false;
+    $next=delivery_reselection_undispatched_plan($state,$tv,$url,$evidence,time());if($next===null)return false;
+    hook_append($lock,$next);$state=$next;$out['telegram_verification']['retired_no_write'][]=$tv;return true;
+}
+
 function delivery_confirm_telegram(int $tv,$registry,array &$state,$lock,array &$out,bool $prior=false,
     ?array &$deferred=null,?string $retryPin=null,?string &$readStatus=null,bool $batchAllowed=false,
     ?int $verifyUntil=null,?array &$pages=null,bool $deferCheckpoint=false):void {
     hook_need(!$deferCheckpoint||($prior&&$verifyUntil!==null),'telegram_verification_checkpoint_context');
     $pending=$state['telegram_pending'][$tv];
+    if(isset($pending['telegram_reselection'])){
+        hook_need(($pending['telegram_dispatch']??null)==='started'&&delivery_pending_operation_matches($tv,$pending),'telegram_reselection_dispatch_unproven');
+        $dir='/var/www/anytoour/data/channel-post-operations/'.$pending['operation'];
+        // A crash after mkdir, before the first receipt, is ambiguous. Retain the operation; isolate this row.
+        if(is_dir($dir)&&!is_link($dir)&&!file_exists($dir.'/receipt.jsonl')&&!is_link($dir.'/receipt.jsonl'))throw new RuntimeException('telegram_reselection_ambiguous_dispatch');
+    }
     $child=hook_journal($pending['operation']);
     if(!$prior && $retryPin===null)delivery_telegram_refusal($child,$pending,$state,$lock,$out);
     hook_need(($child['complete']??false)===true && $child['manifest_hash']===$pending['manifest_hash']
@@ -504,7 +553,9 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
                 && is_string($urls[$tv]) && $urls[$tv]!=='' && ($pending['plan']['url']??null)===$urls[$tv]
                 && ($state['holds'][$tv]['operation']??null)!==$pending['operation'],'telegram_prior_binding_changed');
             $registry=new ChannelPostRegistryService(ConversationDb::connection());
-            if(!isset($pending['telegram_reselection'])&&delivery_retire_expired_empty_pending($tv,$urls[$tv],$registry,$state,$lock,$out,$until))return;
+            if(isset($pending['telegram_reselection'])){
+                if(delivery_reselection_retire_undispatched($tv,$urls[$tv],$registry,$state,$lock,$out,$until))return;
+            }elseif(delivery_retire_expired_empty_pending($tv,$urls[$tv],$registry,$state,$lock,$out,$until))return;
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true,retryPin:$ticket['pin']??null,
                 readStatus:$status,verifyUntil:$until,pages:$pages,deferCheckpoint:true);
         },$out,'prior_telegram',$tv);
@@ -782,7 +833,7 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
     $state['telegram_pending'][$tv]=['operation'=>$op,'manifest_hash'=>$hash,'receipt_sha256'=>$receipt['receipt_sha256'],
         'plan'=>$plan,'mark'=>delivery_mark($price),'until'=>$until];
     if($restoring)$state['telegram_pending'][$tv]['withdrawal_pin']=$withdrawalPin;
-    if($historicalReselection)$state['telegram_pending'][$tv]['telegram_reselection']=$transition['proof'];
+    if($historicalReselection){$state['telegram_pending'][$tv]['telegram_reselection']=$transition['proof'];$state['telegram_pending'][$tv]['telegram_dispatch']='prepared';}
     hook_append($lock,$state);
     $constants=[
         'EXPECTED_INSTALLED_SHA'=>$installed,'APPROVED_UPDATE_OPERATION'=>$op,'APPROVED_UPDATE_TOURVISOR_ID'=>$tv,
@@ -814,6 +865,7 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
  * Read exactly once under the original lock. Never re-enter the editor on failure. */
 function delivery_edit_once(int $tv,$registry,array &$state,$lock,array &$out,int $until,Closure $edit,?array &$deferred=null):void {
     $lost=false;
+    if(isset($state['telegram_pending'][$tv]['telegram_reselection']))delivery_reselection_dispatch_start($tv,$state,$lock,$until);
     try{
         hook_measure($out,'post_edit',$edit);
     }catch(RuntimeException $error){
