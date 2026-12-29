@@ -152,3 +152,34 @@ test('Manager2 can replace and roll back an overlay after an unrelated CORE rele
   assert.equal(JSON.parse(bundled.stdout).to, 'bundled');
   assert.throws(() => fs.lstatSync(path.join(f.releases, 'current')), {code:'ENOENT'});
 });
+
+test('workflow activates only the immutable artifact ID from its package upload', () => {
+  const workflow = fs.readFileSync(path.resolve(__dirname, '../.github/workflows/manager2-ui-package.yml'), 'utf8');
+  const [packaging, publication] = workflow.split('\n  publish:\n');
+  assert.match(packaging, /artifact_id: \$\{\{ steps\.upload\.outputs\.artifact-id \}\}/);
+  assert.match(packaging, /artifact_digest: \$\{\{ steps\.upload\.outputs\.artifact-digest \}\}/);
+  assert.match(packaging, /- uses: actions\/upload-artifact@v4\n        id: upload/);
+  const bytes = publication.match(/- name: Require the exact uploaded Manager2 artifact\n([\s\S]*?)      - uses: actions\/download-artifact@v4\n([\s\S]*?)      - name:/);
+  assert.ok(bytes, 'validate the native package identity before downloading');
+  assert.match(bytes[1], /ARTIFACT_ID: \$\{\{ needs\.package\.outputs\.artifact_id \}\}/);
+  assert.match(bytes[1], /ARTIFACT_DIGEST: \$\{\{ needs\.package\.outputs\.artifact_digest \}\}/);
+  assert.match(bytes[2], /artifact-ids: \$\{\{ needs\.package\.outputs\.artifact_id \}\}/);
+  assert.match(bytes[2], /^          merge-multiple: true$/m);
+  assert.doesNotMatch(bytes[2], /^          name:/m);
+
+  const guard = bytes[1].split('        run: |\n')[1];
+  assert.ok(guard);
+  for (const [id, digest, valid] of [
+    ['731', 'a'.repeat(64), true],
+    ['', 'a'.repeat(64), false],
+    ['731,732', 'a'.repeat(64), false],
+    ['0', 'a'.repeat(64), false],
+    ['731', '', false],
+    ['731', 'not-a-digest', false],
+  ]) {
+    const result = spawnSync('bash', ['-c', guard], {
+      env: {...process.env, ARTIFACT_ID: id, ARTIFACT_DIGEST: digest},
+    });
+    assert.equal(result.status === 0, valid, 'unexpected decision for ID ' + id + ' and digest ' + digest);
+  }
+});
