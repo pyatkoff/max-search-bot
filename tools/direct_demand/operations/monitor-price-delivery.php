@@ -1171,16 +1171,6 @@ function delivery_completed_current_telegram(array $row,array $price,array $chil
     return $found;
 }
 
-/** A confirmed typed current mark points to the actual latest child, never the older raw record child. */
-function delivery_current_original_operation(array $state,array $price):string {
-    $legacy=monitor_price_operation($price);$tv=$price['tourvisor_hotel_id'];$mark=$state['telegram_confirmed'][$tv]??null;
-    if(!is_array($mark)||!isset($mark['operation'])||($mark['record_id']??null)!==$price['record_id'])return $legacy;
-    if($mark['operation']===$legacy)return $legacy;
-    hook_need(is_string($mark['operation'])&&preg_match('~\A'.preg_quote($legacy,'~').'-d[a-f0-9]{64}\z~D',$mark['operation'])===1,'telegram_reselection_mark_invalid');
-    foreach(['record_id','observed_at','price'] as $k)hook_need(($mark[$k]??null)===($price[$k]??null),'telegram_reselection_mark_invalid');
-    return $mark['operation'];
-}
-
 /** Select at most the original number of distinct pairs for both writers combined.
  * Keep over-limit pairs first in the next scan, without altering any delivery marks. */
 function delivery_admit_batch(array $batch,int $remaining,array &$out):array {

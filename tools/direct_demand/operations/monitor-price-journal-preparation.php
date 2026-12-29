@@ -189,7 +189,7 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===1001933 && hash('sha256',substr($source,0,$offset))==='17b8d9e74a4a39c4c44925db2078c0e3215ef7827915295300cfd3466edba4f1') {
         // Same exact owner-exclusion reader prefix; decision-order changes only Telegram delivery below it.
         $previous='37368747aa1a79e20d25038a71d89493ba605bcce9a33833ac7c54af26f7d9d0';
-    } elseif ($offset===1037994 && hash('sha256',substr($source,0,$offset))==='bc0764c336ef5ce56c8984344e4a72f7b2b3441760b43fcc9cb74766a4f666f1') {
+    } elseif ($offset===1039976 && hash('sha256',substr($source,0,$offset))==='9375db09114a44f055e99debad6215d2970175331cbbe34c83f1e2fd49052e19') {
         // Exact primary Telegram typed transition successor. The history reader, cursor codec and old no-replay receipts are unchanged.
         $previous='53a2130629b1d58b3ecf7d942e326ae23980dfb95951f6f31d47d93d4d2c3447';
     } else return null;
