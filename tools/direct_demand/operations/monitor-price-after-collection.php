@@ -52,9 +52,16 @@ function hook_read(string $path,int $max=10000000):string {
     $raw=file_get_contents($path);hook_need(is_string($raw),'hook_read_failed');return $raw;
 }
 function hook_journal(string $op):?array {
-    hook_need(preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op)===1,'hook_operation_invalid');
+    $typed=preg_match('/\Acommercial-monitor-price-h([1-9][0-9]*)-([a-f0-9]{64})-d[a-f0-9]{64}\z/D',$op,$match)===1;
+    hook_need($typed||preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}\z/D',$op)===1,'hook_operation_invalid');
     $dir='/var/www/anytoour/data/channel-post-operations/'.$op;hook_need(!is_link($dir),'hook_receipt_path_invalid');
-    if(!file_exists($dir.'/receipt.jsonl'))return null;
+    if(!file_exists($dir.'/receipt.jsonl')){hook_need(!$typed||(!file_exists($dir)&&!is_link($dir.'/receipt.jsonl')),'hook_journal_invalid_stop');return null;}
+    if($typed){
+        $child=monitor_price_reselection_read_child($op);hook_need(is_array($child)&&!isset($child['terminal'])&&is_array($child['telegram_reselection']??null)&&is_array($child['monitor_snapshot']??null),'hook_journal_invalid_stop');
+        $snap=$child['monitor_snapshot'];$price=monitor_price_observation($snap,(int)$match[1],monitor_price_time($snap['generatedAt']),false);
+        hook_need($price['record_id']===$match[2]&&monitor_price_reselection_identity($price,$child['telegram_reselection'])===$op,'hook_journal_invalid_stop');
+        return $child;
+    }
     $raw=hook_read($dir.'/receipt.jsonl');hook_need($raw!==''&&str_ends_with($raw,"\n"),'hook_incomplete_journal_stop');
     try{return monitor_hook_parse_journal($raw,$op);}catch(Throwable $e){throw new RuntimeException('hook_journal_invalid_stop',0,$e);}
 }
@@ -378,8 +385,10 @@ function hook_context(array $row,ChannelPostRegistryService $registry,?array $pr
         $record=$p['snapshot']['metadata']['monitor_price_record_id']??null;$prior=null;
         if($record!==null){
             hook_need(is_string($record)&&preg_match('/\A[a-f0-9]{64}\z/D',$record)===1,'hook_record_invalid');
-            if(!array_key_exists($record,$priorJournals))$priorJournals[$record]=hook_journal('commercial-monitor-price-h'.$tv.'-'.$record);
-            $prior=$priorJournals[$record];
+            $operation=monitor_price_reselection_publication_operation($p,$tv,$record);
+            hook_need(is_string($operation),'hook_record_invalid');
+            if(!array_key_exists($operation,$priorJournals))$priorJournals[$operation]=hook_journal($operation);
+            $prior=$priorJournals[$operation];
         }
         $captionAllowed=monitor_hook_telegram_caption_allowed($p,$row,$platform,$prior);
         if(!$captionAllowed&&$telegram&&$platform==='telegram'&&is_array($prior)
@@ -1890,7 +1899,7 @@ function hook_ready_cli(array $argv):void {
         $out['vitrine_generation']=$receipt['generation'];$out['roster_pairs']=count($roster);
         $out['feed55_admitted_pairs']=count($feed55);$out['budget_seconds']=$receipt['deadline']-$started;
         $out['finish_reserve_seconds']=60;$out['plan_offers']=$plan['offers'];$out['plan_unread']=$plan['unread'];
-        define('PRICE_SEPARATE_VERIFY',true);define('PRICE_TG_ADS_ENABLED',true);
+        define('PRICE_SEPARATE_VERIFY',true);define('PRICE_TG_ADS_ENABLED',true);define('PRICE_PRIMARY_RESELECTION_ENABLED',true);
         $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
         $policy=['pair_limit'=>1000,'admit_until'=>$receipt['admit_until'],'budget_seconds'=>$out['budget_seconds'],'finish_reserve_seconds'=>60];
         $calculated=static function(array $rows)use($entries):array {

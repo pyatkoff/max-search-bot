@@ -346,6 +346,9 @@ function monitor_hook_telegram_caption_allowed(array $publication, array $row, s
     if ($prior !== null && monitor_hook_receipt_feed_binding_matches($prior['feed_binding'] ?? null, $row)) {
         $prior['feed_binding'] = $row['feed_binding'];
     }
+    if($prior!==null && isset($prior['telegram_reselection'])){
+        return $platform==='telegram' && monitor_price_reselection_current_caption($publication,$row,$prior);
+    }
     return monitor_hook_caption_allowed($publication, $row, $platform, $prior);
 }
 

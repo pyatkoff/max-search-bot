@@ -685,7 +685,7 @@ final class TelegramDelivery
             // Do not catch a malformed or unreadable child journal as a per-row failure.
             if(!$withdraw && isset($state['holds'][$tv])){
                 $proof=$maxOnly[$tv];
-                $child=hook_journal(monitor_price_operation($proof['minimum']));
+                $child=hook_journal(delivery_current_original_operation($state,$proof['minimum']));
                 if(isset($proof['original_sha'])
                     ? ($child===null || TelegramDeliveryRoutes::originalProof($s,$state,$proof['origin'],$proof['minimum'],$child)!==$proof['original_sha'])
                     : $child!==null){

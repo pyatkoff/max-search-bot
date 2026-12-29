@@ -783,6 +783,166 @@ function monitor_price_xml_calculation(array $proof,string $receipt,int $now):ar
     return ['binding'=>$proof['binding'],'price'=>$price,'descriptions'=>$proof['descriptions']];
 }
 
+/** A Telegram-only price selection may return to a previously completed raw record.
+ * Its edit identity is the exact current publication transition, not the raw row.
+ * This helper is a source prototype; no writer call site admits it yet. */
+function monitor_price_reselection_identity(array $price,array $proof):?string {
+    try {
+        $shape=['kind','hotel','publication','version','url','prior_record','prior_operation','prior_receipt','target_receipt','old_caption','new_caption','ready_generation','ready_receipt','decision_started','prior_confirmed','admit_until','expires_at'];
+        if(array_keys($proof)!==$shape||$proof['kind']!=='telegram-ready-reselection-v1')return null;
+        $id=$price['tourvisor_hotel_id']??null;$record=$price['record_id']??null;
+        if(!is_int($id)||$id<1||in_array($id,[630,1582,2591,66860,68661],true)||$proof['hotel']!==$id||!is_int($proof['publication'])||$proof['publication']<1||!is_int($proof['version'])||$proof['version']<1)return null;
+        $sha=static fn($v)=>is_string($v)&&preg_match('/\A[a-f0-9]{64}\z/D',$v)===1;
+        foreach([$record,$proof['prior_record'],$proof['prior_receipt'],$proof['target_receipt'],$proof['old_caption'],$proof['new_caption'],$proof['ready_generation'],$proof['ready_receipt']] as $v)if(!$sha($v))return null;
+        if($record===$proof['prior_record']||$proof['old_caption']===$proof['new_caption']||$proof['prior_receipt']===$proof['target_receipt'])return null;
+        if(!is_string($proof['url'])||preg_match('~\Ahttps://t\.me/(?:anytour|any_toour)/[1-9][0-9]*\z~D',$proof['url'])!==1)return null;
+        $legacy='commercial-monitor-price-h'.$id.'-'.$proof['prior_record'];
+        if(!is_string($proof['prior_operation'])||preg_match('~\A'.preg_quote($legacy,'~').'(?:-d[a-f0-9]{64})?\z~D',$proof['prior_operation'])!==1)return null;
+        foreach(['decision_started','prior_confirmed','admit_until'] as $k)if(!is_int($proof[$k])||$proof[$k]<1)return null;
+        if($proof['decision_started']<=$proof['prior_confirmed']||$proof['admit_until']<=$proof['decision_started']||!is_string($proof['expires_at']))return null;
+        $expiry=monitor_price_time($proof['expires_at']);$observed=monitor_price_time($price['observed_at']??null);
+        if($expiry<=$proof['decision_started']||$observed>$proof['decision_started']||$observed<=$proof['decision_started']-129600||$proof['expires_at']!==($price['offer']['expiresAt']??null))return null;
+        // Stable across READY refreshes while this exact prior publication version and target record remain unchanged.
+        $identity=[1,$id,$record,$proof['publication'],$proof['version'],$proof['url'],$proof['prior_record'],$proof['prior_operation'],$proof['prior_receipt'],$proof['target_receipt'],$proof['old_caption'],$proof['new_caption']];
+        return 'commercial-monitor-price-h'.$id.'-'.$record.'-d'.hash('sha256',json_encode($identity,JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR));
+    }catch(Throwable $e){return null;}
+}
+function monitor_price_reselection_admitted(array $price,array $proof,int $now):?string {
+    $op=monitor_price_reselection_identity($price,$proof);if($op===null)return null;
+    try{
+        if($now<$proof['decision_started']||$now>=$proof['admit_until']||$now>=monitor_price_time($proof['expires_at'])||$now-monitor_price_time($price['observed_at'])>=129600)return null;
+        return $op;
+    }catch(Throwable $e){return null;}
+}
+
+/** Validate immutable historical Telegram terminal evidence, not the current provider state.
+ * No receipt from another post, an unresolved operation, or an incomplete edit can serve. */
+function monitor_price_reselection_terminal(array $journal,int $id,string $record,string $url,int $publication):?array {
+    try {
+        $operation=$journal['operation']??null;
+        if($id<1||$publication<1||!preg_match('/\A[a-f0-9]{64}\z/D',$record)||!is_string($operation)
+            ||preg_match('~\A'.preg_quote('commercial-monitor-price-h'.$id.'-'.$record,'~').'(?:-d[a-f0-9]{64})?\z~D',$operation)!==1
+            ||($journal['complete']??null)!==true||isset($journal['terminal'])||($journal['configs']??null)!==[]
+            ||!is_array($journal['posts']??null)||count($journal['posts'])<1||count($journal['posts'])>2
+            ||!preg_match('/\A[a-f0-9]{64}\z/D',$journal['manifest_hash']??'')
+            ||($journal['feed_binding']['tourvisor_hotel_id']??null)!==$id
+            ||($journal['feed_binding']['posts']['telegram']??null)!==$url)return null;
+        if(!preg_match('~\Ahttps://t\.me/(?:anytour|any_toour)/([1-9][0-9]*)\z~D',$url,$match))return null;
+        $matchPost=null;
+        foreach($journal['posts'] as $entry){$r=$entry['receipt']??null;if(!is_array($r)||($entry['state']??null)!=='confirmed')return null;
+            if(($r['platform']??null)!=='telegram')continue;
+            if($matchPost!==null||($r['state']??null)!=='sent'||($r['existing_message_reused']??null)!==true||($r['body_photo_button_verified']??null)!==true
+                ||($r['post_url']??null)!==$url||($r['publication_id']??null)!==$publication||(string)($r['message_id']??'')!==$match[1]
+                ||!is_int($r['version_id']??null)||$r['version_id']<1||!is_int($r['previous_version_id']??null)||$r['previous_version_id']<1||$r['previous_version_id']>=$r['version_id']
+                ||($r['monitor_price']['tourvisor_hotel_id']??null)!==$id||($r['monitor_price']['record_id']??null)!==$record
+                ||!is_string($r['text']??null)||!is_string($r['text_sha256']??null)||hash('sha256',$r['text'])!==$r['text_sha256'])return null;
+            if(array_key_exists('provider_write_attempts',$entry)&&$entry['provider_write_attempts']!==1)return null;
+            $matchPost=$r;
+        }
+        if($matchPost===null)return null;
+        // A typed prior must carry its immutable proof; integrity of that proof is checked on receipt read.
+        $typed=$operation!=='commercial-monitor-price-h'.$id.'-'.$record;
+        if($typed){if(count($journal['posts'])!==1||!is_array($journal['telegram_reselection']??null))return null;
+            $proof=$journal['telegram_reselection'];if(monitor_price_reselection_identity($matchPost['monitor_price'],$proof)!==$operation)return null;}
+        elseif(isset($journal['telegram_reselection']))return null;
+        return ['operation'=>$operation,'manifest_hash'=>$journal['manifest_hash'],'receipt_sha256'=>hash('sha256',json_encode($journal,JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)),'version'=>$matchPost['version_id'],'caption_sha256'=>$matchPost['text_sha256']];
+    }catch(Throwable $e){return null;}
+}
+
+/** Validate the pair of exact historical terminal receipts before accepting a new edit manifest.
+ * The caller still must check live READY, registry version, source event, photo/button and lock.
+ * The callback reads only existing child journals, never starts a provider operation. */
+function monitor_price_reselection_manifest(array $payload,array $price,int $now,callable $read):?string {
+    try {
+        $proof=$payload['telegram_reselection']??null;if(!is_array($proof))return null;
+        $op=monitor_price_reselection_admitted($price,$proof,$now);
+        if($op===null||($payload['operation']??null)!==$op||($payload['price_basis']??null)!=='scheduled_monitor_result'
+            ||!is_array($payload['rows']??null)||count($payload['rows'])!==1)return null;
+        $row=$payload['rows'][0];$texts=$row['channel_texts']??null;$id=$proof['hotel'];$url=$proof['url'];
+        if(($row['tourvisor_hotel_id']??null)!==$id||!is_array($texts)||array_keys($texts)!==['telegram']
+            ||($payload['feed_binding']['tourvisor_hotel_id']??null)!==$id||($payload['feed_binding']['posts']['telegram']??null)!==$url)return null;
+        $v=$texts['telegram'];if(!is_array($v)||($v['expected_version_id']??null)!==$proof['version']||($v['expected_post_url']??null)!==$url
+            ||!is_string($v['old_text']??null)||!is_string($v['new_text']??null)||hash('sha256',$v['old_text'])!==$proof['old_caption']||hash('sha256',$v['new_text'])!==$proof['new_caption']
+            ||($v['old_text_sha256']??null)!==$proof['old_caption']||($v['new_text_sha256']??null)!==$proof['new_caption'])return null;
+        $a=$read(monitor_price_operation($price));$b=$read($proof['prior_operation']);if(!is_array($a)||!is_array($b))return null;
+        $target=monitor_price_reselection_terminal($a,$id,$price['record_id'],$url,$proof['publication']);
+        $prior=monitor_price_reselection_terminal($b,$id,$proof['prior_record'],$url,$proof['publication']);
+        if($target===null||$prior===null||$target['version']>=$prior['version']||$prior['version']!==$proof['version']
+            ||$target['receipt_sha256']!==$proof['target_receipt']||$prior['receipt_sha256']!==$proof['prior_receipt']
+            ||$prior['caption_sha256']!==$proof['old_caption'])return null;
+        return $op;
+    }catch(Throwable $e){return null;}
+}
+/** Source-only child-reader prototype. File scope is closed to exact operation grammar. */
+function monitor_price_reselection_read_child(string $operation):?array {
+    $file=null;
+    try {
+        if(!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}(?:-d[a-f0-9]{64})?\z/D',$operation))return null;
+        $dir='/var/www/anytoour/data/channel-post-operations/'.$operation;$path=$dir.'/receipt.jsonl';
+        if(realpath($dir)!==$dir||is_link($dir)||realpath($path)!==$path||!is_file($path)||is_link($path))return null;
+        $file=fopen($path,'rb');if(!is_resource($file)||!flock($file,LOCK_SH|LOCK_NB))return null;
+        $stat=fstat($file);if(!is_array($stat)||$stat['size']<1||$stat['size']>10000000)return null;
+        $raw=stream_get_contents($file,10000001);$after=fstat($file);
+        if(!is_string($raw)||strlen($raw)!==$stat['size']||!str_ends_with($raw,"\n")||$after['size']!==$stat['size']||$after['ino']!==$stat['ino'])return null;
+        $last=null;$manifest=null;foreach(explode("\n",substr($raw,0,-1)) as $line){$j=json_decode($line,true,64,JSON_THROW_ON_ERROR);
+            if(!is_array($j)||($j['operation']??null)!==$operation||!is_string($j['manifest_hash']??null)||!preg_match('/\A[a-f0-9]{64}\z/D',$j['manifest_hash'])||($manifest!==null&&$manifest!==$j['manifest_hash']))return null;
+            if($last!==null&&($last['telegram_reselection']??null)!==($j['telegram_reselection']??null))return null;
+            $last=$j;$manifest=$j['manifest_hash'];}
+        return $last;
+    }catch(Throwable $e){return null;}finally{if(is_resource($file)){flock($file,LOCK_UN);fclose($file);}}
+}
+
+/** Current post provenance chooses its typed child by exact registry source event.
+ * Legacy metadata continues to use the original raw-record operation. */
+function monitor_price_reselection_publication_operation(array $publication,int $id,string $record):?string {
+    if($id<1||!preg_match('/\A[a-f0-9]{64}\z/D',$record))return null;
+    $legacy='commercial-monitor-price-h'.$id.'-'.$record;
+    if(($publication['platform']??null)!=='telegram')return $legacy;
+    $event=$publication['snapshot']['metadata']['source_event_id']??null;
+    // Do not infer a typed journal for ordinary metadata. Any claimed typed
+    // operation must bind the same record, hotel and provider message ID.
+    if(!is_string($event)||!preg_match('/\Acommercial-monitor-price-h[1-9][0-9]*-[a-f0-9]{64}-d/',$event))return $legacy;
+    $mid=$publication['external_message_id']??null;if(!is_string($mid)||!preg_match('/\A[1-9][0-9]*\z/D',$mid))return null;
+    if(!preg_match('~\A('.preg_quote($legacy,'~').'-d[a-f0-9]{64}):telegram:'.preg_quote($mid,'~').'\z~D',$event,$m))return null;
+    return $m[1];
+}
+function monitor_price_reselection_current_caption(array $publication,array $row,array $journal):bool {
+    try{
+        $id=$row['tourvisor_hotel_id']??null;$s=$publication['snapshot']??[];$record=$s['metadata']['monitor_price_record_id']??null;$pub=$publication['publication_id']??null;
+        if(!is_int($id)||!is_string($record)||!is_int($pub)||$pub<1||($publication['project_key']??null)!=='anytour'||($publication['platform']??null)!=='telegram'||($publication['state']??null)!=='sent'
+            ||!is_string($s['post_url']??null)||($row['posts']['telegram']??null)!==$s['post_url']||!is_string($s['text']??null))return false;
+        $op=monitor_price_reselection_publication_operation($publication,$id,$record);
+        if($op===null||$op==='commercial-monitor-price-h'.$id.'-'.$record||($journal['operation']??null)!==$op||($journal['feed_binding']??null)!==($row['feed_binding']??null))return false;
+        $proof=monitor_price_reselection_terminal($journal,$id,$record,$s['post_url'],$pub);
+        return $proof!==null&&($proof['version']??null)===($publication['version_id']??null)&&$proof['caption_sha256']===hash('sha256',$s['text']);
+    }catch(Throwable $e){return false;}
+}
+/** An existing typed pending may be verified but never re-enter the editor. */
+function monitor_price_reselection_pending_child(int $id,array $pending,array $child):bool {
+    try{
+        $proof=$pending['telegram_reselection']??null;$mark=$pending['mark']??null;$plan=$pending['plan']??null;
+        if(!is_array($proof)||!is_array($mark)||!is_array($plan)||$proof['hotel']!==$id||$proof['ready_receipt']!==($pending['receipt_sha256']??null)
+            ||($child['telegram_reselection']??null)!==$proof||($child['manifest_hash']??null)!==($pending['manifest_hash']??null)||($child['operation']??null)!==($pending['operation']??null)
+            ||($plan['url']??null)!==$proof['url']||($plan['publication_id']??null)!==$proof['publication']||($plan['version_id']??null)!==$proof['version']
+            ||($plan['old']??null)!==$proof['old_caption']||($plan['target']??null)!==$proof['new_caption'])return false;
+        $r=array_values($child['posts']??[])[0]['receipt']??null;$price=$r['monitor_price']??null;
+        if(!is_array($price)||($price['tourvisor_hotel_id']??null)!==$id||($price['record_id']??null)!==($mark['record_id']??null)||($price['observed_at']??null)!==($mark['observed_at']??null)||($price['price']??null)!==($mark['price']??null)
+            ||($r['previous_version_id']??null)!==$proof['version'])return false;
+        $terminal=monitor_price_reselection_terminal($child,$id,$price['record_id'],$proof['url'],$proof['publication']);
+        return $terminal!==null&&$terminal['operation']===$pending['operation']&&$terminal['caption_sha256']===$proof['new_caption'];
+    }catch(Throwable $e){return false;}
+}
+
+/** A confirmed typed current mark points to the actual latest child, never the older raw record child. */
+function delivery_current_original_operation(array $state,array $price):string {
+    $legacy=monitor_price_operation($price);$tv=$price['tourvisor_hotel_id'];$mark=$state['telegram_confirmed'][$tv]??null;
+    if(!is_array($mark)||!isset($mark['operation'])||($mark['record_id']??null)!==$price['record_id'])return $legacy;
+    if($mark['operation']===$legacy)return $legacy;
+    monitor_price_require(is_string($mark['operation'])&&preg_match('~\A'.preg_quote($legacy,'~').'-d[a-f0-9]{64}\z~D',$mark['operation'])===1,'telegram_reselection_mark_invalid');
+    foreach(['record_id','observed_at','price'] as $k)monitor_price_require(($mark[$k]??null)===($price[$k]??null),'telegram_reselection_mark_invalid');
+    return $mark['operation'];
+}
+
 /** Verify an authenticated caption with an unresolved pre-write button read. */
 function monitor_price_observed_prior(int $tv,array $p,array $price):bool {
     $mid=match($tv){2591=>'775',66860=>'827',default=>null};
@@ -889,3 +1049,4 @@ function monitor_price_observed_prior(int $tv,array $p,array $price):bool {
     }catch(Throwable){return false;}
     finally{if(is_resource($file))fclose($file);}
 }
+

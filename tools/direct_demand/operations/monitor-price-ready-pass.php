@@ -178,3 +178,43 @@ function price_ready_dubai_minimum(int $tv,array $last,array $price,int $now):bo
         && ($price['price']??null)===85981 && ($price['offer']['departureDate']??null)==='2027-01-17'
         && monitor_price_time($price['observed_at'])===1798359612 && $now+65<1798359612+129600;
 }
+
+/** Same strict later READY decision contract, independent of raw observation chronology.
+ * Only for previously completed target records, never for native/UNKNOWN recovery. */
+function price_ready_reselection_current_decision(array $state,array $receipt,array $price,string $bundle,int $now):bool {
+    try{
+        $tv=$price['tourvisor_hotel_id']??null;
+        if(!is_int($tv)||$tv<1||in_array($tv,[630,1582,2591,66860,68661],true)||($receipt['kind']??null)!=='ready-generation-v2'||!price_ready_pass_matches($state,$receipt,$bundle)
+            ||isset($state['telegram_pending'][$tv])||isset($state['telegram_verify'][$tv])||isset($state['telegram_withdrawal'][$tv])||isset($state['xml_pending']))return false;
+        $last=$state['telegram_confirmed'][$tv]??null;$at=monitor_hook_preflight_utc_time($last['at']??null);$start=monitor_hook_preflight_utc_time($receipt['started_at']??null);
+        if($at===null||$start===null||$start<=$at||$start>$now||!is_int($receipt['source_epoch']??null)||$receipt['source_epoch']>$start||$receipt['source_epoch']<=$now-900||$now>=$receipt['admit_until']
+            ||!price_ready_pass_sha($last['record_id']??null)||!price_ready_pass_sha($price['record_id']??null)||$last['record_id']===$price['record_id']||!is_numeric($last['price']??null)||$last['price']<=0||!isset($price['observed_at'],$last['observed_at']))return false;
+        $before=monitor_price_time($last['observed_at']);$after=monitor_price_time($price['observed_at']);return $before<=$at&&$after<=$now&&$after>$now-129600;
+    }catch(Throwable $e){return false;}
+}
+
+/** Build a new transition only after the stock current READY decision-order gate.
+ * This function has no editor call site in the isolated prototype. The parent
+ * must still revalidate current public caption, both feeds, registry and permit
+ * immediately before persisting a typed pending intent. */
+function price_ready_reselection_transition(array $state,array $receipt,array $price,array $row,array $publication,array $priorChild,array $targetChild,string $targetText,string $bundle,int $now):?array {
+    try {
+        $id=$price['tourvisor_hotel_id']??null;
+        if(!is_int($id)||$id<1||($row['tourvisor_hotel_id']??null)!==$id||!price_ready_reselection_current_decision($state,$receipt,$price,$bundle,$now)
+            ||isset($state['pending'])||isset($state['feed_batch'])||isset($state['telegram_ads']['pending'][$id])||isset($state['telegram_ads']['held'][$id]))return null;
+        $mark=$state['telegram_confirmed'][$id]??null;$url=$row['posts']['telegram']??null;$p=$publication['snapshot']??null;
+        if(!is_array($mark)||!is_array($p)||!is_string($url)||($publication['project_key']??null)!=='anytour'||($publication['platform']??null)!=='telegram'||($publication['state']??null)!=='sent'
+            ||($p['post_url']??null)!==$url||($p['metadata']['monitor_price_record_id']??null)!==($mark['record_id']??null)||!is_string($p['text']??null)||$p['text']===$targetText)return null;
+        $pub=$publication['publication_id']??null;$version=$publication['version_id']??null;
+        if(!is_int($pub)||$pub<1||!is_int($version)||$version<1||!preg_match('~\Ahttps://t\.me/(?:anytour|any_toour)/([1-9][0-9]*)\z~D',$url,$mid)||(string)($publication['external_message_id']??'')!==$mid[1])return null;
+        $prior=monitor_price_reselection_terminal($priorChild,$id,$mark['record_id'],$url,$pub);
+        $target=monitor_price_reselection_terminal($targetChild,$id,$price['record_id'],$url,$pub);
+        if($prior===null||$target===null||$target['version']>=$prior['version']||$prior['version']!==$version||$prior['caption_sha256']!==hash('sha256',$p['text']))return null;
+        if($prior['operation']!=='commercial-monitor-price-h'.$id.'-'.$mark['record_id']&&($p['metadata']['source_event_id']??null)!==$prior['operation'].':telegram:'.$mid[1])return null;
+        $start=monitor_hook_preflight_utc_time($receipt['started_at']??null);$confirmed=monitor_hook_preflight_utc_time($mark['at']??null);
+        if($start===null||$confirmed===null)return null;
+        $proof=['kind'=>'telegram-ready-reselection-v1','hotel'=>$id,'publication'=>$pub,'version'=>$version,'url'=>$url,'prior_record'=>$mark['record_id'],'prior_operation'=>$prior['operation'],'prior_receipt'=>$prior['receipt_sha256'],'target_receipt'=>$target['receipt_sha256'],'old_caption'=>$prior['caption_sha256'],'new_caption'=>hash('sha256',$targetText),'ready_generation'=>$receipt['generation'],'ready_receipt'=>$receipt['receipt_sha256'],'decision_started'=>$start,'prior_confirmed'=>$confirmed,'admit_until'=>$receipt['admit_until'],'expires_at'=>$price['offer']['expiresAt']];
+        $op=monitor_price_reselection_admitted($price,$proof,$now);
+        return $op===null?null:['operation'=>$op,'proof'=>$proof];
+    }catch(Throwable $e){return null;}
+}
