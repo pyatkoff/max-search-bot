@@ -372,13 +372,10 @@ final class ManagerGhostQuickReply
     }
 
     /** Only the last text exchange establishes the request. An entry photo is not a hotel page. */
-    public static function hotelLinks(array $context,int $input,array $proposal,int $imageCount): ?array
+    public static function hotelFollowup(array $context,int $input,array $proposal,int $imageCount): ?array
     {
         $draft=$proposal['draft'];
         $address='~ссылк|https?://|www\.|[\p{L}\d-]\.\p{L}{2,}\b~iu';
-        if(preg_match($address,$draft)||preg_match('/сайт|страниц|адрес|прикреп|найти|поиск/iu',$draft))return null;
-        $date='/\b\d{1,2}(?:\.\d{2}|\s+(?:'.self::MONTHS.'))\b/iu';
-        if(!preg_match('/\b(?:вылет|прил[её]т|дат[ауы]|обратн|период)/iu',$draft)&&preg_match_all($date,$draft)<2)return null;
         $rows=$context['messages'];
         $question=array_pop($rows);
         $offer=array_pop($rows);
@@ -394,17 +391,56 @@ final class ManagerGhostQuickReply
             if(($row['event_type']??'message')!=='message'||!empty($row['text_truncated'])||!empty($row['media_unread'])
                 ||!empty($row['selections_link_unread'])||!empty($row['links_redacted']))return null;
         }
+        if(!preg_match('/[1-5]\s*\*/u',$offer['text'])||!preg_match('/₽|руб|\bRUB\b/iu',$offer['text'])
+            ||preg_match('/возврат|отмен|оплат/iu',$offer['text'])||preg_match($address,$offer['text']))return null;
         $text=self::normalize($question['text']);
+        if(preg_match('/\A(?:а )?отель [а-яa-z][а-яa-z-]{2,39}\z/uD',$text)){
+            return self::confirmHotelName($context,$proposal,$offer['id'],$input);
+        }
+        if(preg_match($address,$draft)||preg_match('/сайт|страниц|адрес|прикреп|найти|поиск/iu',$draft))return null;
+        $date='/\b\d{1,2}(?:\.\d{2}|\s+(?:'.self::MONTHS.'))\b/iu';
+        if(!preg_match('/\b(?:вылет|прил[её]т|дат[ауы]|обратн|период)/iu',$draft)&&preg_match_all($date,$draft)<2)return null;
         $request='(?:можно|пришлите|дайте|отправьте|скиньте|можете (?:прислать|отправить|скинуть))(?:,? пожалуйста)?';
         $links='ссылк[уи] на (?:(?:эти|предложенные) )?от[еэ]л[ьи]';
-        if(!preg_match('/\A(?:'.$request.',? )?'.$links.'(?:,? (?:'.$request.'|пожалуйста))?\z/uD',$text)
-            ||!preg_match('/[1-5]\s*\*/u',$offer['text'])||!preg_match('/₽|руб|\bRUB\b/iu',$offer['text'])
-            ||preg_match('/возврат|отмен|оплат/iu',$offer['text'])||preg_match($address,$offer['text']))return null;
+        if(!preg_match('/\A(?:'.$request.',? )?'.$links.'(?:,? (?:'.$request.'|пожалуйста))?\z/uD',$text))return null;
 
         $proposal['draft']='Прямые ссылки на отели нужно сверить. Пока можно найти каждый отель по полному названию и курорту. '.$draft;
         $proposal['reason']='Вопрос о ссылках на предложенные отели.';
         $proposal['checks'][]='Сверить названия и курорты, приложить проверенные ссылки на отели перед отправкой.';
         $proposal['evidence_message_ids']=[$offer['id'],$input];
+        return $proposal;
+    }
+
+    /** A single name cannot establish a newly introduced property or its absence from an offer. */
+    private static function confirmHotelName(array $context,array $proposal,int $offer,int $input): ?array
+    {
+        if(($context['hotel_reference']['status']??null)==='available'||!empty($context['working_selection'])||!empty($context['search3_inquiry'])
+            ||!empty($context['request_profile'])||!empty($proposal['manager_promises'])||!empty($proposal['checks']))return null;
+        // A later question about price/party does not qualify an earlier assertion of identity.
+        $name=null;
+        foreach(preg_split('/(?<=[.!?])\s+/u',$proposal['draft']) as $sentence){
+            if(preg_match('/\?|если|возможно|в виду|уточните|подтвердите|пришлите/iu',$sentence))continue;
+            if(preg_match('/\b(?:[a-z][a-z\x27-]{1,39}\h+){1,5}(?:hotel|resort|club|palace|spa|beach)\b/iu',$sentence,$match)){
+                $name=self::normalize($match[0]);
+                break;
+            }
+            if(preg_match('/подборк|списк|предлага/iu',$sentence)
+                &&preg_match('/\b(?:нет|не было|не предлага\pL*|не вош\pL*)\b/iu',$sentence)
+                &&preg_match('/\b(?:[A-ZА-ЯЁ][\pL-]+\h+){1,4}[A-ZА-ЯЁ][\pL-]+\b/u',$sentence,$match)){
+                $name=self::normalize($match[0]);
+                break;
+            }
+        }
+        if($name===null)return null;
+        $boundary=$context['ghost_trip_state']['boundary_message_id']??0;
+        foreach($context['messages'] as $row){
+            if($row['id']<=$boundary||$row['id']>=$input||($row['id']!==$offer&&$row['sender_type']!=='customer'))continue;
+            if(preg_match('/(?<![\pL\d])'.preg_quote($name,'/').'(?![\pL\d])/u',self::normalize($row['text'])))return null;
+        }
+        $proposal['draft']='Уточните, пожалуйста, полное название отеля или пришлите ссылку на него. Так получится проверить именно ваш вариант.';
+        $proposal['reason']='Короткое название не подтверждает конкретный отель.';
+        $proposal['checks']=['Сверить отель и курорт до расчёта на условиях туриста.'];
+        $proposal['evidence_message_ids']=[$offer,$input];
         return $proposal;
     }
 
@@ -617,7 +653,7 @@ final class ManagerGhostQuickReply
             }
             if(!$answered)return null;
         }
-        return ["Какой примерно бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? С ребёнком стоит учесть и время трансфера от аэропорта до отеля.",$ids];
+        return ["Какой примерно бюджет вы планируете на тур $destination для всей семьи с прямым перелётом туда и обратно? Что для вас важно в отеле? С ребёнком стоит учесть и время трансфера.",$ids];
     }
 
     public static function flightDestination(string $choice): ?string
@@ -779,9 +815,16 @@ final class ManagerGhostQuickReply
             return ['Сколько лет будет ребёнку на момент поездки?',$ids,'clarify'];
         }else{
             if($price||isset($fields['child'])||!in_array($fields['party']??null,['на двоих','двое взрослых','2 взрослых','два взрослых'],true))return null;
+            $hotel=isset($fields['meal'])?'':' Что для вас важно в отеле?';
+            $window=match(true){
+                str_starts_with($fields['date'],'в ')=>'В какие даты вы готовы вылететь с учётом возможного сдвига?',
+                str_starts_with($fields['date'],'с ')=>'До какого числа вам удобно вылететь?',
+                default=>'',
+            };
             if(!isset($fields['budget'])&&str_contains($fields['duration'],'ноч')){
                 $afterEmptyOnly=true;
-                return ['На какой примерный бюджет за тур на двоих ориентироваться?',$ids,'clarify'];
+                $ask=$window?:'На какой примерный бюджет за тур на двоих ориентироваться?';
+                return [$ask.$hotel,$ids,'clarify'];
             }
             // Only explicit per-adult caps in a party of two. This is arithmetic on the customer's limit.
             $budget=BudgetParser::parse($fields['budget']??'');
@@ -789,7 +832,8 @@ final class ManagerGhostQuickReply
             if(empty($budget['only_budget'])||($limit['budget.basis']??null)!=='per_person'||($limit['budget.currency']??null)!=='RUB'
                 ||!is_int($limit['budget.max']??null)||$limit['budget.max']>999999)return null;
             $total=number_format(2*$limit['budget.max'],0,',',' ');
-            return ["На двоих ваш общий бюджет — до $total ₽. С этим лимитом стоит сравнивать итоговую стоимость тура с обязательными доплатами.",$ids,'prepare_selection'];
+            $limitText="На двоих ваш общий бюджет — до $total ₽. С ним нужно сравнить итог с обязательными доплатами.";
+            return [$limitText.($window!==''?' '.$window:'').$hotel,$ids,'prepare_selection'];
         }
         $next=MissingFieldQuestionService::question($missing);
         if($onlyAirport!==null){

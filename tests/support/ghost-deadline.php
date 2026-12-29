@@ -147,7 +147,7 @@ declare(strict_types=1);
             &&match($case){
                 'reply'=>$draft==='Уточните пожелания к отелю.',
                 'no_contact'=>$draft===null,
-                default=>str_contains($draft??'','примерный бюджет'),
+                default=>str_contains($draft??'','вылет')&&str_contains($draft,'отеле')&&!str_contains($draft,'бюджет'),
             });
     }
 

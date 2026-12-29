@@ -329,7 +329,7 @@ PROMPT;
         }
     }
 
-    public const AUTOMATIC_IMMEDIATE_RULES = "\n\nОтветь кратко по сути. При check_offer и prepare_selection дай подтверждённую часть или один нужный вопрос. Без повторов и обещаний. Соблюдай запреты на контакт и неподтверждённые сведения.";
+    public const AUTOMATIC_IMMEDIATE_RULES = "\n\nОтветь кратко по сути. При check_offer и prepare_selection дай подтверждённую часть или 1–2 нужных вопроса. Без повторов и обещаний. Соблюдай запреты на контакт и неподтверждённые сведения.";
 
     // Ghost Text shares the full draft policy. Keep this extra developer
     // message within the bytes saved by the compact response schema.

@@ -417,7 +417,7 @@ final class ManagerAutomaticDraftService
                 require_once __DIR__.'/ManagerGhostPartyClarification.php';
                 $adjusted=ManagerGhostPartyClarification::correct($context,$input,$proposal);
             }elseif($proposal['next_action']==='check_offer'){
-                $adjusted=ManagerGhostQuickReply::hotelLinks($context,$input,$proposal,$imageCount);
+                $adjusted=ManagerGhostQuickReply::hotelFollowup($context,$input,$proposal,$imageCount);
             }else return null;
             return self::valid($adjusted,$context)?$adjusted:null;
         }catch(Throwable $ignored){return null;}

@@ -163,8 +163,15 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         $glossary=$ask('Что значит HB? И есть ли места?',$action)['draft']??'';
         preparedReplyCheck('keep independent meaning and ask only for missing dates on '.$action,
             str_contains($glossary,'полупансион')&&str_contains($glossary,'даты')&&!str_contains($glossary,'есть места'));
-        preparedReplyCheck('only an empty '.$action.' allows an optional question on the total for two',
-            $ask($late)===null&&str_contains($ask($late,$action)['draft']??'','примерный бюджет')
+        $monthOnly=$ask($late,$action)['draft']??'';
+        $exact=$ask(str_replace('в июне','12 июня',$late),$action)['draft']??'';
+        $from=$ask(str_replace('в июне','с 12 июня',$late),$action)['draft']??'';
+        preparedReplyCheck('empty '.$action.' distinguishes a departure month from a known date',
+            $ask($late)===null&&str_contains($monthOnly,'вылет')&&str_contains($monthOnly,'отеле')
+            &&str_contains($monthOnly,'сдвиг')&&substr_count($monthOnly,'?')===2
+            &&str_contains($from,'До какого числа')&&str_contains($from,'отеле')
+            &&!str_contains($monthOnly,'бюджет')&&str_contains($exact,'примерный бюджет')
+            &&str_contains($exact,'отеле')&&!str_contains($exact,'даты')
             &&$ask($late.', бюджет до 200000 рублей',$action)===null
             &&$ask($late.', бюджет обсуждать не будем',$action)===null
             &&$ask('Сколько стоит тур в Турцию из Москвы в июне на двоих на 7 ночей?',$action)===null);
@@ -298,8 +305,9 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     $unsafe=$family;
     $unsafe['messages'][4]['sender_type']='customer';
     preparedReplyCheck('the customer quoting a bot question does not establish a family answer',ManagerGhostQuickReply::proposal($unsafe,16)===null);
+    $cap=$ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 000 рублей на человека')['draft']??'';
     preparedReplyCheck('a stated per-person limit gives a total budget, never an invented fare',
-        str_contains($ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 000 рублей на человека')['draft']??'','180 000')
+        str_contains($cap,'180 000')&&str_contains($cap,'доплат')&&str_contains($cap,'сдвиг')&&str_contains($cap,'отеле')
         &&str_contains($ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 тыс рублей на человека')['draft']??'','180 000')
         &&$ask('Подберите тур в Египет из Уфы на двоих на 7 ночей в апреле, бюджет до 90 тыс на человека')===null);
     preparedReplyCheck('a limit for two already specifies the party',
@@ -390,7 +398,7 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
             &&match($test){
                 'timeout','late'=>$text==='Из какого города планируете вылет?',
                 'sol'=>$text===$full,
-                'deferred'=>str_contains($text??'','примерный бюджет'),
+                'deferred'=>str_contains($text??'','вылет')&&str_contains($text,'отеле'),
                 default=>$text===null,
             });
     }
@@ -468,11 +476,12 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
     $sample['as_of_message_id']=count($turns);
     $candidate=ManagerGhostQuickReply::candidate($sample,count($turns));
     $draft=$candidate['proposal']['draft']??'';
-    preparedReplyCheck('direct flights for a family keep the chosen country and ask only about an unknown total',
+    preparedReplyCheck('direct flights for a family preserve the route and ask about budget and hotel priorities',
         !empty($candidate['immediate'])&&$candidate['proposal']['next_action']==='clarify'
         &&$candidate['proposal']['evidence_message_ids']===[2,4,6,7]&&$candidate['proposal']['manager_promises']===[]
         &&str_contains($draft,'Таиланд')&&str_contains($draft,'прям')&&str_contains($draft,'трансфер')
-        &&str_contains($draft,'бюджет')&&str_contains($draft,'семь')&&substr_count($draft,'?')===1
+        &&str_contains($draft,'бюджет')&&str_contains($draft,'семь')&&substr_count($draft,'?')===2
+        &&str_contains($draft,'отеле')
         &&str_contains($draft,'примерн')&&!preg_match('/максим|предел|потолок/iu',$draft)
         &&!preg_match('/есть рейс|гарант|обеща|найду|брониру|цена|\\d/u',$draft));
 
