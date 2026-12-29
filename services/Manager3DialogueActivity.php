@@ -19,15 +19,9 @@ final class Manager3DialogueActivity
             if (!$prior || $prior['source']!=='baseline' || $prior['base_rub']!==$general['base_rub']
                 || array_diff_key($prior,$general+['aged'=>true]) || $item['excluded'] || !empty($item['receipt_failed'])
                 || !$item['latest_message_id'] || $item['channel']!==$item['last_channel']
-                || !in_array($item['channel'],['telegram','max'],true)
-                || ($item['inbound_id'] ?? null)!==$item['input_id']
-                || (!$item['input_id'] && (!$item['manager_tail'] || !array_key_exists('inbound_id',$item)))) continue;
-            // Do not undo a pending handoff or an invalid/mismatched turn.
-            if (array_key_exists($id,$inputs)) {
-                $hint=$inputs[$id]['evidence'] ?? null;
-                if (!is_array($inputs[$id]) || count($inputs[$id])!==1 || !$hint || !$item['input_id'] || !$item['input_at']
-                    || ($hint['id'] ?? null)!==(int)$item['input_id'] || ($hint['at'] ?? null)!==(int)$item['input_at']) continue;
-            }
+                || !in_array($item['channel'],['telegram','max'],true) || !array_key_exists('inbound_id',$item)
+                || (string)$item['inbound_id']!==(string)$item['input_id']) continue;
+            if (array_key_exists($id,$inputs) && !self::bind($item,$inputs[$id])) continue;
             $allowed[$id]=$item;
         }
         if (!$allowed) return [];
@@ -44,6 +38,33 @@ final class Manager3DialogueActivity
         } catch (PDOException $unavailable) {
             return [];
         }
+    }
+
+    /** A pending input must point to a real turn. An earlier evidence ID
+     * must be the nearest verified person behind navigation. Never carry
+     * details, previous forecasts, or a stale question into a new handoff. */
+    private static function bind(array &$item,?array $input): bool
+    {
+        if (!$input || !$item['input_id'] || isset($input['idea_preview']) || !empty($input['restricted'])
+            || !empty($input['support']) || ($input['next_action'] ?? null)==='no_contact'
+            || ($input['sol']['reason_code'] ?? null)==='support') return false;
+        $hint=$input['evidence'] ?? null;
+        unset($input['evidence']);
+        if ($hint!==null) {
+            if (!is_int($hint['id'] ?? null) || $hint['id']<1 || $hint['id']>(int)$item['input_id']
+                || !is_int($hint['at'] ?? null) || $hint['at']<1) return false;
+            $item['anchor']=['id'=>$hint['id'],'at'=>$hint['at']];
+        }
+        if (!$input) return $hint!==null;
+        if (!array_key_exists('input_at',$input) || $item['manager_tail']) return false;
+        $id=$input['input_id'] ?? $hint['id'] ?? null;
+        if (!is_int($id) || ($hint && ($id!==$hint['id'] || $input['input_at']!==$hint['at']))
+            || (isset($input['input_id']) && $id!==(int)$item['input_id'])
+            || (isset($input['form_dispatch']) && !isset($item['handoff_at']))) return false;
+        $item['anchor']=['id'=>$id,'at'=>$input['input_at']];
+        if (!isset($input['input_id']) && !isset($input['form_dispatch'])) $item['interrupted']=true;
+        $item['pending_activity']=true;
+        return true;
     }
 
     /** Recheck scope and current profile. A missing profile is native only
@@ -116,7 +137,7 @@ final class Manager3DialogueActivity
         return $scopes;
     }
 
-    /** At most six indexed rows per conversation. Keep invalid rows as
+    /** At most twelve indexed rows per conversation. Keep invalid rows as
      * barriers. Do not fetch text from native messages or any bare DATETIME. */
     private static function recent(PDO $pdo,array $scopes,bool $mysql): array
     {
@@ -124,15 +145,16 @@ final class Manager3DialogueActivity
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
         $sender=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
         $index=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
-        $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT 6) recent";
+        $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT 12) recent";
         $batch=implode(' UNION ALL ',array_fill(0,count($scopes),$slice));
         $open=Manager3ReadAccess::openPredicate($pdo);
-        $limit=count($scopes)*6;
+        $limit=count($scopes)*12;
+        $ordinary=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
         $q=$pdo->prepare("SELECT s.id,s.conversation_id AS cid,s.direction,s.sender_type,s.channel,
                 c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,c.channel AS platform_now,
-                TRIM(s.external_message_id)<>'' AS delivered,
+                TRIM(s.external_message_id)<>'' AS delivered,s.sender_id IS NULL AS automated,
                 s.sender_id=$sender AS owned, HEX(s.sender_id)=HEX(cc.external_user_id) AND TRIM(cc.external_user_id)<>'' AS peer,
-                TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' AS substantive,
+                TRIM(s.text)<>'' AND SUBSTR(TRIM(s.text),1,1)<>'/' AS substantive,NOT $ordinary AS restart,
                 CASE WHEN s.metadata_json IS NULL THEN '{}' WHEN LENGTH(s.metadata_json)<=8192 THEN s.metadata_json END AS meta,
                 x.source_status,x.platform,x.customer_key,x.conversation_id AS scope_id,x.journal_id,j.observed_at_unix,
                 CASE WHEN x.journal_id IS NOT NULL THEN $hash END AS digest,
@@ -192,49 +214,97 @@ final class Manager3DialogueActivity
             if ((string)$item[$key] !== (string)$rows[0][$key]) return null;
         }
         $last=$now;
-        $activity=null;
-        $sent=false;
+        $activity=$boundary=null;
+        $sent=$handoff=$contact=$navigation=$inbound=false;
         $turns=0;
         foreach ($rows as $offset=>$r) {
             $meta=json_decode($r['meta'] ?? '',true,32);
             $at=ConversationRecordClock::read($r['meta']);
+            $mid=(int)$r['id'];
+            $type=$meta['type'] ?? 'message';
+            $linked=$meta['linked_message'] ?? null;
             if (!is_array($meta) || (array_key_exists('_recorded_clock',$meta) && $at===null) || $at>$last
-                || ($meta['project_key'] ?? 'anytour')!=='anytour' || ($meta['type'] ?? 'message')!=='message'
+                || ($meta['project_key'] ?? 'anytour')!=='anytour'
                 || !empty($meta['is_deleted']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
-                || !empty($meta['is_bot']) || isset($meta['edited_at']) || !empty($meta['linked_message'])
-                || !empty($meta['forwarded']) || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
+                || isset($meta['edited_at']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
+                || !empty($meta['forward_origin']) || ($linked && ($linked['type'] ?? '')!=='reply')
                 || !self::verified($item,$r,$at)) break;
             $last=$at ?? $last;
             if ($r['sender_type']==='customer' && $r['direction']==='inbound') {
-                if (!$r['peer'] || !$r['delivered'] || !$r['substantive']
-                    || (!$turns && ((int)$r['id']!==(int)$item['input_id']
-                        || (string)$at!==(string)$item['input_at']))
-                    || ($item['profile_id']!==null && !isset($item['evidence']['message:journal:'.$r['journal_id']])
-                        && !($sent && $item['empty_observation']))) break;
-                if (!$sent && !$turns) $activity=$at;
+                if (!$r['peer'] || !$r['delivered'] || (!$inbound && ($mid!==(int)$item['input_id']
+                    || (string)$at!==(string)$item['input_at']))) break;
+                $inbound=true;
+                // MAX's callback may carry the bot flag of the *enclosing*
+                // message. Neither this nor a native restart proves interest.
+                // Pass a recorded control only to find a separately proved
+                // human turn. Its clock cannot restart the decay interval.
+                if (in_array($type,['callback','start','bot_started'],true) || ($type==='message' && $r['restart'])) {
+                    if ($turns || $linked || ($type!=='callback' && !empty($meta['is_bot']))
+                        || ($item['profile_id']===null && (!is_string($meta['source_key'] ?? null)
+                            || trim($meta['source_key'])===''))) break;
+                    $navigation=true;
+                    continue;
+                }
+                // Linked replies keep quoted bodies in metadata. Only the
+                // author's own nonempty message is considered. A native
+                // contact is an action, never a phone or a price feature.
+                if (!in_array($type,['message','contact'],true) || !empty($meta['is_bot']) || !$r['substantive']
+                    || ($item['profile_id']!==null && !$item['empty_observation']
+                        && !isset($item['evidence']['message:journal:'.$r['journal_id']]))) break;
+                if (!$turns) {
+                    if ((isset($item['anchor']) && ($item['anchor']['id']!==$mid || $item['anchor']['at']!==$at))
+                        || ($boundary!==null && $boundary!==$mid)) return null;
+                    if (!$sent) $activity=$at;
+                    $contact=$type==='contact';
+                }
                 ++$turns;
-            } elseif ($r['sender_type']==='manager' && $r['direction']==='outbound') {
-                if (!$r['owned'] || !$r['delivered'] || $item['status']!=='manager') break;
-                if ($offset===0) {
-                    $boundary=$meta['_manager_reply_boundary'] ?? null;
-                    // The recorder's explicit unbound marker can only
-                    // describe a one-sided send with no inbound at all.
-                    $unbound=!$item['input_id'] && $boundary===['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
-                    if (array_key_exists('_manager_reply_boundary',$meta) && !$unbound
-                        && (($boundary['version'] ?? null)!==1 || ($boundary['customer_message_id'] ?? null)!==(int)$item['input_id'])) break;
+                if ($turns>=5) break;
+                continue;
+            }
+            if ($r['direction']!=='outbound' || $type!=='message' || !empty($meta['is_bot']) || $linked) break;
+            if ($r['sender_type']==='manager') {
+                if (!$r['owned'] || $item['status']!=='manager') break;
+                // An old mirror without an external receipt is never an
+                // answer. Only an independently confirmed customer message
+                // can still establish participation in an undated archive.
+                if (!$r['delivered']) {
+                    if ($at!==null || $item['input_at']!==null || !$item['input_id'] || $inbound) break;
+                    continue;
+                }
+                if (!$sent && !$inbound) {
+                    if (isset($item['pending_activity'])) break;
+                    if (array_key_exists('_manager_reply_boundary',$meta)) {
+                        $proof=$meta['_manager_reply_boundary'];
+                        $unbound=!$item['input_id'] && $proof===['version'=>0,'customer_message_id'=>0,'request_event_id'=>0];
+                        if (!$unbound && (($proof['version'] ?? null)!==1 || !is_int($proof['customer_message_id'] ?? null)
+                            || $proof['customer_message_id']<0 || $proof['customer_message_id']>(int)$item['input_id'])) break;
+                        $boundary=$proof['customer_message_id'];
+                    }
                     $sent=true;
                     $activity=$at;
                 }
-            } elseif (!in_array($r['sender_type'],['system','ai'],true) || $r['direction']!=='outbound') break;
+                continue;
+            }
+            if (!in_array($r['sender_type'],['system','ai'],true) || !$r['automated']) break;
+            if ($offset===0 && $r['sender_type']==='ai' && isset($item['pending_activity'])) {
+                $target=ManagerGhostHandoff::target($r['meta'],$mid);
+                if (isset($meta['ghost_bot_reply_for']) || (array_key_exists('ghost_handoff_ack_for',$meta)
+                    && $target!==$item['anchor']['id'])) break;
+                $handoff=$target!==null || (isset($item['handoff_at']) && $item['handoff_at']===$at);
+                if (!$handoff && !isset($item['interrupted'])) break;
+            }
         }
-        if (!$turns && (!$sent || $item['input_id'])) return null;
+        if (!$turns && (!$sent || isset($item['anchor']) || ($item['input_id'] && !($navigation && $boundary===0)))) return null;
         // Conservative ranking priors, not measured conversion rates. A
         // one-sided send carries less weight than a two-way exchange. Missing
         // clocks have a separate low weight. Real clocks use the existing
         // five-day half-life, then continue decreasing beyond the active
         // window without reviving the earlier request or rounding p to zero.
         $factor=$sent ? ($turns ? 0.30 : 0.10) : 0.20;
-        $factor*=1+min(5,$turns)*0.07;
+        if ($navigation) $factor*=0.65;
+        if ($contact) $factor*=0.70;
+        if ($handoff) $factor*=0.90;
+        $factor*=1+$turns*0.07;
         $recency=0.10;
         if ($activity!==null) {
             $age=$now-$activity;

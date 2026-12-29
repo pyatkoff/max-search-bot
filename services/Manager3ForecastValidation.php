@@ -101,11 +101,264 @@ final class Manager3ForecastValidation
         return $out;
     }
 
-    private static function crmRows(PDO $pdo): PDOStatement
+    /**
+     * Dialogue-only trial. No inferred trip identity, training, amounts or small-group scores.
+     * Each dated result enters two independent checks: frozen V3 and today's opening-turn rule.
+     */
+    public static function dialogue(PDO $pdo,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $now<1) throw new LogicException('cli_only');
+        $start=microtime(true);
+        $out=[];
+        foreach (['closed','dated','v3','v3_strong','replay','replay_strong',
+            'v3_missing','v3_invalid','v3_late','v3_expired',
+            'replay_no_input','replay_clock','replay_late','replay_unverified'] as $name) {
+            $out['dialogue_'.$name]=0;
+            $out['dialogue_'.$name.'_sales']=0;
+        }
+        $count=static function(string $name,bool $sold)use(&$out):void{
+            ++$out['dialogue_'.$name];
+            $out['dialogue_'.$name.'_sales']+=(int)$sold;
+        };
+        $sample=self::closedSql($pdo);
+        $rows=self::dialogueRows($pdo,$sample);
+        $ids=$dated=[];
+        foreach ($rows as $r) {
+            $sold=$r['lead_outcome']==='won';
+            $count('closed',$sold);
+            $window=self::resultWindow($r,$now);
+            if (!$window) continue;
+            $count('dated',$sold);
+            $dated[]=[$r,$sold,$window];
+            foreach (['anchor_id','first_id','second_id','third_id'] as $key) if ($r[$key]) $ids[(int)$r[$key]]=true;
+        }
+        if (microtime(true)-$start>1.5 || count($rows)>100) throw new RuntimeException('validation_limit');
+        $messages=$ids ? self::openingMessages($pdo,$sample,array_keys($ids)) : [];
+        foreach ($dated as [$r,$sold,[$before,$through]]) {
+            $turns=$messages[$r['id']] ?? [];
+            foreach ($turns as $id=>$m) {
+                if ($m['latest']!==$r['latest'] || $m['channel']!==$r['channel'] || $m['customer_id']!==$r['customer_id']
+                    || $m['customer_channel_id']!==$r['customer_channel_id'] || $m['external_chat_id']!==$r['external_chat_id']
+                    || $m['lead_outcome_updated_at']!==$r['lead_outcome_updated_at']) unset($turns[$id]);
+            }
+            $anchor=$turns[$r['anchor_id']] ?? null;
+            if (!$r['forecast_id']) {
+                $count('v3_missing',$sold);
+            } elseif ((int)$r['observed_at_unix']>=$before) {
+                $count('v3_late',$sold);
+            } else {
+                try {
+                    $v=$anchor ? self::firstValue($r+$anchor) : null;
+                } catch (JsonException) {
+                    $v=null;
+                }
+                if (!$v) $count('v3_invalid',$sold);
+                elseif (($at=strtotime($v['frozen_at']))>=$before) $count('v3_late',$sold);
+                elseif ($at+30*86400<$through) $count('v3_expired',$sold);
+                else {
+                    $count('v3',$sold);
+                    // The model's prior for discussion of a particular offer.
+                    if ($v['estimated_probability']>=0.166667) $count('v3_strong',$sold);
+                }
+            }
+            $signal=self::openingSignal($r,$turns,$before);
+            if (is_bool($signal)) {
+                $count('replay',$sold);
+                if ($signal) $count('replay_strong',$sold);
+            } else $count('replay_'.$signal,$sold);
+        }
+        if (microtime(true)-$start>2) throw new RuntimeException('validation_limit');
+        return $out;
+    }
+
+    /** One immutable first live estimate per subject. Never pick the best or the most recent version. */
+    private static function dialogueRows(PDO $pdo,string $sample): array
+    {
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $index=$mysql ? ' FORCE INDEX (ix_profile_scope_time)' : '';
+        $scalar=static function(string $alias,string $path)use($mysql):string{
+            $get="JSON_EXTRACT(CASE WHEN LENGTH($alias.profile_json)<=131072 AND JSON_VALID($alias.profile_json)
+                THEN $alias.profile_json ELSE '{}' END,'$.$path')";
+            return $mysql ? "JSON_UNQUOTE($get)" : $get;
+        };
+        $version=$scalar('q','deal_value_prediction.version');
+        $status=$scalar('q','semantic_prediction.status');
+        $access=$scalar('f','access_status');
+        $anchor=$scalar('f','semantic_prediction.current_request_anchor');
+        $human=ManagerReplyQueueService::humanSql('h',$mysql).' AND '.Manager3TurnSignals::notRestartSql('h');
+        $turn="SELECT h.id FROM messages h WHERE h.conversation_id=c.id AND $human
+            AND (r.id IS NULL OR h.id<r.id) ORDER BY h.id LIMIT 1";
+        $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1000) */ a.latest,c.id,c.customer_id,c.customer_channel_id,
+                c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
+                c.lead_close_reason,c.lead_outcome_note,c.lead_outcome_updated_at,c.lead_outcome_manager_id,
+                e.id event_id,CASE WHEN LENGTH(e.payload_json)<=4096 AND e.actor_type='manager'
+                    AND HEX(e.actor_id)=HEX(CAST(c.lead_outcome_manager_id AS CHAR)) THEN e.payload_json END receipt,
+                EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id
+                    AND t.event_type=e.event_type AND t.id<>e.id) repeated_event,
+                b.id binding_id,b.outcome_sha256,CASE WHEN LENGTH(b.scope_json)<=2048 THEN b.scope_json END scope_json,
+                EXISTS (SELECT 1 FROM lead_outcome_trip_bindings t WHERE t.conversation_id=c.id AND t.id<>b.id) repeated_binding,
+                f.id forecast_id,f.journal_cursor,f.observed_at_unix,
+                CASE WHEN HEX($access)=HEX('allowed') THEN f.profile_json END packet,
+                j.source_id anchor_id,($turn) first_id,($turn OFFSET 1) second_id,($turn OFFSET 2) third_id,
+                r.id reply_id,r.channel reply_channel,SUBSTR(r.metadata_json,1,16385) reply_meta
+            FROM ($sample) a JOIN conversations c ON c.id=a.id
+            LEFT JOIN conversation_events e ON e.id=(SELECT t.id FROM conversation_events t WHERE t.conversation_id=c.id
+                AND t.event_type='sales_pipeline_outcome_observed' ORDER BY t.id LIMIT 1)
+            LEFT JOIN lead_outcome_trip_bindings b ON b.id=(SELECT t.id FROM lead_outcome_trip_bindings t
+                WHERE t.conversation_id=c.id ORDER BY t.id LIMIT 1)
+            LEFT JOIN messages r ON r.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id
+                AND m.direction='outbound' AND m.sender_type='manager' ORDER BY m.id LIMIT 1)
+            LEFT JOIN modeled_conversion_profile_versions v ON v.id=a.latest
+            LEFT JOIN modeled_conversion_profile_versions f ON f.id=(SELECT q.id FROM modeled_conversion_profile_versions q$index
+                WHERE q.project_key=v.project_key AND q.platform=v.platform AND q.customer_key=v.customer_key
+                    AND q.conversation_id=v.conversation_id AND q.assessment_kind='live'
+                    AND $version=? AND $status='predicted' ORDER BY q.id LIMIT 1)
+            LEFT JOIN modeled_conversion_stream_versions j ON j.project_key='anytour' AND j.source_kind='message'
+                AND j.id=CAST(SUBSTR($anchor,9) AS UNSIGNED) AND j.version_no=1");
+        $q->execute([ModeledConversionDealValue::VERSION]);
+        return $q->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /** Up to four exact inputs per permitted dialogue. No text from managers, other customers or denied sources. */
+    private static function openingMessages(PDO $pdo,string $sample,array $ids): array
+    {
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        if (!$mysql) new ModeledConversionStream($pdo);
+        $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
+        $marks=implode(',',array_fill(0,count($ids),'?'));
+        $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(500) */ a.latest,c.id,c.customer_id,c.customer_channel_id,c.channel,
+                c.external_chat_id,c.lead_outcome_updated_at,
+                s.id input_id,s.created_at,SUBSTR(s.text,1,257) input_text,SUBSTR(s.metadata_json,1,16385) input_meta,
+                $hash input_hash,j.id journal_id,j.observed_at_unix journal_at,
+                CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END snapshot
+            FROM ($sample) a JOIN conversations c ON c.id=a.id
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id
+            JOIN messages s ON s.conversation_id=c.id AND s.channel=c.channel AND s.direction='inbound' AND s.sender_type='customer'
+                AND HEX(s.sender_id)=HEX(cc.external_user_id) AND TRIM(s.external_message_id)<>''
+            LEFT JOIN modeled_conversion_profile_versions v ON v.id=a.latest
+            LEFT JOIN modeled_conversion_profile_sources x ON x.project_key='anytour' AND x.source_kind='message' AND x.source_id=s.id
+            LEFT JOIN modeled_conversion_stream_versions j ON j.id=x.journal_id AND j.project_key=x.project_key
+                AND j.source_kind=x.source_kind AND j.source_id=s.id AND j.version_no=1
+            WHERE s.id IN ($marks) AND NOT EXISTS (SELECT 1 FROM modeled_conversion_stream_versions n
+                WHERE n.project_key='anytour' AND n.source_kind='message' AND n.source_id=s.id
+                    AND (x.source_id IS NULL OR n.version_no>1))
+                AND (x.source_id IS NULL OR (x.source_status='present' AND x.platform=v.platform AND x.customer_key=v.customer_key
+                    AND x.conversation_id=v.conversation_id AND j.id<=v.journal_cursor))");
+        $q->execute($ids);
+        $messages=[];
+        while ($m=$q->fetch(PDO::FETCH_ASSOC)) {
+            if ($m['journal_id']) {
+                $j=json_decode($m['snapshot'] ?? '',true,16);
+                if (!is_array($j) || ($j['payload_sha256'] ?? null)!==$m['input_hash']
+                    || ($j['platform'] ?? null)!==$m['channel'] || ($j['project_key'] ?? null)!=='anytour'
+                    || ($j['source_kind'] ?? null)!=='message' || ($j['source_status'] ?? null)!=='present'
+                    || ($j['payload_status'] ?? null)!=='copied') continue;
+                foreach (['customer_key'=>'customer_id','conversation_id'=>'id','source_id'=>'input_id'] as $name=>$key) {
+                    $value=$j[$name] ?? null;
+                    if ((!is_string($value) && !is_int($value)) || (string)$value!==(string)$m[$key]) continue 2;
+                }
+            }
+            $messages[$m['id']][$m['input_id']]=$m;
+        }
+        return $messages;
+    }
+
+    /** A bare database DATETIME has no zone. Use an envelope covering every UTC offset,
+     * never assign a particular instant to this wall time. Malformed clocks have no fallback. */
+    private static function wallBounds(?string $value): ?array
+    {
+        if (!$value || !preg_match('/\A20\d\d-\d\d-\d\d \d\d:\d\d:\d\d\z/D',$value)) return null;
+        $wall=strtotime($value.' UTC');
+        if (!$wall || gmdate('Y-m-d H:i:s',$wall)!==$value) return null;
+        return [$wall-14*3600,$wall+14*3600];
+    }
+
+    /** Earliest possible Moscow midnight and latest possible resolution. Date-only wins must
+     * fit entirely within a forecast horizon. A conflicting, repeated or undated result is unknown. */
+    private static function resultWindow(array $r,int $now): ?array
+    {
+        if (!$r['lead_outcome_manager_id'] || $r['repeated_event'] || $r['repeated_binding']) return null;
+        if ($r['binding_id'] && (!$r['scope_json']
+            || !hash_equals(Manager3ForecastObservations::scopeHash($r),hash('sha256',$r['scope_json']))
+            || SalesOutcomeTripBinding::hash(SalesOutcomeTripBinding::outcome($r))!==$r['outcome_sha256'])) return null;
+        $zone=new DateTimeZone('Europe/Moscow');
+        $midnight=static fn(int $at)=>(new DateTimeImmutable('@'.$at))->setTimezone($zone)->setTime(0,0)->getTimestamp();
+        $bounds=self::wallBounds($r['lead_outcome_updated_at']);
+        if ($r['event_id']) {
+            $at=ConversationRecordClock::read($r['receipt']);
+            if (!$at || !self::confirmedResult($r,$at,$now)) return null;
+            $bounds=[$at,$at];
+        }
+        if ($r['lead_outcome']==='won') {
+            $date=$r['lead_sale_date'];
+            if (!is_string($date) || !preg_match('/\A20\d\d-\d\d-\d\d\z/D',$date) || $r['lead_close_reason']!==null) return null;
+            $sale=DateTimeImmutable::createFromFormat('!Y-m-d',$date,$zone);
+            if (!$sale || $sale->format('Y-m-d')!==$date || $sale->getTimestamp()>min($now,$bounds[1] ?? $now)) return null;
+            return [$sale->getTimestamp(),$sale->modify('+1 day')->getTimestamp()-1];
+        }
+        if (!$bounds || $bounds[1]>$now || $r['lead_sale_date']!==null || $r['lead_sale_amount']!==null
+            || !preg_match('/\A[a-z0-9_-]{1,64}\z/D',(string)$r['lead_close_reason'])) return null;
+        return [$midnight($bounds[0]),$bounds[1]];
+    }
+
+    /** Current interest rule on up to three first human texts before the first manager reply.
+     * Native order is authoritative on legacy replies. Do not feed date guesses to trip parsing. */
+    private static function openingSignal(array $r,array $turns,int $before): bool|string
+    {
+        if (!$r['first_id']) return 'no_input';
+        $reply=ConversationRecordClock::read($r['reply_meta']);
+        $meta=json_decode($r['reply_meta'] ?? '{}',true,32);
+        if ($r['reply_id'] && ($r['reply_channel']!==$r['channel'] || !is_array($meta)
+            || (isset($meta['_recorded_clock']) && !$reply))) return 'unverified';
+        $boundary=$meta[ManagerReplyQueueService::SEND_BOUNDARY] ?? null;
+        $known=$strong=false;
+        foreach (['first_id','second_id','third_id'] as $key) {
+            $id=$r[$key];
+            if (!$id) break;
+            if ($boundary!==null && (($boundary['version'] ?? null)!==1 || !is_int($boundary['customer_message_id'] ?? null)
+                || $id>$boundary['customer_message_id'])) break;
+            $m=$turns[$id] ?? null;
+            if (!$m) return 'unverified';
+            $data=json_decode($m['input_meta'] ?? '',true,32);
+            if (!is_array($data)) return 'unverified';
+            $clock=ConversationRecordClock::read($m['input_meta']);
+            $upper=$clock ?? self::wallBounds($m['created_at'])[1] ?? null;
+            if (!$upper || (!$clock && array_key_exists('_recorded_clock',$data))) return 'clock';
+            if ($upper>=$before || ($clock && $reply && $clock>=$reply)) return $known ? $strong : 'late';
+            $text=trim((string)$m['input_text']);
+            if ($text==='' || mb_strlen((string)$m['input_text'],'UTF-8')>256
+                || ($data['type'] ?? 'message')!=='message' || isset($data['edited_at'])) return 'unverified';
+            foreach (['attachments','linked_message','is_bot','is_deleted','is_spam','forwarded','is_forwarded','forward_origin'] as $flag) {
+                if (!empty($data[$flag])) return 'unverified';
+            }
+            $interest=Manager3IdeaInterest::classify($text,$data);
+            $known=true;
+            if (in_array($interest,['booking','request','offer'],true)) $strong=true;
+            if (in_array($interest,['decline','pause'],true)) $strong=false;
+        }
+        return $known ? $strong : 'no_input';
+    }
+
+    private static function closedSql(PDO $pdo): string
     {
         [$join,$access]=Manager3ForecastObservations::accessSql($pdo);
         if (!$join) throw new RuntimeException('journal_unavailable');
         $owner=InternalOwnerDialogueScope::conversationSql('c');
+        return "SELECT c.id,v.id latest,COUNT(*) OVER () total,SUM(c.lead_outcome='won') OVER () total_sales
+                FROM conversations c
+                JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                    AND HEX(cc.project_key)=HEX(c.project_key) AND HEX(cc.channel)=HEX(c.channel)
+                    AND HEX(cc.external_chat_id)=HEX(c.external_chat_id) AND cc.external_chat_id<>'' AND cc.external_user_id<>''
+                $join
+                WHERE c.project_key='anytour' AND c.channel IN ('max','telegram') AND c.lead_outcome IN ('won','lost')
+                    AND HEX(c.project_key)=HEX('anytour') AND HEX(c.channel) IN (HEX('max'),HEX('telegram'))
+                    AND HEX(c.lead_outcome) IN (HEX('won'),HEX('lost')) AND c.customer_id>0 AND c.is_test=0 AND NOT $owner $access
+                ORDER BY c.lead_outcome_updated_at DESC,c.id DESC LIMIT 100";
+    }
+
+    private static function crmRows(PDO $pdo): PDOStatement
+    {
+        $sample=self::closedSql($pdo);
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         if (!$mysql) new ModeledConversionStream($pdo);
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
@@ -124,16 +377,7 @@ final class Manager3ForecastValidation
                 j.id journal_id,j.observed_at_unix journal_at,CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END snapshot,
                 f.journal_cursor,f.observed_at_unix,
                 CASE WHEN f.assessment_kind='live' AND HEX($status)=HEX('allowed') THEN f.profile_json END packet
-            FROM (SELECT c.id,v.id latest,COUNT(*) OVER () total,SUM(c.lead_outcome='won') OVER () total_sales
-                FROM conversations c
-                JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
-                    AND HEX(cc.project_key)=HEX(c.project_key) AND HEX(cc.channel)=HEX(c.channel)
-                    AND HEX(cc.external_chat_id)=HEX(c.external_chat_id) AND cc.external_chat_id<>'' AND cc.external_user_id<>''
-                $join
-                WHERE c.project_key='anytour' AND c.channel IN ('max','telegram') AND c.lead_outcome IN ('won','lost')
-                    AND HEX(c.project_key)=HEX('anytour') AND HEX(c.channel) IN (HEX('max'),HEX('telegram'))
-                    AND HEX(c.lead_outcome) IN (HEX('won'),HEX('lost')) AND c.customer_id>0 AND c.is_test=0 AND NOT $owner $access
-                ORDER BY c.lead_outcome_updated_at DESC,c.id DESC LIMIT 100) a
+            FROM ($sample) a
             JOIN conversations c ON c.id=a.id
             LEFT JOIN modeled_conversion_profile_versions v ON v.id=a.latest
             LEFT JOIN lead_outcome_trip_bindings b ON b.conversation_id=c.id AND b.trip_id IS NOT NULL

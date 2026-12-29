@@ -1073,4 +1073,63 @@ $pdo->exec("INSERT INTO conversation_events VALUES(3,10,'manager_reply_queue','m
     '{\"current\":{\"through_message_id\":100,\"through_request_event_id\":1}}',NULL)");
 valueCheck(!$queued(),'an explicit manual resolution still ends the pending turn');
 $pdo->exec('ROLLBACK TO source_form; RELEASE source_form');
+// A lifecycle event can clear the semantic context while the observation
+// still contains every customer message. Exercise both real MAX queue proofs.
+foreach ([true,false] as $token) {
+    $pdo->exec('SAVEPOINT observed_family');
+    $familyTail=$journalAnswers($sequence);
+    $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
+        ALTER TABLE messages ADD COLUMN created_at TEXT;
+        CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,
+            actor_type TEXT,payload_json TEXT,created_at TEXT);
+        INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',101,'max','10','10',88,'present');
+        UPDATE conversations SET channel='max',status='waiting_manager',manager_id=NULL WHERE id=10;
+        UPDATE messages SET channel='max' WHERE conversation_id=10;
+        UPDATE modeled_conversion_profile_sources SET platform='max' WHERE conversation_id=10;
+        UPDATE modeled_conversion_stream_versions SET snapshot_json=json_set(snapshot_json,'$.platform','max')
+            WHERE source_id BETWEEN 85 AND 100");
+    $pdo->prepare("INSERT INTO conversation_events VALUES(1,10,'waiting_manager','customer',?,NULL)")
+        ->execute([json_encode(ConversationRecordClock::stamp(['source'=>'manager_dispatch','trip_after_message_id'=>100],$at+1))]);
+    $receipt=ManagerRequestService::outsideHoursMessageText();
+    $proof=json_encode($token ? $ack : array_diff_key($ack,['ghost_handoff_ack_for'=>true]));
+    $pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','ai',?,'max',?,NULL,NULL)")->execute([$receipt,$proof]);
+    $subject=['project_key'=>'anytour','platform'=>'max','customer_key'=>'10','conversation_id'=>'10'];
+    $copy=$subject+['source_kind'=>'message','source_id'=>'101','source_status'=>'present','payload_status'=>'copied',
+        'source_created_at_unix'=>$at+2,'payload_sha256'=>hash('sha256',json_encode(['outbound','ai',$receipt,$proof],
+            JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES))];
+    $pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour','message',101,1,?,?)")
+        ->execute([$at+3,json_encode($copy)]);
+    $evidence=[];
+    foreach (range(86,100,2) as $answerId) {
+        $evidence[]=['kind'=>'customer_message','id'=>'message:journal:'.($answerId-70),'subject'=>$subject];
+    }
+    $observed=['access_status'=>'allowed','subject'=>$subject,'profile'=>['prediction_at'=>$freeze,
+        'observation_input'=>['subject'=>$subject,'prediction_at'=>$freeze,'evidence'=>$evidence]]];
+    $observed['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$freeze,$freeze,$freeze,
+        '100','100',null,true))->finish([]);
+    $observed['deal_value_prediction']=ModeledConversionDealValue::freeze($observed,['rows'=>[]]);
+    $pdo->prepare("UPDATE modeled_conversion_profile_versions SET platform='max',profile_json=? WHERE id=10")
+        ->execute([json_encode($observed)]);
+    $familyPage=[array_replace($waiting[0],['channel'=>'max'])];
+    $familyForecast=static function()use($pdo,$familyPage,$work,$familyTail,$forecast,$now):array {
+        $workItems=[10=>$work+['evidence'=>$familyTail]];
+        $signals=Manager3IdeaSignals::actionable($pdo,8,$familyPage,'admin',$workItems);
+        return $forecast($familyPage,$signals,$now+60)[10] ?? [];
+    };
+    $value=$familyForecast();
+    valueCheck(!empty($value['confirmed_request']) && $value['days']===17 && $value['value_rub']>$neutral['value_rub']
+        && $value['source']==='baseline' && $value['base_rub']===10000 && !isset($value['priced']) && !isset($value['fit']),
+        'a journalled family retains the exact departure after a semantic barrier '.($token?'with Ghost':'with queue proof'));
+    foreach (["UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[4]')",
+        "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101",
+        "UPDATE modeled_conversion_stream_versions SET observed_at_unix=$now+1 WHERE source_id=101",
+        "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=101",
+        "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=96",
+        "UPDATE messages SET text='другой город' WHERE id=88"] as $change) {
+        $pdo->exec("SAVEPOINT broken_family; $change");
+        valueCheck(!isset($familyForecast()['confirmed_request']),'an unverified answer or handoff cannot confirm family timing');
+        $pdo->exec('ROLLBACK TO broken_family; RELEASE broken_family');
+    }
+    $pdo->exec('ROLLBACK TO observed_family; RELEASE observed_family');
+}
 echo "PASS Manager3 private idea value\n";
