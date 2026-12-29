@@ -203,7 +203,7 @@ try {
 }
 $pages->rollBack();
 
-// The background collector has no manager identity or reminder package.
+// The background collector has no manager identity.
 // Preserve the same request comparison after a customer asks about the offer.
 $fit=dialogueObservationFixture($now);
 $fit->exec($shadow.";
@@ -223,6 +223,20 @@ $fit->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,cha
     ->execute(["✈️ из Казани → Египет, Хургада\n📅 $date на 🌙 7+1 ночей\n🌴 Palm Beach 4*\n🛌 Standard, 2 взрослых\n🍽 AI\n🔥 210 000 RUB",
         json_encode(ConversationRecordClock::stamp(['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>12,
             'request_event_id'=>0]],$now+120))]);
+$fit->exec("CREATE TABLE manager_send_attempts(conversation_id INTEGER,state TEXT,updated_at TEXT,result_json TEXT);
+    DELETE FROM messages WHERE id IN (10,11)");
+$rows=$fit->query('SELECT c.*,13 AS latest_message_id FROM conversations c WHERE c.id=1')->fetchAll(PDO::FETCH_ASSOC);
+$contact=Manager3IdeaOutreach::read($fit,1,$rows,$now+240,0,true)[1];
+$packages=[1=>['id'=>13,'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],'options'=>$contact['options'],
+    'estimate_only'=>!empty($contact['estimate_only'])]];
+$work=Manager3IdeaObligations::read($fit,1,'admin',$rows,$now+240);
+$signals=Manager3IdeaSignals::actionable($fit,1,$rows,'admin',$work);
+$feed=Manager3IdeaValue::forecasts($fit,$rows,$signals,$now+240,$settled,$packages)[1];
+dialogueObservationCheck($feed['base_rub']===14700 && Manager3DialogueObservations::capture($fit,$now+240)===1
+    && $fit->query('SELECT base_rub,value_rub FROM manager3_dialogue_observations WHERE after_offer=1')
+        ->fetch(PDO::FETCH_NUM)===[$feed['base_rub'],$feed['value_rub']],
+    'confirmed package price in a private observation agrees with the feed even without a stated budget');
+$fit->exec('DELETE FROM manager3_dialogue_observations WHERE after_offer=1');
 $fit->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,channel,sender_id,external_message_id,text,metadata_json)
     VALUES(14,1,'inbound','customer','max','tourist','synthetic-14','Какая предоплата?',?)")
     ->execute([json_encode(ConversationRecordClock::stamp([],$now+180))]);

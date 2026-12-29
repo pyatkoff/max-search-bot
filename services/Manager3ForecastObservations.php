@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Manager3IdeaSignals.php';
 require_once __DIR__.'/Manager3IdeaValue.php';
+require_once __DIR__.'/Manager3IdeaReminders.php';
 require_once __DIR__.'/ManagerRequestProfileService.php';
 require_once __DIR__.'/SalesOutcomeTripBinding.php';
 
@@ -55,6 +56,15 @@ final class Manager3ForecastObservations
         return $counts;
     }
 
+    /** Score the admitted batch with the same package evidence as the feed. */
+    public static function inputs(PDO $pdo,array $rows,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction()) throw new LogicException('cli_only');
+        $work=Manager3IdeaObligations::forForecast($pdo,$rows);
+        $signals=Manager3IdeaSignals::actionable($pdo,null,$rows,'admin',$work);
+        return [$signals,Manager3IdeaReminders::forecastPackages($pdo,$rows,$work,$now)];
+    }
+
     public static function capture(PDO $pdo, int $now): int
     {
         return self::scan($pdo,$now,false);
@@ -81,8 +91,8 @@ final class Manager3ForecastObservations
             $visited=true;
             $cursor = (int)array_key_last($rows);
             if ($single && count($rows)===self::PAGE) $next=$cursor;
-            $signals = Manager3IdeaSignals::forForecast($pdo,array_values($rows));
-            $forecasts = Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now);
+            [$signals,$packages] = self::inputs($pdo,array_values($rows),$now);
+            $forecasts = Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages);
             if (!$forecasts) continue;
 
             // Profiles and sales outcomes use the same conversation lock. Only
@@ -90,7 +100,7 @@ final class Manager3ForecastObservations
             if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql') $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             $pdo->beginTransaction();
             try {
-                $fresh = self::page($pdo,0,$now,$policy,array_keys($forecasts));
+                $fresh = self::page($pdo,0,$now,$policy,array_keys($forecasts),$single);
                 $insert = $pdo->prepare('INSERT INTO manager3_forecast_observations
                     (conversation_id,trip_id,customer_id,customer_channel_id,channel,scope_sha256,
                      profile_version,profile_sha256,source,probability_ppm,base_rub,value_rub,observed_unix,horizon_unix)
@@ -158,7 +168,7 @@ final class Manager3ForecastObservations
         return [$join,$access,$version];
     }
 
-    private static function page(PDO $pdo, int $cursor, int $now, array $policy, array $lock=[]): array
+    private static function page(PDO $pdo, int $cursor, int $now, array $policy, array $lock=[],bool $skipBusy=false): array
     {
         [$join,$access,$version] = $policy;
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
@@ -188,7 +198,7 @@ final class Manager3ForecastObservations
                 AND NOT EXISTS (SELECT 1 FROM lead_outcome_trip_bindings h WHERE h.conversation_id=c.id)
                 AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')
                 $access
-            ORDER BY c.id LIMIT ".self::PAGE.($lock && $mysql ? ' FOR UPDATE' : '');
+            ORDER BY c.id LIMIT ".self::PAGE.($lock && $mysql ? ($skipBusy ? ' FOR UPDATE SKIP LOCKED' : ' FOR UPDATE') : '');
         $q = $pdo->prepare($sql);
         $q->execute([...($lock ?: [$cursor]),gmdate('Y-m-d H:i:s',$now)]);
         return array_column($q->fetchAll(PDO::FETCH_ASSOC),null,'id');

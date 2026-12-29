@@ -99,6 +99,7 @@ foreach ([
     $changed->exec($sol.';'.$shadow.';'.$change);
     observationCheck(Manager3ForecastObservations::capture($changed,time())===0, 'forbidden observation: '.$change);
 }
+(new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$pdo);
 $pdo->exec('DELETE FROM manager3_forecast_observations;'.$shadow);
 observationCheck($capture()===1 && $all()[0]['source']==='sol', 'other analytical rows do not prevent valid capture');
 $pdo->exec('DELETE FROM conversations WHERE id=1');

@@ -41,6 +41,25 @@ final class Manager3IdeaOutreach
             if (in_array($row['channel'],['max','telegram'],true) && $row['customer_channel_id']
                 && $row['latest_message_id']) $allowed[$row['id']]=$row;
         }
+        return self::offers($pdo,$actor,$allowed,$now,$forecast);
+    }
+
+    /** The private CLI cohort already checked access. No actor, draft or contact action. */
+    public static function forecastOffers(PDO $pdo,array $rows,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
+            || ProjectConfig::projectId()!=='anytour') throw new LogicException('invalid_audit_context');
+        $allowed=[];
+        foreach ($rows as $row) {
+            if ($row['project_key']==='anytour' && in_array($row['channel'],['max','telegram'],true)
+                && $row['customer_channel_id'] && $row['latest_message_id'] && (int)$row['manager_id']>0
+                && $row['status']==='manager') $allowed[$row['id']]=$row;
+        }
+        return self::offers($pdo,0,$allowed,$now,true);
+    }
+
+    private static function offers(PDO $pdo,int $actor,array $allowed,int $now,bool $forecast): array
+    {
         $offers=[];
         foreach (self::collect($pdo,$actor,$allowed,$now,$forecast ? 0 : 86400,true,$forecast) as $id=>$item) {
             if (($forecast && isset($item['checkout'])) || (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))

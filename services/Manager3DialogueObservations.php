@@ -115,9 +115,9 @@ final class Manager3DialogueObservations
         if (!$ids || hrtime(true)>$deadline) return 0;
         $rows=self::page($pdo,$ids,$policy,$now);
         if (!$rows || hrtime(true)>$deadline) return 0;
-        $signals=Manager3IdeaSignals::forForecast($pdo,array_values($rows));
+        [$signals,$packages]=Manager3ForecastObservations::inputs($pdo,array_values($rows),$now);
         if (hrtime(true)>$deadline) return 0;
-        $values=Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled);
+        $values=Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages);
         $writes=[];
         foreach ($values as $id=>$v) {
             $r=$rows[$id];
