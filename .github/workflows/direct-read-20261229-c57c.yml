@@ -1,4 +1,4 @@
-name: Reconcile Direct campaigns with historical reporting and changes
+name: Compare campaign counts and group reporting by advertiser
 on:
   push:
     branches: [audit/direct-read-20261229-c57c]
@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   read:
-    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '035b553339291ea0b1c2097f8eae73db15561564' && github.run_attempt == '1'
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.event.before == '1dce968fe96164f224afed76d9b223d6b9003417' && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -38,8 +38,8 @@ jobs:
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
           SSH_PORT: ${{ vars.STANDBY_DEPLOY_PORT }}
-          READER_SHA256: 'df5c5a80d922cfb596d4c9cafd4071cdf34cce22f0d0b913f933b3c27af54a5c'
-          OWNER_PUBLIC: '9b1253d5ea062621c54d422a276cdb0442aadb1dd6bbc2afbaf605b622d41328'
+          READER_SHA256: '2d25de0ee68b42b5baa73588f41a26dc391f1fd73f33cf373d4c5fc88f4aafd4'
+          OWNER_PUBLIC: '239765ab049be11a5f473962bacbd7bc5216d7839ccca874c7244e16d5e6ed7c'
         run: /usr/bin/python3 -I -B audit/direct-read-20261229-c57c/runner.py read
       - name: Retain encrypted result
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

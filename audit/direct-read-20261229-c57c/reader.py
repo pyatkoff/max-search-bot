@@ -164,21 +164,14 @@ def page(opener, output, token, service, params, login=None):
     return body['result']
 
 
-def report(call, account):
-    fields = ['CampaignId', 'CampaignName', 'CampaignType', 'Impressions', 'Clicks']
+def report(call, account, fields, kind='CAMPAIGN_PERFORMANCE_REPORT'):
     params = {'SelectionCriteria': {}, 'FieldNames': fields,
-              'ReportName': 'Campaign reconciliation ' + secrets.token_hex(8),
-              'ReportType': 'CAMPAIGN_PERFORMANCE_REPORT', 'DateRangeType': 'ALL_TIME',
-              'Format': 'TSV', 'IncludeVAT': 'YES'}
-    deadline = time.monotonic() + 115
+              'ReportName': 'Campaign visibility ' + secrets.token_hex(8),
+              'ReportType': kind, 'DateRangeType': 'ALL_TIME', 'Format': 'TSV', 'IncludeVAT': 'YES'}
+    deadline = time.monotonic() + 55
     while True:
         reply = call('reports', params, account)
         if reply is None:
-            err = call.last_error if hasattr(call, 'last_error') else None
-            if 'CampaignType' in fields and err in ('8000','8001','8002','8003'):
-                fields.remove('CampaignType')
-                params['ReportName'] = 'Campaign reconciliation ' + secrets.token_hex(8)
-                continue
             return None
         if 'wait' not in reply:
             break
@@ -188,13 +181,7 @@ def report(call, account):
     table = csv.DictReader(io.StringIO(reply['tsv']), delimiter='\t', quoting=csv.QUOTE_NONE)
     if set(table.fieldnames or []) != set(fields):
         raise Stop('REPORT_HEADER')
-    result = []
-    for row in table:
-        identifier = row.get('CampaignId') or ''
-        if not identifier.isdecimal() or not row.get('CampaignName'):
-            raise Stop('REPORT_ROW')
-        result.append({'Id': int(identifier), 'Name': row['CampaignName'], 'Type': row.get('CampaignType')})
-    return result
+    return list(table)
 
 
 def collect(output, token, selector):
@@ -227,6 +214,8 @@ def collect(output, token, selector):
         try:
             output[label] = query()
         except Stop as exc:
+            if str(exc) == 'TIME_BUDGET':
+                raise
             output['issues'][label] = str(exc)
         except Exception as exc:
             output['issues'][label] = type(exc).__name__
@@ -256,62 +245,65 @@ def collect(output, token, selector):
                 raise Stop('INVALID_PAGINATION')
             offset = result['LimitedBy']
 
-    record('all', lambda: campaigns('campaigns', target, {}))
-    record('archive', lambda: campaigns('campaigns', target, {'States': ['ARCHIVED']}))
-    record('drafts', lambda: campaigns('campaigns', target, {'Statuses': ['DRAFT']}))
-    record('other_version', lambda: campaigns('compatibility', target, {}))
-    start = (output['client'].get('CreatedAt') or '2015-01-01')[:10] + 'T00:00:00Z'
-
-    def changes():
-        result = call('changes', {'Timestamp': start}, target)
-        if result is None:
-            return None
-        return [r['CampaignId'] for r in result.get('Campaigns', []) if type(r.get('CampaignId')) is int]
-    record('changed_since_creation', changes)
-    record('statistics', lambda: report(call, target))
-
-    known = {r['Id'] for r in output.get('all') or []}
-    more = {r['Id'] for key in ['archive', 'drafts', 'other_version', 'statistics'] for r in output.get(key) or []}
-    more.update(output.get('changed_since_creation') or [])
-    missing = sorted(more - known)
-    output['supplemental_ids'] = missing
-    if missing:
-        output['by_id'] = []
-        for i in range(0, len(missing), 100):
-            block = campaigns('campaigns', target, {'Ids': missing[i:i+100]})
-            if block is not None:
-                output['by_id'].extend(block)
-
-    def agency_list():
-        result = call('agencyclients', {'SelectionCriteria': {}, 'FieldNames': clientfields, 'Page': {'Limit': 1000, 'Offset': 0}})
-        if result is None:
-            return None
-        return result['Clients']
-    record('agency_clients', agency_list)
-
-    prefix, number, counter = selector.split(':')
-    mask = ''.join('[' + a + b + ']' for a, b in zip(prefix, 'мах')) if prefix == 'max' else prefix
-    name = re.compile(mask + r'[\s._/-]*' + number + r'(?![0-9])', re.I)
-
-    def has_counter(row):
-        for kind in ('TextCampaign','UnifiedCampaign'):
-            ids = (row.get(kind) or {}).get('CounterIds') or {}
-            if isinstance(ids, dict):
-                ids = ids.get('Items') or []
-            if isinstance(ids, list) and counter in map(str, ids):
-                return True
-        return False
-
-    def scan(account):
-        rows = campaigns('campaigns', account, {}, True)
+    def summaries():
+        rows = report(call, None, ['ClientLogin', 'Impressions'], 'ACCOUNT_PERFORMANCE_REPORT')
         if rows is None:
             return None
-        return {'total': len(rows), 'related': [
-            {**{k: row[k] for k in FIELDS}, 'counter_match': has_counter(row)}
-            for row in rows if has_counter(row) or name.search(row['Name'])]}
+        logins = sorted({row['ClientLogin'] for row in rows
+                         if re.fullmatch(r'[a-zA-Z0-9._-]{3,63}', row['ClientLogin'] or '')})
+        return {'client_logins': logins, 'rows': len(rows)}
+
+    def compare(account):
+        target_view = account == target
+        data = campaigns('campaigns', account, {})
+        if data is None:
+            raise Stop('CAMPAIGN_LIST_UNAVAILABLE')
+        listed = {row['Id'] for row in data}
+        fields = ['ClientLogin', 'CampaignId', 'Impressions']
+        if target_view:
+            fields += ['CampaignName','Date']
+        rows = report(call, account, fields)
+        if rows is None:
+            return None
+        ids, names = set(), set()
+        dates = {}
+        for row in rows:
+            if not (row.get('CampaignId') or '').isdecimal():
+                raise Stop('INVALID_CAMPAIGN_ID')
+            cid = int(row['CampaignId'])
+            ids.add(cid)
+            if re.fullmatch(r'[a-zA-Z0-9._-]{3,63}',row.get('ClientLogin') or ''):
+                names.add(row['ClientLogin'])
+            if not target_view:
+                continue
+            d = dates.setdefault(cid, {'name':row['CampaignName'], 'last':None})
+            if re.fullmatch(r'\d{4}-\d{2}-\d{2}',row['Date']) and int(row['Impressions'] or '0') > 0:
+                d['last'] = max(d['last'] or '', row['Date'])
+        stats = {'client_logins': sorted(names), 'listed': len(listed), 'report': len(ids),
+                 'distinct': len(ids | listed), 'report_only': len(ids - listed)}
+        if target_view:
+            stats['dates'] = dates
+            hidden = sorted(ids - listed)
+            if hidden:
+                stats['legacy_id_results'] = campaigns('compatibility', target, {'Ids': hidden})
+        return stats
+
+    record('target', lambda: compare(target))
+    record('owner_grouped', summaries)
+    record('owner', lambda: compare(None))
     for account in scoped:
         if account != target:
-            record('related_' + account, lambda: scan(account))
+            record('scope_' + account, lambda: compare(account))
+    candidates = set()
+    for k, item in output.items():
+        if isinstance(item, dict):
+            candidates.update(item.get('client_logins', []))
+    candidates.difference_update(scoped + [own['Clients'][0]['Login']])
+    output['extra'] = []
+    for label in sorted(candidates)[:50]:
+        info = call('clients', {'FieldNames': clientfields}, label)
+        if info and len(info.get('Clients', [])) == 1:
+            output['extra'].append(info['Clients'][0])
     output['status'] = 'complete'
 
 
@@ -324,7 +316,7 @@ def main():
     output = {'selector': None, 'requests': [], 'installed_sha': None}
     token = None
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(210)
+    signal.alarm(285)
     try:
         selector = AUTH_INPUT.get('selector')
         if not isinstance(selector, str) or not re.fullmatch(r'[a-z]{2,12}:\d{1,5}:\d{1,12}', selector):

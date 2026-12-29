@@ -42,7 +42,7 @@ def boxes():
 
 
 def wait_for_ciphertext():
-    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/reconcile.enc?ref=" + BRANCH
+    path = "repos/pyatkoff/max-search-bot/contents/" + BRANCH + "/visibility.enc?ref=" + BRANCH
     for _ in range(60):
         proc = subprocess.run(["gh", "api", path, "--jq", ".content"], capture_output=True, timeout=15)
         if proc.returncode == 0:
@@ -100,7 +100,7 @@ def execute(work, payload):
            "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
            "-o", "UserKnownHostsFile=" + str(known), "-o", "GlobalKnownHostsFile=/dev/null",
            "-o", "ConnectTimeout=12", f"{user}@{host}", f"cd {ROOT} && .venv/bin/python -I -B -"]
-    process = subprocess.run(ssh, input=payload, capture_output=True, timeout=240)
+    process = subprocess.run(ssh, input=payload, capture_output=True, timeout=310)
     if process.returncode:
         raise Stop("ESTABLISHED_SERVER_COMMAND_FAILED")
     if len(process.stdout) > 16000000:
