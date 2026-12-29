@@ -148,6 +148,7 @@ function gateState(snapshot, c, pending = []) {
   requireValue(own.length === 1 && own[0].id === c.run, 'ambiguous_closer');
   validRun(own[0], c, CLOSER, 'workflow_run', 'Configure AnyTour modeled value goal', origin('modeled-conversion-value-export.yml'));
   if(c.terminalRecovery)requireValue(String(own[0].id)===(c.pr1751Heartbeat?'45918089456':c.publisherTimestampRecovery?release.PUBLISHER_TIMESTAMP_RECOVERY.run_id:c.publisherBodyRecovery?release.PUBLISHER_BODY_RECOVERY.run_id:c.priorWaveRecovery?release.PRIOR_WAVE_RECOVERY.run_id:c.unpublishedRecovery?release.unpublishedTerminalProfileForPr(c.unpublishedRecoveryPr).run_id:
+    c.lateObserverRecovery?release.LATE_OBSERVER_RECOVERY.run_id:
     c.checkoutObserverRecovery?release.CHECKOUT_OBSERVER_RECOVERY.run_id:
     c.cancelledObserverRecovery?release.CANCELLED_OBSERVER_RECOVERY.run_id:c.observerRecovery?release.OBSERVER_TERMINAL_RECOVERY.run_id:c.gateRecovery?release.GATE_RECOVERY.run_id:release.TERMINAL_RECOVERY.run_id)
     &&own[0].status==='completed'&&own[0].conclusion==='failure','original_terminal_not_failed');
@@ -186,6 +187,10 @@ async function verifyObserver(run,c,get) {
     &&run.workflow_id===observer.workflowId
     &&run.repository?.id===observer.repositoryId&&run.repository.full_name===REPOSITORY
     &&run.head_repository.id===observer.repositoryId&&run.display_title===observer.name,'unclassified_gate');
+  const late=release.LATE_OBSERVER_RECOVERY;
+  const exactLate=c.sha===late.sha&&String(run.id)===late.observer_run_id;
+  if(exactLate)requireValue(run.created_at==='2026-12-29T21:00:10Z'&&run.status==='completed'
+    &&run.conclusion==='success','unclassified_gate');
   const notification=original2275Observers(c).find(item=>item.run===run.id);
   if(notification){
     requireValue(run.status==='completed' && run.conclusion==='cancelled','unclassified_gate');
@@ -231,6 +236,8 @@ async function verifyObserver(run,c,get) {
   requireValue(jobs.total_count===1&&id(job.id)&&(!original||job.id===observer.jobId)&&job.name==='observe'
     &&job.run_id===run.id&&job.run_attempt===1&&job.head_sha===c.sha
     &&job.status==='completed'&&job.conclusion===run.conclusion&&Array.isArray(job.steps),'unclassified_gate');
+  if(exactLate)requireValue(job.id===late.observer_job_id&&job.runner_id===1000404095
+    &&job.started_at==='2026-12-29T21:00:39Z'&&job.completed_at==='2026-12-29T21:00:54Z','unclassified_gate');
   if(run.conclusion==='skipped')requireValue(job.steps.length===0,'unclassified_gate');
   else requireValue(release.same(job.steps.map(step=>step.name),[
     'Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
@@ -295,6 +302,9 @@ async function selectReleaseRuns(snapshot,c,get) {
   if(c.cancelledObserverRecovery || c.sha===fixed.sha)
     requireValue(c.sha===fixed.sha && [fixed.checkout_run,fixed.queued_run].every(id=>observers.some(r=>r.id===id)),
       'unclassified_gate');
+  const late=release.LATE_OBSERVER_RECOVERY;
+  if(c.lateObserverRecovery || c.sha===late.sha)
+    requireValue(c.sha===late.sha && observers.some(r=>String(r.id)===late.observer_run_id),'unclassified_gate');
   const checkout=release.CHECKOUT_OBSERVER_RECOVERY;
   if(c.checkoutObserverRecovery || c.sha===checkout.sha)
     requireValue(c.sha===checkout.sha && observers.some(r=>r.id===checkout.checkout_run),'unclassified_gate');
@@ -1175,6 +1185,8 @@ async function resumeTerminal({env,event,api,prepare=false,proofFile=null,readOp
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile});
   if(env.GITHUB_REF==='refs/heads/'+release.PUBLISHER_TIMESTAMP_RECOVERY.branch)
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.PUBLISHER_TIMESTAMP_RECOVERY);
+  if(env.GITHUB_REF==='refs/heads/'+release.LATE_OBSERVER_RECOVERY.branch)
+    return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.LATE_OBSERVER_RECOVERY);
   if(env.GITHUB_REF==='refs/heads/'+release.CHECKOUT_OBSERVER_RECOVERY.branch)
     return resumePublisherBodyTerminal({env,event,api,prepare,proofFile},release.CHECKOUT_OBSERVER_RECOVERY);
   if(env.GITHUB_REF==='refs/heads/'+release.CANCELLED_OBSERVER_RECOVERY.branch)
@@ -1381,7 +1393,7 @@ async function resumePublisherBodyTerminal({env,event,api,prepare=false,proofFil
     await main();
     requireValue(release.same(bindingSnapshot(binding(await get('/pulls/'+p.pr),p.sha)),bindingSnapshot(b)),'binding_changed');
     const current=await get('/issues/comments/'+p.comment_id);
-    if(p===release.OBSERVER_TERMINAL_RECOVERY||p===release.CANCELLED_OBSERVER_RECOVERY||p===release.CHECKOUT_OBSERVER_RECOVERY){
+    if(p===release.OBSERVER_TERMINAL_RECOVERY||p===release.CANCELLED_OBSERVER_RECOVERY||p===release.CHECKOUT_OBSERVER_RECOVERY||p===release.LATE_OBSERVER_RECOVERY){
       requireValue(recordState(current,b)==='active','prepared_terminal_already_released');
     }else if(p===release.PUBLISHER_TIMESTAMP_RECOVERY){
       requireValue(recordState(current,{...b,updated_at:p.active_updated_at})==='active','publisher_timestamp_changed');

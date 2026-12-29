@@ -553,7 +553,22 @@ const CHECKOUT_OBSERVER_RECOVERY=Object.freeze({
   checkout_run:50663056121,checkout_job:156329914452,
   source_files:OBSERVER_TERMINAL_RECOVERY.source_files,changed_files:OBSERVER_TERMINAL_RECOVERY.changed_files
 });
+// The exact PR2335 closer stopped before publication when a new read-only
+// observer joined between its two snapshots. Require that observer's success
+// in addition to the complete original checks, unchanged publisher and record.
+const LATE_OBSERVER_RECOVERY=Object.freeze({
+  branch:'ops/recover-pr2335-terminal-20261229',sha:'1f63e34671f69e035bc0201d24d0891808c56a74',
+  deploy:'52610080050',run_id:'52612412492',job_id:162805804681,
+  commit:'87a3a8a8111f01c89cb90ce49df63b47ede5625c',blob:'b9cca578705954f7d941f42f5db98ee99ac35c4c',
+  record_digest:'46c837af6b2b74b91c1804e05462834b279212700d270eb3977fc958e8b28d66',
+  pr:2335,head_sha:'99095b7e9cc1f36906f50fb465768b45d3668ba4',comment_id:6930365076,
+  owner_id:226193297,updated_at:'2026-12-29T20:44:10Z',
+  original_code:'17abdd2eebc26bb6ffceae37eadb9fb2f9cb9838',priority_code:'86337604f2d127800010e1b2ed9a54f1c517e6f5',
+  observer_run_id:'52612697529',observer_job_id:162806799514,
+  source_files:OBSERVER_TERMINAL_RECOVERY.source_files,changed_files:OBSERVER_TERMINAL_RECOVERY.changed_files
+});
 function publisherRecoveryProfile(kind){
+  if(kind==='late_observer_2335_v1')return LATE_OBSERVER_RECOVERY;
   if(kind==='observer_checkout_2193_v1')return CHECKOUT_OBSERVER_RECOVERY;
   if(kind==='observer_cancelled_2027_v1')return CANCELLED_OBSERVER_RECOVERY;
   if(kind==='publisher_body_format_v1')return PUBLISHER_BODY_RECOVERY;
@@ -562,6 +577,8 @@ function publisherRecoveryProfile(kind){
   return null;
 }
 function publisherRecoveryEvidence(p){
+  if(p===LATE_OBSERVER_RECOVERY)
+    return {kind:'late_observer_2335_v1',observer_run_id:p.observer_run_id,observer_job_id:p.observer_job_id};
   if(p===CHECKOUT_OBSERVER_RECOVERY)
     return {kind:'observer_checkout_2193_v1',checkout_run:p.checkout_run,checkout_job:p.checkout_job};
   if(p===CANCELLED_OBSERVER_RECOVERY)
@@ -1071,7 +1088,13 @@ async function failedPublisherBodyTerminal(api,p=PUBLISHER_BODY_RECOVERY){
   requireValue(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=2*1024*1024
     &&Buffer.from(bytes.toString('utf8')).equals(bytes),'original_terminal_log_unavailable');
   const lines=bytes.toString('utf8').split(/\r?\n/).filter(l=>/^\d{4}-\d\d-\d\dT[0-9:.]+Z release_slot=/.test(l));
-  const reason=p===OBSERVER_TERMINAL_RECOVERY||p===CANCELLED_OBSERVER_RECOVERY||p===CHECKOUT_OBSERVER_RECOVERY?'unclassified_gate':'record_changed';
+  if(p===LATE_OBSERVER_RECOVERY){
+    requireValue(stamp(prepare.started_at)&&stamp(prepare.completed_at)&&prepare.started_at<'2026-12-29T21:00:10Z'
+      &&prepare.completed_at>='2026-12-29T21:00:24Z'&&prepare.completed_at<'2026-12-29T21:00:39Z','failed_terminal_executed');
+    requireValue(lines[0]==='2026-12-29T21:00:24.5708459Z release_slot=held reason=gates_changed','failed_terminal_reason_changed');
+  }
+  const reason=p===LATE_OBSERVER_RECOVERY?'gates_changed':
+    p===OBSERVER_TERMINAL_RECOVERY||p===CANCELLED_OBSERVER_RECOVERY||p===CHECKOUT_OBSERVER_RECOVERY?'unclassified_gate':'record_changed';
   requireValue(lines.length===1&&lines[0].endsWith('Z release_slot=held reason='+reason),'failed_terminal_reason_changed');
   const b=C.binding(await get('/pulls/'+p.pr),p.sha);
   requireValue(b&&same(C.bindingSnapshot(b),{pr:p.pr,head_sha:p.head_sha,comment_id:p.comment_id,
@@ -1079,7 +1102,8 @@ async function failedPublisherBodyTerminal(api,p=PUBLISHER_BODY_RECOVERY){
   const c={sha:p.sha,deploy:Number(p.deploy),run:Number(p.run_id),configure:'skipped',activation:false,
     terminalRecovery:true,publisherBodyRecovery:p===PUBLISHER_BODY_RECOVERY,
     publisherTimestampRecovery:p===PUBLISHER_TIMESTAMP_RECOVERY,observerRecovery:p===OBSERVER_TERMINAL_RECOVERY,
-    cancelledObserverRecovery:p===CANCELLED_OBSERVER_RECOVERY,checkoutObserverRecovery:p===CHECKOUT_OBSERVER_RECOVERY};
+    cancelledObserverRecovery:p===CANCELLED_OBSERVER_RECOVERY,checkoutObserverRecovery:p===CHECKOUT_OBSERVER_RECOVERY,
+    lateObserverRecovery:p===LATE_OBSERVER_RECOVERY};
   const snapshot=await C.selectReleaseRuns(await get('/actions/runs?head_sha='+p.sha+'&per_page=100'),c,get);
   requireValue(!snapshot.waiting&&C.gateState(snapshot.runs,c)==='ready','gates_changed');
   C.verifyConfigure(raw,c);
@@ -1354,7 +1378,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
     requireValue([TERMINAL_RECOVERY.job_id,TERMINAL_RECOVERY.continuation_job_id,TERMINAL_RECOVERY.observation_job_id,
       TERMINAL_RECOVERY.read_failure_job_id,GATE_RECOVERY.tls_job_id,...UNPUBLISHED_TERMINAL_PROFILES.map(p=>p.job_id),
       PRIOR_WAVE_RECOVERY.job_id,PRIOR_WAVE_RECOVERY.previous.verify_job_id,PUBLISHER_BODY_RECOVERY.job_id,
-      OBSERVER_TERMINAL_RECOVERY.job_id,CANCELLED_OBSERVER_RECOVERY.job_id,CHECKOUT_OBSERVER_RECOVERY.job_id,
+      OBSERVER_TERMINAL_RECOVERY.job_id,CANCELLED_OBSERVER_RECOVERY.job_id,CHECKOUT_OBSERVER_RECOVERY.job_id,LATE_OBSERVER_RECOVERY.job_id,
       PUBLISHER_TIMESTAMP_RECOVERY.job_id,
       137646126584,137658227484,137707302320,137760498372,139299134637,139313325305,
       141778904478,142256419699,146038871459,146039427820,RANKED_PREWRITE_REFUSAL.job].includes(job)
@@ -2966,7 +2990,7 @@ function argumentsOf(argv,commands) {
 }
 function outputs(value){for(const [key,v]of Object.entries(value)){
   requireValue(/^[a-z_]+$/.test(key)&&!/[\r\n]/.test(String(v)),'invalid_output');process.stdout.write(key+'='+String(v)+'\n');}}
-module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,PUBLISHER_TIMESTAMP_RECOVERY,OBSERVER_TERMINAL_RECOVERY,CANCELLED_OBSERVER_RECOVERY,CHECKOUT_OBSERVER_RECOVERY,publisherRecoveryEvidence,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
+module.exports={provePublisherMediaEvidence,provePublisherKeyboardPrewriteHistory,proveRankedPrewriteHistory,approvedRankedInput,rankedParentEvidence,proveClosedPrewriteOriginal,proveRankedResumeOriginal,proveOriginalNextTransfer,PUBLISHER_BODY_RECOVERY,PUBLISHER_TIMESTAMP_RECOVERY,OBSERVER_TERMINAL_RECOVERY,CANCELLED_OBSERVER_RECOVERY,CHECKOUT_OBSERVER_RECOVERY,LATE_OBSERVER_RECOVERY,publisherRecoveryEvidence,publisherBodyRecovery,publisherBodySource,failedPublisherBodyTerminal,
   UNSTARTED_FORWARD,UNSTARTED_FORWARD_1692,UNSTARTED_FORWARD_1839,forwardMarker,proveUnstartedDeployment,proveUnstartedForward,admitForwardInstallation,REPOSITORY,API_ROOT,PREFIX,DEPLOY,CLOSER,HOST,RECORD_PATH,PUBLICATION_FILE,PUBLICATION_PROTOCOL,
   TERMINAL_RECOVERY,GATE_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY,UNPUBLISHED_TERMINAL_RECOVERY_1720,unpublishedTerminalProfile,unpublishedTerminalProfileForPr,unpublishedTerminalProfileForRef,PRIOR_WAVE_RECOVERY,
   priorWaveRecovery,failedPriorWaveTerminal,terminalRecovery,gateRecovery,

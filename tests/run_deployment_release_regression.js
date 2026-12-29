@@ -3239,6 +3239,14 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
         intent:pending.repository_release.intent_scan});
     body='PR2193: выпуск занят';
   }
+  if(p===R.LATE_OBSERVER_RECOVERY){
+    const sha='1f63e34671f69e035bc0201d24d0891808c56a74',run='52610080050';
+    pending=R.releaseRecord({...receipt(sha,run),reported_at:'2026-12-29T20:58:10Z'},
+      {sha,id:run,attempt:1,event:'push'},{
+        content:{...pending.repository_release.content,candidate_sha:sha,installed_sha:'dd491ea0f96f2b2aa13e2472193e760a69954f61'},
+        intent:{...pending.repository_release.intent_scan,checked_commits:4}});
+    body='PR2335: выпуск занят';
+  }
   equal(R.gitBlob(Buffer.from(R.wire(pending))),p.blob,'actual original pending bytes stay exact');
   if(p===R.PUBLISHER_BODY_RECOVERY)
     equal([Buffer.byteLength(body,'utf8'),D(body)],[p.body_bytes,p.body_sha256],'actual original long publisher is pinned');
@@ -3253,6 +3261,18 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const observerPath=R.PREFIX+'release-ci-observer.yml';
   const observerFilePins={[observerPath]:'ecedfa3cbea56005ba4505cc1cd28eacc1ee7e39',
     'tools/release_ci_event.js':'292c552413b8ddecf99730fd9cbbb9be1dc2e217'};
+  if(p===R.LATE_OBSERVER_RECOVERY){
+    const repository={id:1342493152,full_name:R.REPOSITORY};
+    const observer={...copy(wave.own),id:52612697529,workflow_id:448821500,
+      path:observerPath,name:'Release CI completion observer',display_title:'Release CI completion observer',
+      status:'completed',conclusion:'success',repository,head_repository:repository,
+      created_at:'2026-12-29T21:00:10Z',run_started_at:'2026-12-29T21:00:10Z',updated_at:'2026-12-29T21:00:54Z'};
+    const steps=['Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
+      'Post Run actions/checkout@v4','Complete job'].map((name,i)=>({...step(name),number:[1,2,3,6,7][i]}));
+    f.runs.set(observer.id,observer);
+    f.jobs.set(observer.id,[{...job('observe',observer,steps),id:162806799514,runner_id:1000404095,
+      started_at:'2026-12-29T21:00:39Z',completed_at:'2026-12-29T21:00:54Z'}]);
+  }
   if(p===R.CANCELLED_OBSERVER_RECOVERY||p===R.CHECKOUT_OBSERVER_RECOVERY){
     const onlyCheckout=p===R.CHECKOUT_OBSERVER_RECOVERY;
     const repository={id:1342493152,full_name:R.REPOSITORY};
@@ -3280,6 +3300,10 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const failed=wave.own;failed.status='completed';failed.conclusion='failure';f.runs.set(failed.id,failed);
   const failure=job('release-slot',failed,[step('Prepare the exact release proof before terminal publication','failure'),
     step(R.TERMINAL_BINDING_STEP,'skipped'),step(R.TERMINAL_STEP,'skipped')],'failure');failure.id=p.job_id;
+  if(p===R.LATE_OBSERVER_RECOVERY){
+    Object.assign(failed,{created_at:'2026-12-29T20:58:25Z',updated_at:'2026-12-29T21:00:28Z'});
+    Object.assign(failure.steps[0],{started_at:'2026-12-29T20:58:41Z',completed_at:'2026-12-29T21:00:24Z'});
+  }
   f.jobs.set(failed.id,[job('configure',failed,[],'skipped'),failure,job('release-slot-recovery',failed,[],'skipped')]);
   const b={comment_id:p.comment_id,head_sha:p.head_sha,owner_id:p.owner_id,updated_at:p.updated_at};
   f.pr={...f.pr,number:p.pr,head:{sha:p.head_sha,repo:{full_name:R.REPOSITORY}},body:'<!-- release-slot-close:v1 '+JSON.stringify(b)+' -->'};
@@ -3299,6 +3323,8 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const branchRuns=[native];
   f.api.jobLog=async id=>{
     equal(id,p.job_id,'only the fixed stopped original log is read');
+    if(p===R.LATE_OBSERVER_RECOVERY)
+      return Buffer.from('2026-12-29T21:00:24.5708459Z release_slot=held reason=gates_changed\n');
     const reason=[R.OBSERVER_TERMINAL_RECOVERY,R.CANCELLED_OBSERVER_RECOVERY,R.CHECKOUT_OBSERVER_RECOVERY].includes(p)
       ?'unclassified_gate':'record_changed';
     return Buffer.from(T+' release_slot=held reason='+reason+'\n');
@@ -3467,6 +3493,84 @@ async function checkoutObserverRecoveryCases(){
   const before=x.writes().length;
   await refuses(()=>C.resumeTerminal(x.options()),'publisher_continuation_not_active');
   equal(x.writes().length,before,'a completed recovery is never replayed');
+  return assertions;
+}
+
+async function lateObserverRecoveryCases(){
+  const p=R.LATE_OBSERVER_RECOVERY,prior=R.CHECKOUT_OBSERVER_RECOVERY;
+  const evidence={kind:'late_observer_2335_v1',observer_run_id:'52612697529',observer_job_id:162806799514};
+  equal(R.publisherRecoveryEvidence(p),evidence);
+  equal([p.pr,p.branch,p.sha,p.deploy,p.run_id,p.job_id,p.commit,p.blob,p.record_digest],
+    [2335,'ops/recover-pr2335-terminal-20261229','1f63e34671f69e035bc0201d24d0891808c56a74',
+      '52610080050','52612412492',162805804681,'87a3a8a8111f01c89cb90ce49df63b47ede5625c',
+      'b9cca578705954f7d941f42f5db98ee99ac35c4c','46c837af6b2b74b91c1804e05462834b279212700d270eb3977fc958e8b28d66']);
+  const id=Number(p.observer_run_id),observer=x=>x.f.jobs.get(id)[0];
+  const replaceLog=line=>x=>{x.f.api.jobLog=async()=>Buffer.from(line+'\n');};
+  const refusal='2026-12-29T21:00:24.5708459Z release_slot=held reason=gates_changed';
+  for(const [label,mutate,code='unclassified_gate']of [
+    ['observer absent',x=>x.f.runs.delete(id)],
+    ['job substituted',x=>observer(x).id++],
+    ['observer check skipped',x=>observer(x).steps[2].conclusion='skipped'],
+    ['other observer still active',x=>x.f.runs.set(id+1,{...x.f.runs.get(id),id:id+1,status:'queued',conclusion:null}),
+      'gates_changed'],
+    ['prepare started too late',x=>x.failure.steps[0].started_at='2026-12-29T21:00:10Z','failed_terminal_executed'],
+    ['prepare ended before refusal',x=>x.failure.steps[0].completed_at='2026-12-29T21:00:23Z','failed_terminal_executed'],
+    ['prepare already saw the job',x=>x.failure.steps[0].completed_at='2026-12-29T21:00:39Z','failed_terminal_executed'],
+    ['other refusal',replaceLog(refusal.replace('gates_changed','unclassified_gate')),'failed_terminal_reason_changed'],
+    ['refusal outside the race',replaceLog(refusal.replace('21:00:24','21:00:54')),'failed_terminal_reason_changed'],
+    ['ambiguous log',replaceLog(refusal+'\n'+refusal),'failed_terminal_reason_changed'],
+    ['terminal already executed',x=>x.failure.steps[2].conclusion='success','failed_terminal_executed'],
+    ['artifact already published',x=>x.f.artifacts.set(Number(p.run_id),[{id:123}]),'original_terminal_already_published'],
+    ['failed health gate',x=>x.f.runs.get(Number(p.deploy)+3).conclusion='failure','required_gate_failed'],
+    ['recovery CI failed',x=>x.f.runs.get(x.native.id+1).conclusion='failure','recovery_ci_unconfirmed'],
+    ['different owner',x=>x.f.comment.user.id++,'foreign_record'],
+    ['publisher changed',x=>x.f.comment.body='PR2339: выпуск занят','record_changed'],
+    ['second invocation',x=>x.branchRuns.push({...x.native,id:x.native.id+1}),'replayed_terminal_continuation'],
+  ]){
+    const x=publisherBodyFixture(p);
+    mutate(x);
+    await refuses(()=>C.resumeTerminal({...x.options(),prepare:true}),code,label);
+    equal(x.writes().length,0,label+' must stop before any metadata publication');
+  }
+  const drift=publisherBodyFixture(p);
+  const staged=await C.resumeTerminal({...drift.options(),prepare:true});
+  drift.env.PREPARED_RECORD_DIGEST=staged.record_digest;
+  drift.own.steps.push(step(R.TERMINAL_BINDING_STEP+staged.record_digest));
+  observer(drift).steps[1].conclusion='cancelled';
+  await refuses(()=>C.resumeTerminal(drift.options()),'unclassified_gate');
+  equal(drift.terminalWrites().length,0,'recheck the observer before releasing');
+
+  const x=publisherBodyFixture(p);
+  const proof=await C.resumeTerminal({...x.options(),prepare:true});
+  equal(x.terminalWrites().length,0,'preparation must leave the occupied publisher unchanged');
+  const r=x.f.record.repository_release,lineage=r.closure.recovery;
+  equal(R.terminalRecovery(r),lineage);
+  equal([lineage.kind,lineage.observer_run_id,lineage.observer_job_id],
+    [evidence.kind,evidence.observer_run_id,evidence.observer_job_id]);
+  equal(r.closure.gates.length,10,'all original checks remain mandatory');
+  equal(r.closure.gates.some(g=>String(g.run_id)===p.observer_run_id),false);
+  equal(r.release,x.pending.repository_release.release,'preserve the original installation');
+  for(const patch of [{observer_run_id:id},{observer_job_id:String(p.observer_job_id)},
+    {kind:'observer_skipped_v1'},{observer_run_id:R.OBSERVER_TERMINAL_RECOVERY.observer_run_id},
+    {checkout_run:prior.checkout_run},{original_job_id:prior.job_id},{original_run_id:prior.run_id},
+    {original_commit:prior.commit},{original_blob:prior.blob},{original_record_digest:prior.record_digest}]){
+    const forged=copy(r);
+    Object.assign(forged.closure.recovery,patch);
+    await refuses(()=>R.terminalRecovery(forged),'invalid_publisher_body_recovery');
+  }
+  x.env.PREPARED_RECORD_DIGEST=proof.record_digest;
+  await refuses(()=>C.resumeTerminal(x.options()),'publication_step_unconfirmed');
+  equal(x.terminalWrites().length,0,'no write without the authenticated preparation');
+  x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
+  equal(await C.resumeTerminal(x.options()),'released');
+  equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
+    [[R.API_ROOT+'/issues/comments/6930365076','PR2335: установлено, выпуск свободен']]);
+  x.complete();
+  equal((await R.resolveCurrent(x.f.api,{sha:p.sha},await R.readRecord(x.f.api))).application_sha,p.sha);
+  equal(x.failure.conclusion,'failure','preserve the original failed preparation');
+  const writes=x.writes().length;
+  await refuses(()=>C.resumeTerminal(x.options()),'publisher_continuation_not_active');
+  equal(x.writes().length,writes,'no replay after completion');
   return assertions;
 }
 
@@ -4034,7 +4138,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await lateObserverRecoveryCases();await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
@@ -4045,7 +4149,7 @@ async function main(){await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_telegram_health_1894_forward_regression.js')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={checkoutObserverRecoveryCases,cancelledObserverRecoveryCases,observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={lateObserverRecoveryCases,checkoutObserverRecoveryCases,cancelledObserverRecoveryCases,observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
 
 
