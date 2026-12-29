@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "scope": "native_fixture_only",
+  "app_commit": "fdbd09ba7da404369c31ebeea18667a7dca38830",
+  "price_carrier": "07722fa5b6972cab57033cee3afcc686aab72ff0",
+  "price_bundle_sha256": "5eea64a0f8c5830561c7e8b6e9a62f6d96bd898d0127d9f2b9c0236d50494934",
+  "original_pins": {
+    "integrations/ChannelPostApiTransport.php": "8c6d048f6167828f17b8b38779050f6b7eb37c78",
+    "migrations/033_channel_post_context.sql": "0530458030a4bfe6b6cc55d1e5e441745c29b947",
+    "migrations/036_channel_post_member_delivery.sql": "1bda463e52b33130ad12752ddef4ee5c92699c05",
+    "migrations/040_channel_post_reconciliation.sql": "0f24b838eacd45333c5ade9a2991d060488c6035",
+    "services/ChannelPostAdminService.php": "b80eefc801054bfe6fdb58ec345ecdf687b2e89a",
+    "services/ChannelPostAutomationService.php": "9914ff7af27ab714204f7478a75a5dd971de152d",
+    "services/ChannelPostButtonTransport.php": "2dffadf8679caf6e9ed364a45ecfc44f7eb67388",
+    "services/ChannelPostEntryService.php": "67495424fdf415b489240e7115e9efedfb1d5c3b",
+    "services/ChannelPostMaxAlbumRecovery.php": "de266cd068587cc3b2ff83f308a966ea66887a04",
+    "services/ChannelPostMediaService.php": "f794efd0f6f24df916e18909ff6281b0bc928433",
+    "services/ChannelPostMemberDeliveryService.php": "20c1d7984898b2a5996a5f9e20e4d2d8c20b4778",
+    "services/ChannelPostReconciliationService.php": "1fa260e9720a8421227ecbe740bfbe33a42e398d",
+    "services/ChannelPostReconciliationState.php": "d9583ceca80d1424a44ade3561c21282a23a52f0",
+    "services/ChannelPostRegistryService.php": "27a9dd92c7babf110f109b299ac7643b5e387407",
+    "services/ChannelPostRuntime.php": "2f1dd9b77474fdbaa92f0402f3b0aa170c595474",
+    "services/ChannelPostTelegramAlbum.php": "faa1a14bc279a4af33936282126bf0d46e343040",
+    "services/ChannelPostWebhookConfigService.php": "d5fdcb056088f1e3a541b4046325d97eef6417d9",
+    "services/ConversationDb.php": "bb6281faf55aca7beeae7f8a57389d19751936f7",
+    "services/MaxTlsConfig.php": "032c0211ee3f39c6f0d27c669abd5b467e321dea",
+    "services/MaxTransport.php": "2cb4f8786b4704a8e62a3a9c40dc2cc73dad6159",
+    "services/ProjectConfig.php": "63c17c8103412f8cff8cdcc4bbb062e744106af9",
+    "services/ConversationRecordClock.php": "8f1d5b9a4888174a0867408594a164fc776ddbe4",
+    "services/ProjectConfiguration.php": "07019d473c588e3386ace42977db93092e8112e3"
+  },
+  "extra_observed_php": {
+    "integrations/ChannelPostIncomingAdapter.php": "e0e2fc66e5a352ce76d32a4bc15ae80c7c61f21f",
+    "services/ChildAgeValueContract.php": "104eea8cf7393e32c898bdb43c2f43d90332185a",
+    "services/DiagnosticLogger.php": "89f1b6d132ae6672192ef3cd86800057ff9602ae",
+    "services/LegacyActionClassifier.php": "799ec8c6aa790005348b307ec55f1ecbd2283e06",
+    "services/TourSearchHandoffService.php": "4db4da454a9a9403935e0139441650066c30627a"
+  },
+  "write_admission": false
+}
