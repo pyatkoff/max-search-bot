@@ -3239,6 +3239,15 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
         intent:pending.repository_release.intent_scan});
     body='PR2193: выпуск занят';
   }
+  if(p===R.CHECKOUT_2357_RECOVERY){
+    // Reconstruct the original successful install, independent of the recovery profile.
+    const sha='700e9136dc9b427aaafef557d84eb3b1dae31554',run='52835347006';
+    pending=R.releaseRecord({...receipt(sha,run),reported_at:'2026-12-30T20:52:25Z'},
+      {sha,id:run,attempt:1,event:'push'},{
+        content:{...pending.repository_release.content,candidate_sha:sha,installed_sha:'6fc15a9bd0ef33cf3d6fc4aef24b1e79bc535470'},
+        intent:{...pending.repository_release.intent_scan,checked_commits:3}});
+    body='PR2357: выпуск занят';
+  }
   if(p===R.LATE_OBSERVER_RECOVERY){
     const sha='1f63e34671f69e035bc0201d24d0891808c56a74',run='52610080050';
     pending=R.releaseRecord({...receipt(sha,run),reported_at:'2026-12-29T20:58:10Z'},
@@ -3273,8 +3282,8 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     f.jobs.set(observer.id,[{...job('observe',observer,steps),id:162806799514,runner_id:1000404095,
       started_at:'2026-12-29T21:00:39Z',completed_at:'2026-12-29T21:00:54Z'}]);
   }
-  if(p===R.CANCELLED_OBSERVER_RECOVERY||p===R.CHECKOUT_OBSERVER_RECOVERY){
-    const onlyCheckout=p===R.CHECKOUT_OBSERVER_RECOVERY;
+  if(p===R.CANCELLED_OBSERVER_RECOVERY||p===R.CHECKOUT_OBSERVER_RECOVERY||p===R.CHECKOUT_2357_RECOVERY){
+    const onlyCheckout=p===R.CHECKOUT_OBSERVER_RECOVERY||p===R.CHECKOUT_2357_RECOVERY;
     const repository={id:1342493152,full_name:R.REPOSITORY};
     for(const checkout of onlyCheckout?[true]:[true,false]){
       const observer={...copy(wave.own),id:checkout?p.checkout_run:p.queued_run,workflow_id:448821500,
@@ -3284,7 +3293,7 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
         step('Observe current native CI and canonical read-only admission','skipped'),
         step('Post Run actions/checkout@v4'),step('Complete job')]:[];
       f.runs.set(observer.id,observer);
-      f.jobs.set(observer.id,[{...job('observe',observer,steps,'cancelled'),runner_id:onlyCheckout?1000389224:checkout?1000379437:0,
+      f.jobs.set(observer.id,[{...job('observe',observer,steps,'cancelled'),runner_id:p===R.CHECKOUT_2357_RECOVERY?1000406141:onlyCheckout?1000389224:checkout?1000379437:0,
         id:checkout?p.checkout_job:p.queued_job}]);
     }
   }
@@ -3325,7 +3334,7 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
     equal(id,p.job_id,'only the fixed stopped original log is read');
     if(p===R.LATE_OBSERVER_RECOVERY)
       return Buffer.from('2026-12-29T21:00:24.5708459Z release_slot=held reason=gates_changed\n');
-    const reason=[R.OBSERVER_TERMINAL_RECOVERY,R.CANCELLED_OBSERVER_RECOVERY,R.CHECKOUT_OBSERVER_RECOVERY].includes(p)
+    const reason=[R.OBSERVER_TERMINAL_RECOVERY,R.CANCELLED_OBSERVER_RECOVERY,R.CHECKOUT_OBSERVER_RECOVERY,R.CHECKOUT_2357_RECOVERY].includes(p)
       ?'unclassified_gate':'record_changed';
     return Buffer.from(T+' release_slot=held reason='+reason+'\n');
   };
@@ -3422,15 +3431,18 @@ async function cancelledObserverRecoveryCases(){
   return assertions;
 }
 
-async function checkoutObserverRecoveryCases(){
-  const p=R.CHECKOUT_OBSERVER_RECOVERY,prior=R.CANCELLED_OBSERVER_RECOVERY;
-  const evidence={kind:'observer_checkout_2193_v1',checkout_run:50663056121,checkout_job:156329914452};
-  equal(R.publisherRecoveryEvidence(p),evidence,'only the PR2193 checkout observer is exceptional');
+async function checkoutObserverRecoveryCases(p=R.CHECKOUT_OBSERVER_RECOVERY){
+  const prior=R.CANCELLED_OBSERVER_RECOVERY,latest=p===R.CHECKOUT_2357_RECOVERY;
+  const evidence=latest?{kind:'observer_checkout_2357_v1',checkout_run:52836116930,checkout_job:163557767558}
+    :{kind:'observer_checkout_2193_v1',checkout_run:50663056121,checkout_job:156329914452};
+  equal(R.publisherRecoveryEvidence(p),evidence,'only the pinned checkout observer is exceptional');
   equal(R.publisherRecoveryEvidence(prior),{kind:'observer_cancelled_2027_v1',
     checkout_run:49261817155,checkout_job:151557441119,queued_run:49262976954,queued_job:151561390160},
     'the historical two-observer exception remains independent');
   equal([p.pr,p.sha,p.deploy,p.run_id,p.job_id,p.blob,p.record_digest],
-    [2193,'b7068ae1eeabe2727ba0374742f6bcde142f1ff8','50662478580','50663813626',156332326750,
+    latest?[2357,'700e9136dc9b427aaafef557d84eb3b1dae31554','52835347006','52837749606',163563281471,
+      '27ad078d688b1ea7e75511fa113ac69447a93515','91543ec7ac02894e5629cc01354ec87771682e60ed5f9e00baecd88a615392d0']
+    :[2193,'b7068ae1eeabe2727ba0374742f6bcde142f1ff8','50662478580','50663813626',156332326750,
       '6caeaec80df1fcb02d5c49caab62bfc036c6abea','f35ee5ac8cc3e91eaffb7050ddca05234e6228bdd39a03c951248966dd75f73d']);
   const observer=x=>x.f.jobs.get(p.checkout_run)[0];
   for(const [label,mutate,code='unclassified_gate']of [
@@ -3438,6 +3450,7 @@ async function checkoutObserverRecoveryCases(){
     ['foreign cancelled observer',x=>x.f.runs.set(prior.queued_run,{...x.f.runs.get(p.checkout_run),id:prior.queued_run})],
     ['extra job',x=>x.f.jobs.get(p.checkout_run).push({...copy(observer(x)),id:prior.queued_job})],
     ['queued observer',x=>Object.assign(observer(x),{steps:[],runner_id:0})],
+    ['runner from another checkout',x=>observer(x).runner_id=latest?1000389224:1000406141],
     ['historical runner',x=>observer(x).runner_id=1000379437],
     ['observed CI',x=>observer(x).steps[2].conclusion='success'],
     ['missing cleanup',x=>observer(x).steps.splice(3,1)],
@@ -3485,7 +3498,7 @@ async function checkoutObserverRecoveryCases(){
   x.own.steps.push(step(R.TERMINAL_BINDING_STEP+proof.record_digest));
   equal(await C.resumeTerminal(x.options()),'released');
   equal(x.terminalWrites().map(c=>[c.path,c.body.body]),
-    [[R.API_ROOT+'/issues/comments/6930365076','PR2193: установлено, выпуск свободен']]);
+    [[R.API_ROOT+'/issues/comments/6930365076','PR'+p.pr+': установлено, выпуск свободен']]);
   x.complete();
   const location=await R.readRecord(x.f.api);
   equal((await R.resolveCurrent(x.f.api,{sha:p.sha},location)).application_sha,p.sha);
@@ -4138,7 +4151,7 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await lateObserverRecoveryCases();await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function main(){await checkoutObserverRecoveryCases(R.CHECKOUT_2357_RECOVERY);await lateObserverRecoveryCases();await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});

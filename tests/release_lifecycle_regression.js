@@ -285,15 +285,17 @@ async function verifyReleaseSlot() {
     ?{total_count:1,jobs:[nextJob]}:observerRead()(path.replace('?ref='+source,'?ref='+observerSha));
   await rejects(()=>selectReleaseRuns({...nextSnapshot,workflow_runs:[...runs,{...nextRun,conclusion:'cancelled'}]},
     otherSource,readNext),'unclassified_gate','PR2027 exception never accepts other cancelled jobs');
-  // PR2193 had one cancelled checkout. It never ran Observe and did not have a queued sibling.
-  {
-    const sha='b7068ae1eeabe2727ba0374742f6bcde142f1ff8';
-    const recovery={...c,sha,checkoutObserverRecovery:true};
-    const cancelled={...observerRun,id:50663056121,head_sha:sha,conclusion:'cancelled'};
+  // The pinned checkouts stopped before Observe and had no queued sibling.
+  for(const [sha,flag,runId,jobId,runner] of [
+    ['b7068ae1eeabe2727ba0374742f6bcde142f1ff8','checkoutObserverRecovery',50663056121,156329914452,1000389224],
+    ['700e9136dc9b427aaafef557d84eb3b1dae31554','checkout2357Recovery',52836116930,163557767558,1000406141]
+  ]){
+    const recovery={...c,sha,[flag]:true};
+    const cancelled={...observerRun,id:runId,head_sha:sha,conclusion:'cancelled'};
     const steps=['Set up job','Run actions/checkout@v4','Observe current native CI and canonical read-only admission',
       'Post Run actions/checkout@v4','Complete job'].map((name,i)=>({name,status:'completed',
         conclusion:['success','cancelled','skipped','success','success'][i]}));
-    const native={...observerJob,id:156329914452,run_id:cancelled.id,runner_id:1000389224,
+    const native={...observerJob,id:jobId,run_id:cancelled.id,runner_id:runner,
       head_sha:sha,conclusion:'cancelled',steps};
     const sample=(observers=[cancelled],commit=sha)=>({total_count:runs.length+observers.length,
       workflow_runs:[...runs.map(run=>({...run,head_sha:commit})),...observers]});
@@ -303,15 +305,15 @@ async function verifyReleaseSlot() {
       return file.path===badPin?{...file,sha:head}:file;
     };
     const accepted=await selectReleaseRuns(sample(),recovery,lookup());
-    check(accepted.waiting,false,'PR2193 original checkout is terminal');
-    check(accepted.runs.total_count,runs.length,'PR2193 removes only its original advisory observer');
-    check(gateState(accepted.runs,recovery),'ready','PR2193 preserves all required gates');
+    check(accepted.waiting,false,'checkout profile original checkout is terminal');
+    check(accepted.runs.total_count,runs.length,'checkout profile removes only its original advisory observer');
+    check(gateState(accepted.runs,recovery),'ready','checkout profile preserves all required gates');
     const changed=copy(accepted.runs);
     changed.workflow_runs[0].conclusion='cancelled';
-    await rejects(()=>gateState(changed,recovery),'required_gate_failed','PR2193 exception never substitutes for Deploy');
+    await rejects(()=>gateState(changed,recovery),'required_gate_failed','checkout profile exception never substitutes for Deploy');
     for(const missing of [[],[{...cancelled,id:cancelled.id+1}],[cancelled,{...cancelled,id:49262976954}]]){
       await rejects(()=>selectReleaseRuns(sample(missing),recovery,lookup()),'unclassified_gate',
-        'PR2193 missing, substituted or additional cancelled observer');
+        'checkout profile missing, substituted or additional cancelled observer');
     }
     for(const [changes,reason='unclassified_gate']of [
       [{run_attempt:2},'untrusted_run'],[{head_sha:source},'untrusted_run'],[{head_branch:'fork'},'untrusted_run'],
@@ -320,13 +322,13 @@ async function verifyReleaseSlot() {
       [{status:'queued',conclusion:null}],[{status:'in_progress',conclusion:null}]
     ]){
       await rejects(()=>selectReleaseRuns(sample([{...cancelled,...changes}]),recovery,lookup()),reason,
-        'PR2193 changed run '+Object.keys(changes).join(','));
+        'checkout profile changed run '+Object.keys(changes).join(','));
     }
     for(const changes of [{id:151557441119},{run_id:49261817155},{run_attempt:2},{name:'release-slot'},
       {head_sha:source},{status:'in_progress'},{conclusion:'skipped'},{runner_id:0},{runner_id:1000379437},
       {steps:[]},{steps:steps.slice(1)},{steps:[...steps,steps[4]]},{steps:[...steps].reverse()}]){
       await rejects(()=>selectReleaseRuns(sample(),recovery,lookup({...native,...changes})),
-        'unclassified_gate','PR2193 changed job '+Object.keys(changes).join(','));
+        'unclassified_gate','checkout profile changed job '+Object.keys(changes).join(','));
     }
     for(const [i,step]of steps.entries()){
       for(const field of ['name','status','conclusion']){
@@ -334,15 +336,15 @@ async function verifyReleaseSlot() {
         altered.steps[i][field]=field==='name'?'other':field==='status'?'in_progress':
           step.conclusion==='success'?'skipped':'success';
         await rejects(()=>selectReleaseRuns(sample(),recovery,lookup(altered)),'unclassified_gate',
-          'PR2193 refuses changed '+field+' on '+step.name);
+          'checkout profile refuses changed '+field+' on '+step.name);
       }
     }
     for(const file of [observerPath,'tools/release_ci_event.js'])
-      await rejects(()=>selectReleaseRuns(sample(),recovery,lookup(native,file)),'unclassified_gate','PR2193 changed '+file);
+      await rejects(()=>selectReleaseRuns(sample(),recovery,lookup(native,file)),'unclassified_gate','checkout profile changed '+file);
     await rejects(()=>selectReleaseRuns(sample(),{...recovery,cancelledObserverRecovery:true},lookup()),
-      'unclassified_gate','PR2193 cannot combine the PR2027 exception');
-    await rejects(()=>selectReleaseRuns(nextSnapshot,{...otherSource,checkoutObserverRecovery:true},readNext),
-      'unclassified_gate','PR2193 recovery marker is not portable');
+      'unclassified_gate','checkout profile cannot combine the PR2027 exception');
+    await rejects(()=>selectReleaseRuns(nextSnapshot,{...otherSource,[flag]:true},readNext),
+      'unclassified_gate','checkout profile recovery marker is not portable');
     await rejects(()=>selectReleaseRuns(sample([{...cancelled,head_sha:source}],source),otherSource,
       path=>lookup({...native,head_sha:source})(path.replace('?ref='+source,'?ref='+sha))),
       'unclassified_gate','even the same checkout cancellation is not accepted on future sources');
