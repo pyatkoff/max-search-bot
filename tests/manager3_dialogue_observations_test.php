@@ -50,7 +50,8 @@ $report=static function(int $days=31)use($db,$now):array {
 };
 $empty=['observations_total'=>0,'observations_individual'=>0,'observations_matched'=>0,
     'observations_sales'=>0,'observations_priced'=>0,
-    'observations_compared'=>0,'observations_compared_matched'=>0,'observations_compared_sales'=>0];
+    'observations_compared'=>0,'observations_compared_matched'=>0,'observations_compared_sales'=>0,
+    'observations_closed'=>0,'observations_closed_sales'=>0,'observations_pending'=>0,'observations_pending_sales'=>0];
 dialogueObservationCheck($report()===$empty && $capture()===1,'unconfirmed dialogue must get a first estimate');
 $general=$all();
 dialogueObservationCheck(count($general)===1 && !$general[0]['individual'] && $general[0]['source']==='baseline'
@@ -76,14 +77,20 @@ $db->prepare("UPDATE conversations SET lead_outcome='won',lead_close_reason=NULL
     lead_outcome_updated_at=?,lead_outcome_manager_id=1")->execute([$receipt['sale_date'],$receipt['sale_amount'],gmdate('Y-m-d H:i:s',$when)]);
 $db->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
     VALUES (1,'sales_pipeline_outcome_observed','manager','1',?)")->execute([json_encode($receipt)]);
-$won=array_replace($open,['observations_matched'=>1,'observations_sales'=>1,'observations_priced'=>1]);
-dialogueObservationCheck($report(29)===$open && $report()===$won,'one confirmed sale in the mature period without trip attribution');
+$closed=array_replace($open,['observations_closed'=>1,'observations_closed_sales'=>1]);
+$pending=array_replace($closed,['observations_pending'=>1,'observations_pending_sales'=>1]);
+$won=array_replace($closed,['observations_matched'=>1,'observations_sales'=>1,'observations_priced'=>1]);
+dialogueObservationCheck($report(1)===$closed && $report(29)===$pending && $report()===$won,
+    'a confirmed sale is visible once before maturity, never a quality pair until its horizon closes');
+$db->exec('SAVEPOINT earlier; UPDATE manager3_dialogue_observations SET horizon_unix=observed_unix+20*86400 WHERE individual=0');
+dialogueObservationCheck($report(29)===$won,'a mature prior takes precedence over a provisional individual forecast');
+$db->exec('ROLLBACK TO earlier; RELEASE earlier');
 $db->exec('SAVEPOINT before_late');
 $shift=$db->prepare('UPDATE manager3_dialogue_observations SET observed_unix=?,horizon_unix=? WHERE individual=1');
 $shift->execute([$when-1,$when+30*86400-1]);
 dialogueObservationCheck($report(35)===$won,'an ineligible individual observation cannot hide an earlier valid general forecast');
 $db->exec('DELETE FROM manager3_dialogue_observations WHERE individual=0');
-dialogueObservationCheck($report(35)===$open,'exclude a sale on the forecast day');
+dialogueObservationCheck($report(35)===$closed && $report(29)===$closed,'exclude a sale on the forecast day');
 $db->exec('ROLLBACK TO before_late; RELEASE before_late');
 $db->exec('SAVEPOINT no_price; UPDATE conversations SET lead_sale_amount=NULL');
 $db->prepare('UPDATE conversation_events SET payload_json=?')->execute([json_encode(array_replace($receipt,['sale_amount'=>null]))]);
@@ -106,7 +113,7 @@ foreach ([
     "INSERT INTO lead_outcome_trip_bindings VALUES (1,1,'{}','bad')",
 ] as $change) {
     $db->exec('SAVEPOINT before_check;'.$change);
-    dialogueObservationCheck($report()['observations_matched']===0,'unknown sale: '.$change);
+    dialogueObservationCheck($report()['observations_matched']===0 && $report(29)['observations_pending']===0,'unknown sale: '.$change);
     $db->exec('ROLLBACK TO before_check; RELEASE before_check');
 }
 foreach ([
@@ -122,7 +129,8 @@ foreach ([
 $db->exec("UPDATE conversations SET lead_outcome='lost',lead_close_reason='plans_changed',lead_sale_date=NULL,lead_sale_amount=NULL");
 $loss=array_replace($receipt,['outcome'=>'lost','sale_date'=>null,'sale_amount'=>null,'reason_key'=>'plans_changed']);
 $db->prepare('UPDATE conversation_events SET payload_json=?')->execute([json_encode($loss)]);
-dialogueObservationCheck($report()===array_replace($open,['observations_matched'=>1]),'confirmed loss');
+dialogueObservationCheck($report()===array_replace($open,['observations_closed'=>1,'observations_matched'=>1])
+    && $report(29)===array_replace($open,['observations_closed'=>1,'observations_pending'=>1]),'confirmed loss');
 $db->exec('DELETE FROM conversations');
 dialogueObservationCheck(!$all(),'private observations cascade with dialogue');
 
@@ -173,15 +181,46 @@ foreach ([
         && !$racing->query('SELECT COUNT(*) FROM manager3_dialogue_observations')->fetchColumn(),'stale input: '.$change);
 }
 
-$pages=dialogueObservationFixture($now);
-for ($id=3;$id<=111;++$id) {
-    $pages->exec("INSERT INTO conversations (id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,
-            external_chat_id,last_message_at)
-        SELECT $id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,external_chat_id,last_message_at
-        FROM conversations WHERE id=1;
-        INSERT INTO messages SELECT id+$id*100,$id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id
-        FROM messages WHERE conversation_id=1");
+$archive=static function()use($now): PDO {
+    $pages=dialogueObservationFixture($now);
+    for ($id=3;$id<=111;++$id) {
+        $pages->exec("INSERT INTO conversations (id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,
+                external_chat_id,last_message_at)
+            SELECT $id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,external_chat_id,last_message_at
+            FROM conversations WHERE id=1;
+            INSERT INTO messages SELECT id+$id*100,$id,direction,sender_type,text,created_at,channel,metadata_json,sender_id,external_message_id
+            FROM messages WHERE conversation_id=1");
+    }
+    return $pages;
+};
+foreach ([
+    "INSERT INTO conversation_events (conversation_id,event_type) SELECT id,'tour_booking_record' FROM conversations WHERE id>87",
+    "INSERT INTO conversation_events (conversation_id,event_type) SELECT id,'sales_pipeline_outcome_observed' FROM conversations WHERE id>87",
+    "INSERT INTO lead_outcome_trip_bindings (conversation_id) SELECT id FROM conversations WHERE id>87",
+    "UPDATE conversations SET external_chat_id='another' WHERE id>87",
+    $shadow."; INSERT INTO modeled_conversion_profile_sources
+        SELECT 'anytour','message',id*100+11,'max','10',CAST(id AS TEXT),id,'scope_excluded' FROM conversations WHERE id>87"
+] as $denyFresh) {
+    $pages=$archive();
+    $pages->exec($denyFresh);
+    dialogueObservationCheck(Manager3DialogueObservations::capture($pages,$now)===48 && !$pages->inTransaction()
+        && $pages->query('SELECT COUNT(*) FROM manager3_dialogue_observations WHERE conversation_id BETWEEN 64 AND 87')->fetchColumn()===24
+        && !$pages->query('SELECT COUNT(*) FROM manager3_dialogue_observations WHERE conversation_id>87')->fetchColumn(),
+        'ineligible recent rows cannot displace the newest eligible forecasts: '.$denyFresh);
 }
+$pages=$archive();
+$pages->setAttribute(PDO::ATTR_STATEMENT_CLASS,[DialogueObservationChange::class,[$pages,
+    "INSERT INTO conversation_events (conversation_id,event_type) VALUES(111,'tour_booking_record')"]]);
+dialogueObservationCheck(Manager3DialogueObservations::capture($pages,$now)===47 && !$pages->inTransaction()
+    && $pages->query('SELECT MAX(conversation_id) FROM manager3_dialogue_observations')->fetchColumn()===110,
+    'a booking during the fresh scan excludes that forecast at commit without losing other rows');
+$pages=$archive();
+$pages->exec("INSERT INTO conversation_events (conversation_id,event_type) SELECT id,'tour_booking_record' FROM conversations WHERE id>61");
+for ($i=0;$i<4;++$i) Manager3DialogueObservations::capture($pages,$now);
+dialogueObservationCheck($pages->query('SELECT COUNT(*) FROM manager3_dialogue_observations')->fetchColumn()===60
+    && $pages->query('SELECT MAX(conversation_id) FROM manager3_dialogue_observations')->fetchColumn()===61,
+    'the archive cursor still covers every eligible dialogue beyond a full reserve of ineligible rows');
+$pages=$archive();
 $page=static fn()=>Manager3DialogueObservations::capture($pages,$now);
 dialogueObservationCheck($page()===48 && $pages->query('SELECT MAX(conversation_id) FROM manager3_dialogue_observations')->fetchColumn()===111,
     'one bounded page includes the freshest enquiries');
@@ -252,6 +291,8 @@ $fit->prepare("UPDATE conversations SET lead_outcome='won',lead_close_reason=NUL
     ->execute([$receipt['sale_date'],$receipt['sale_amount'],gmdate('Y-m-d H:i:s',$when)]);
 $fit->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
     VALUES (1,'sales_pipeline_outcome_observed','manager','1',?)")->execute([json_encode($receipt)]);
+dialogueObservationCheck(Manager3DialogueObservations::report($fit,$now+20*86400)===array_replace($pending,
+    ['observations_compared'=>1]),'a sale after an offer is still one provisional outcome');
 dialogueObservationCheck(Manager3DialogueObservations::report($fit,$now+32*86400)===array_replace($won,
     ['observations_compared'=>1,'observations_compared_matched'=>1,'observations_compared_sales'=>1]),
     'one sale belongs to both stages without being counted twice in the main population');

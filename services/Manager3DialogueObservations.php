@@ -32,17 +32,23 @@ final class Manager3DialogueObservations
     /** Reserve half of each batch for progress beyond the newest enquiries.
      * The cursor advances over denied and unscorable rows too. A later pass
      * can pick up late assessments even when the last message did not change. */
-    private static function candidates(PDO $pdo): array
+    private static function candidateRows(PDO $pdo,array $policy,int $now): array
     {
         $cursor=$pdo->query('SELECT last_id FROM manager3_dialogue_observation_cursor WHERE id=1')->fetchColumn();
         if ($cursor===false) throw new RuntimeException('forecast_cursor_unavailable');
         $open=self::open($pdo);
-        $fresh=$pdo->query("SELECT /*+ MAX_EXECUTION_TIME(300) */ c.id FROM conversations c
+        $recent=$pdo->query("SELECT /*+ MAX_EXECUTION_TIME(300) */ c.id FROM conversations c
             LEFT JOIN manager3_dialogue_observations g ON g.conversation_id=c.id AND g.individual=0 AND g.after_offer=0
             LEFT JOIN manager3_dialogue_observations p ON p.conversation_id=c.id AND p.individual=1 AND p.after_offer=0
             WHERE $open AND (COALESCE(p.conversation_id,g.conversation_id) IS NULL OR EXISTS (SELECT 1 FROM messages m
                 WHERE m.conversation_id=c.id AND m.id>COALESCE(p.latest_message_id,g.latest_message_id)))
-            ORDER BY c.last_message_at DESC,c.id DESC LIMIT ".self::HALF_PAGE)->fetchAll(PDO::FETCH_COLUMN);
+            ORDER BY c.last_message_at DESC,c.id DESC LIMIT ".(2*self::HALF_PAGE))->fetchAll(PDO::FETCH_COLUMN);
+        // Check a bounded reserve before assigning fresh slots. Already booked,
+        // inaccessible or mismatched rows must not consume the entire first half.
+        // Keep profile and receipt checks off the full archive sort.
+        $admitted=$recent ? self::page($pdo,$recent,$policy,$now) : [];
+        $fresh=array_slice(array_intersect($recent,array_keys($admitted)),0,self::HALF_PAGE);
+        $rows=array_intersect_key($admitted,array_flip($fresh));
         $count=2*self::HALF_PAGE-count($fresh);
         $skip=$fresh ? 'AND c.id NOT IN ('.implode(',',array_fill(0,count($fresh),'?')).')' : '';
         $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(300) */ c.id FROM conversations c
@@ -54,7 +60,9 @@ final class Manager3DialogueObservations
             $q=$pdo->prepare('UPDATE manager3_dialogue_observation_cursor SET last_id=? WHERE id=1 AND last_id=?');
             $q->execute([$next,$cursor]);
         }
-        return array_merge($fresh,$other);
+        if ($other) $rows+=self::page($pdo,$other,$policy,$now);
+        ksort($rows,SORT_NUMERIC);
+        return $rows;
     }
 
     private static function channel(): string
@@ -111,9 +119,7 @@ final class Manager3DialogueObservations
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         if (!$mysql) new ModeledConversionStream($pdo);
         $policy=Manager3ForecastObservations::accessSql($pdo);
-        $ids=self::candidates($pdo);
-        if (!$ids || hrtime(true)>$deadline) return 0;
-        $rows=self::page($pdo,$ids,$policy,$now);
+        $rows=self::candidateRows($pdo,$policy,$now);
         if (!$rows || hrtime(true)>$deadline) return 0;
         [$signals,$packages]=Manager3ForecastObservations::inputs($pdo,array_values($rows),$now);
         if (hrtime(true)>$deadline) return 0;
@@ -170,8 +176,8 @@ final class Manager3DialogueObservations
         }
     }
 
-    /** No training or amounts on this read path. Require a single CRM event
-     * consistent with the conversation and entirely inside the mature horizon. */
+    /** No training or amounts on this read path. Count verified early outcomes
+     * separately until their horizon closes. Never include them in quality pairs. */
     public static function report(PDO $pdo,int $now): array
     {
         self::guard($pdo,$now);
@@ -242,8 +248,9 @@ final class Manager3DialogueObservations
     {
         $out=['observations_total'=>0,'observations_individual'=>0,'observations_matched'=>0,
             'observations_sales'=>0,'observations_priced'=>0,'observations_compared'=>0,
-            'observations_compared_matched'=>0,'observations_compared_sales'=>0];
-        $last=$matched=$count=0;
+            'observations_compared_matched'=>0,'observations_compared_sales'=>0,
+            'observations_closed'=>0,'observations_closed_sales'=>0,'observations_pending'=>0,'observations_pending_sales'=>0];
+        $last=$matched=$pending=$count=0;
         foreach ($rows as $r) {
             if (++$count>30000 || hrtime(true)>$deadline) throw new RuntimeException('validation_limit');
             if (!hash_equals($r['scope_sha256'],Manager3ForecastObservations::scopeHash($r))
@@ -254,34 +261,51 @@ final class Manager3DialogueObservations
             if ($post && (!$r['individual'] || !in_array($r['fit'],['match','partial','mismatch'],true))) continue;
             $out['observations_compared']+=(int)$post;
             $id=(int)$r['id'];
+            $closed=in_array($r['channel'],['max','telegram'],true) && in_array($r['lead_outcome'],['won','lost'],true);
+            $sold=(int)($r['lead_outcome']==='won');
             if ($id!==$last) {
                 $last=$id;
                 ++$out['observations_total'];
                 $out['observations_individual']+=(int)$r['individual'];
+                // Intersection of the retained observation cohort with CRM.
+                // A closure alone proves neither timing nor a valid pair.
+                $out['observations_closed']+=(int)$closed;
+                $out['observations_closed_sales']+=$closed ? $sold : 0;
             }
             // Count at most one pair. Prefer the first individual forecast when
             // eligible, retaining an earlier general forecast if that one is late.
-            if (($matched===$id && !$post) || !$r['event_id'] || !in_array($r['channel'],['max','telegram'],true)
-                || !in_array($r['lead_outcome'],['won','lost'],true)) continue;
+            if (($matched===$id && !$post) || !$r['event_id'] || !$closed) continue;
             $from=(int)$r['observed_unix'];
             $end=(int)$r['horizon_unix'];
             $at=ConversationRecordClock::read($r['receipt']);
             $base=(int)$r['base_rub'];
             $p=(int)$r['probability_ppm']/1000000;
-            if ($end<=$from || $end>$now || $end>$from+ModeledConversionSemanticPrediction::HORIZON_SECONDS
+            if ($end<=$from || $end>$from+ModeledConversionSemanticPrediction::HORIZON_SECONDS
                 || !$at || $at<=$from || $at>$end || $p<0 || $p>1 || $base<1 || $base>ModeledConversionDealValue::CAP
                 || abs((int)$r['value_rub']-round($p*$base))>1) continue;
             $window=Manager3ForecastValidation::resultWindow($r,$now);
             if (!$window || $from>=$window[0] || $end<$window[1]) continue;
-            $sold=(int)($r['lead_outcome']==='won');
             $amount=$r['lead_sale_amount'];
             if ($amount!==null && (!preg_match('/\A(?:0|[1-9][0-9]{0,9})\.[0-9]{2}\z/D',(string)$amount) || (float)$amount<=0)) continue;
+            if ($end>$now) {
+                if ($matched!==$id && $pending!==$id) {
+                    $pending=$id;
+                    ++$out['observations_pending'];
+                    $out['observations_pending_sales']+=$sold;
+                }
+                continue;
+            }
             if ($post) {
                 ++$out['observations_compared_matched'];
                 $out['observations_compared_sales']+=$sold;
             }
             if ($matched===$id) continue;
             $matched=$id;
+            if ($pending===$id) {
+                // A later row for this same conversation has a mature horizon.
+                --$out['observations_pending'];
+                $out['observations_pending_sales']-=$sold;
+            }
             ++$out['observations_matched'];
             $out['observations_sales']+=$sold;
             $out['observations_priced']+=(int)($sold && $amount!==null);

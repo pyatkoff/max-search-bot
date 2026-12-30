@@ -88,6 +88,13 @@ $db->exec("UPDATE messages SET text=REPLACE(REPLACE(text,'27.01','12.01'),'из 
 $one=static fn(array $extra=[])=>$read([10=>$extra+$current[10]])[10] ?? [];
 $check(!$one(['excluded'=>true]) && !$one(['latest_message_id'=>99]) && !$one(['customer_id'=>11]),'stale or forbidden scope');
 $check($one(['receipt_failed'=>true])['status']==='unverified' && $one(['new_handoff'=>true])['status']==='changed','non-transferable offer');
+$db->exec("SAVEPOINT old_clock; UPDATE messages SET metadata_json='{}' WHERE id=99");
+$gaps=[];
+$audit=Manager3IdeaValue::forecasts($db,[$current[10]+['project_key'=>'anytour','lead_outcome'=>'open']],
+    [10=>$question],$now,$settled,[],$gaps);
+$check(($audit[10]['offer_gap'] ?? null)==='clock' && $audit[10]['offer_status']==='unverified'
+    && !isset($audit[10]['fit']) && !isset($project($question)['offer_gap']),'missing send clock is visible only to the inventory');
+$db->exec("ROLLBACK TO old_clock; RELEASE old_clock");
 $mutate=static function(string $sql,string $status='') use ($db,$one,$check): void {
     $db->exec('SAVEPOINT mutation');
     $db->exec($sql);

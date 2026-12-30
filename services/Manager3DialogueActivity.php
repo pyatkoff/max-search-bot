@@ -306,12 +306,14 @@ final class Manager3DialogueActivity
                         || ($item['profile_id']===null && (!is_string($meta['source_key'] ?? null)
                             || trim($meta['source_key'])===''))) break;
                     $navigation=true;
-                    // Before explicit send boundaries existed, a verified
-                    // control followed by an undated owner receipt proves
-                    // outbound activity only. Never count the click as demand.
-                    if ($sent && $activity===null && $boundary===null && $at===null && !$clockOmitted && $item['profile_id']!==null
-                        && $type==='callback' && !empty($item['omissions']['action_or_unknown_message_type'])
-                        && is_string($meta['source_key'] ?? null) && trim($meta['source_key'])!=='') $legacyControl=true;
+                    // A long menu can fill the window. A verified owner send
+                    // after the last callback proves only one-way activity,
+                    // dated solely by the receipt when available. Native
+                    // rows were checked for absence of any tracked source.
+                    if ($sent && $boundary===null && ($at===null || $activity!==null) && !$clockOmitted
+                        && $type==='callback' && is_string($meta['source_key'] ?? null) && trim($meta['source_key'])!==''
+                        && ($item['profile_id']===null ? $mid===(int)$item['input_id']
+                            : !empty($item['omissions']['action_or_unknown_message_type']))) $legacyControl=true;
                     continue;
                 }
                 // Linked replies keep quoted bodies in metadata. Only the

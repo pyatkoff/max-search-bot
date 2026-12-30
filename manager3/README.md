@@ -151,6 +151,8 @@ Compare one coherent option at a time. An explicit choice narrows the set. Confi
 
 Count each detected dialogue once in `offers_total`. The exclusive results are `offers_compared`, `offers_no_options`, `offers_no_request`, `offers_changed`, `offers_expired` and `offers_unverified`. The `offers_prior_only` subset of unresolved results covers requests verifiable only at delivery. It is separate from the live fit. `offers_date_changed` is a subset of changed requests. `offer_scan_failed` counts affected projections when the additional reader is unavailable. The list still works in that case, but the audit is incomplete. `recent14_offers_detected` and `top_offers_detected` supply the denominators for `recent14_compared` and `top_fit_checked`. No delivery proof, individual estimate or message leaves the server in this report.
 
+The full inventory splits `offers_unverified` by the first check that prevented comparison. The `offers_gap_*` counts distinguish the history window, scope, receipt, missing send clock, delivery, publication cards, request context, reply context, form and other causes. They must sum to the unresolved total. Missing clocks on old selections cannot establish trip dates. A native, confirmed one-way manager send following a menu interaction can lower a prior. The menu itself supplies no intent, price or date.
+
 ### Offline validation against CRM
 
 The dialogue audit checks the same authorized CRM population without requiring a trip binding. A conversation may cover multiple requests, so these results cannot be used to adjust prices or probabilities. It counts wins separately at every step. For each of up to 100 recent outcomes it checks two independent sources.
@@ -171,6 +173,10 @@ Both automatic passes skip locked MySQL rows. They use the team projection for v
 Keep the first general estimate, the first individual estimate and the first individual estimate with a current comparison when available. When the first individual estimate already includes a comparison it serves both purposes. A subsequent pass cannot rewrite an earlier stage. The dialogue table holds scope and message references, probability, commission base and estimate, timing, source and fit indicators. It stores no message bodies. The dialogue cohort is separate from advertising and from the confirmed-trip correction. No retrospective records are inserted for finished deals.
 
 The observations probe counts eligible recorded conversations over 150 days. Count one result per conversation, preferring the first eligible individual estimate, and report the after-selection subset separately. Only a verifiable manager outcome before the original horizon and after the prediction day can qualify once the horizon closes. Missing outcomes are unknown. A conversation may cover several trips. No dialogue-level adjustment is applied.
+
+The fresh half of the dialogue collector checks a bounded reserve of recent candidates before assigning slots. Already booked and inaccessible conversations can no longer consume those slots. The independent cursor still advances through older rows. The collector rechecks each admitted row at commit.
+
+In the retained dialogue cohort, `observations_closed` and `observations_closed_sales` count the intersection with current native CRM closures and wins, including unverified outcomes. The CRM sample and this cohort have different denominators. A verified outcome still within its forecast horizon appears once in `observations_pending` and, for a sale, `observations_pending_sales`. A qualifying mature pair takes precedence. Provisional outcomes never contribute to calibration or measured accuracy. Missing counters in earlier snapshots mean unavailable.
 
 Run the private CLI from an AnyTour installation for manual checks.
 

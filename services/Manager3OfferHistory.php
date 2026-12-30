@@ -183,6 +183,9 @@ final class Manager3OfferHistory
                 : (!empty($item['receipt_failed']) ? 'receipt' : 'scope');
             return ['status'=>'unverified']+$base;
         }
+        // Distinguish an undated legacy send from a dated send rejected
+        // by the delivery checks. Neither is permission to infer a date.
+        if ($evidence!==null && $sent===null) $evidence['missing_clock'][$item['id']]=true;
         if ($evidence!==null && $turns[$index]['verified']) {
             $evidence[$item['id']]=isset($cards[$index]) ? 'cards'
                 : (ManagerSentSelectionPage::eligible($turns[$index]['text']) ? 'link' : 'text');

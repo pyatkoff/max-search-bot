@@ -13,7 +13,7 @@ function publicManager3Feed(mixed $value): array
     if (!is_array($value['checks'])) return ['ok'=>false];
     $checks=[];
     $extra=[];
-    $groups=publicManager3OutcomeGroups();
+    $groups=publicManager3OutcomeGroups($value);
     // Earlier snapshots did not measure dialogue recording.
     if (!array_key_exists('observations',$value['checks'])) {
         $value=array_diff_key($value,array_flip($groups['observations']));
@@ -49,8 +49,12 @@ function publicManager3Feed(mixed $value): array
     return $core+['checks'=>$checks]+$extra;
 }
 
-function publicManager3OutcomeGroups(): array
+function publicManager3OutcomeGroups(array $input=[]): array
 {
+    // Older reports have no provisional outcomes. Once a field is present,
+    // require all four counters from the same observation probe.
+    $ledger=['observations_closed','observations_closed_sales','observations_pending','observations_pending_sales'];
+    if (!array_intersect_key($input,array_flip($ledger))) $ledger=[];
     return [
         'collect'=>['validation_recorded','validation_observations','validation_matched','validation_sales'],
         'retrospective'=>['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
@@ -60,12 +64,21 @@ function publicManager3OutcomeGroups(): array
         'dialogue'=>publicManager3DialogueCounters(),
         'observations'=>['observations_total','observations_individual','observations_matched',
             'observations_sales','observations_priced','observations_compared',
-            'observations_compared_matched','observations_compared_sales'],
+            'observations_compared_matched','observations_compared_sales',...$ledger],
     ];
 }
 
 function publicManager3ObservationsValid(array $a): bool
 {
+    if (isset($a['observations_closed'])) {
+        $pending=$a['observations_pending'];
+        $wins=$a['observations_pending_sales'];
+        $closed=$a['observations_closed'];
+        $sales=$a['observations_closed_sales'];
+        if ($closed>$a['observations_total'] || $sales>$closed || $wins>$pending
+            || $wins+$a['observations_sales']>$sales
+            || $pending-$wins+$a['observations_matched']-$a['observations_sales']>$closed-$sales) return false;
+    }
     return $a['observations_individual']<=$a['observations_total']
         && $a['observations_matched']<=$a['observations_total']
         && $a['observations_sales']<=$a['observations_matched']
@@ -78,7 +91,10 @@ function publicManager3ObservationsValid(array $a): bool
 /** Unversioned reports use a single strict projection. Preserve field order. */
 function publicManager3Inventory(array $value): array
 {
-    $groups=publicManager3OutcomeGroups();
+    $groups=publicManager3OutcomeGroups($value);
+    $offerGaps=['offers_gap_history_window','offers_gap_scope','offers_gap_receipt','offers_gap_clock',
+        'offers_gap_delivery','offers_gap_cards','offers_gap_request_context','offers_gap_reply_context',
+        'offers_gap_form','offers_gap_other'];
     $summary = ['ok'=>$value['ok']];
     foreach (['open','eligible','forecasted','baseline','missing_forecast','pending','covered_pending',
         'active','deferred','excluded','assigned_pending','owner_missing','missing','duplicates','pages'] as $name) {
@@ -116,7 +132,7 @@ function publicManager3Inventory(array $value): array
             'offers_expired','offers_unverified','offer_scan_failed','recent14_offers_detected','top_offers_detected',
             'offers_prior_only','recent14_prior_only','offers_date_changed'],
         ['index_rows','index_forecasted','index_live','index_skipped','index_missed'],
-        $groups['crm'],$groups['dialogue'],$groups['observations'],
+        $groups['crm'],$groups['dialogue'],$groups['observations'],$offerGaps,
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
         foreach ($group as $key) {
@@ -134,6 +150,8 @@ function publicManager3Inventory(array $value): array
             || $summary['all_general']!==$reasons || $summary['all_history_only']>$summary['all_behavioural']
             || $summary['all_behavioural']>$summary['all_individual']) return ['ok'=>false];
     }
+    if (isset($summary['offers_gap_other']) && array_sum(array_intersect_key($summary,array_flip($offerGaps)))
+        !==($summary['offers_unverified'] ?? null)) return ['ok'=>false];
     if (isset($summary['offers_total'])) {
         $sum=0;
         foreach (['compared','no_options','no_request','changed','expired','unverified'] as $name) {

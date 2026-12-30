@@ -324,4 +324,30 @@ $run([...$period,$cheaper],'unverified');
 $run([...$answers(['date'=>'12,01,2027','city'=>'Казань','adults'=>'1и 1ребенок 14лет','nights'=>'от 6 до 8']),$quote],'compared','mismatch');
 $run([...$answers(['date'=>'Январь']+$base),['ai',$qa['date']],['customer','12.01.27'],$quote],'compared','partial');
 $run([...$answers(['date'=>'Январь']+$base),['ai',$qa['date']],['customer','12.02.27'],$quote],'unverified');
+$group=['date'=>'12.01.2027','city'=>'Н.Новгород','country'=>'Египет','adults'=>'2 взрослых 2 ребенок 16лет8 лет','nights'=>'6_7'];
+$run([...$answers($group),$quote],'compared','mismatch');
+$run([...$answers(['adults'=>'Двое взрослых и дети 14 и 11 лет']+$group),$quote],'compared','mismatch');
+foreach (['2 взрослых 2 ребенка 16 лет','2 взрослых 2 ребенка 18лет8 лет','2 взрослых 2 ребенка 6или8 лет',
+    '2 взрослых 2 ребенка 6лет8 лет и бабушка','2 взрослых 2 ребенка 68 лет','2 взрослых и дети 1,5 лет'] as $unclear) {
+    $run([...$answers(['adults'=>$unclear]+$group),$quote],'unverified');
+}
+$run([...$answers(['date'=>'С 12 января по 20 января 2027'.PHP_EOL.'2 взрослых 2 детей','city'=>'Казань','ages'=>'11 и 7']),$family],'compared','mismatch');
+$run([...$answers(['date'=>'С 20 января по 12 января 2027'.PHP_EOL.'2 взрослых 2 детей','city'=>'Казань','ages'=>'11 и 7']),$quote],'unverified');
+$run([...$answers(['date'=>'С 12 января 7 дней','city'=>'Казань','adults'=>'Двое взрослых и дети 14 и 11 лет','nights'=>'от 6 до 7']),$family],'compared','mismatch');
+$run([...$answers(['children'=>'Нет детей','country'=>'Египет','nights'=>'7']+$base),$quote],'compared','match',true);
+$run([...$answers(['children'=>'Ребенок 9 лет','country'=>'Египет','nights'=>'7']+$base),$family],'compared','partial');
+$run([...$answers(['children'=>'Ребенок 7 лет','country'=>'Египет','nights'=>'7']+$base),$family],'compared','partial');
+$run([...$answers(['children'=>'Ребенок 19 лет','country'=>'Египет']+$base),$family],'unverified');
+foreach (['Сочи'=>'Россия','Коломбо'=>'Шри-Ланка'] as $resort=>$country) {
+    $form=$answers(['country'=>$resort,'nights'=>'7']+$base);
+    $run([...$form,['manager',str_replace('Египет, Хургада',$country.', '.$resort,$body)]],'compared','match',true);
+    $run([...$form,['manager',str_replace('Египет, Хургада',$country,$body)]],'compared','partial');
+    $run([...$form,$quote],'compared','mismatch',true);
+}
+$askAgain=['ai','Вам нужно вылететь 12.01.2027 и вернуться 21.01.2027 или можно вылететь в любой день с 12.01.2027 по 21.01.2027?'];
+$window=[['ai',$qa['date']],['customer','12.01.2027-21.01.2027'],$askAgain,['customer','В любой день можно вылететь'],
+    ...$answers(['city'=>'Казань','country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'7']),$askAgain];
+$run([...$window,['customer','Можно вылететь в любой день с 12.01.2027 по 21.01.2027'],$quote],'compared','match',true);
+$run([...$window,['customer','Можно вылететь в любой день с 12.01.2027 по 22.01.2027'],$quote],'unverified');
+$run([...$window,['customer','Даты поездки'],$quote],'unverified');
 echo "OK $n offer comparisons\n";
