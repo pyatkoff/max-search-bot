@@ -443,7 +443,7 @@ final class Manager3IdeaFeed
         return $checks;
     }
 
-    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null): array
+    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null,bool $pair=false): array
     {
         if (!$rows) return [];
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
@@ -466,7 +466,11 @@ final class Manager3IdeaFeed
         }
         unset($reminder);
         $gaps=$audit ? [] : null;
-        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$inputs,$now,$settled,$packages,$gaps);
+        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$inputs,$now,$settled,$packages,$gaps,$pair);
+        if ($pair && $audit) {
+            $audit($rows,$work,$inputs,$values,$settled);
+            return [];
+        }
         $checks=$role==='admin' ? self::deliveryChecks($pdo,$actor,$rows,$work,$now) : [];
         $ranked = [];
         foreach ($rows as $row) {
@@ -531,6 +535,78 @@ final class Manager3IdeaFeed
         $ranked=self::ranked($pdo,$owner,$role,array_values($assigned),$now,Manager3ForecastCalibration::current($pdo,$now));
         if ($role!==Manager3ReadAccess::role($owner)) throw new Manager3IdeaChanged();
         return count(array_intersect($ids,array_column($ranked,'id')));
+    }
+
+    /** Private, current-dialogue review only. Use the same activity clocks
+     * as the CLI inventory, including an old conversation with a new input.
+     * The cursor advances over every inspected row, including non-offers. */
+    public static function offerReviewPage(PDO $pdo,int $actor,int $after,int $limit,int $now,int $fence): array
+    {
+        if ($pdo!==ConversationDb::connection() || $pdo->inTransaction() || $after<0 || $fence<$after
+            || $limit<1 || $limit>50 || ProjectConfig::projectId()!=='anytour'
+            || Manager3ReadAccess::role($actor)!=='admin') throw new Manager3IdeaChanged();
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $owner=InternalOwnerDialogueScope::conversationSql('c');
+        $human=ManagerReplyQueueService::humanSql('last_input',$mysql).' AND '.Manager3TurnSignals::notRestartSql('last_input');
+        $clock=ConversationRecordClock::sql('s.metadata_json',$mysql);
+        $tail=str_replace('s.metadata_json','tail.metadata_json',$clock);
+        $start=$now-Manager3IdeaValue::ACTIVITY_WINDOW;
+        $sql="SELECT c.id,cc.external_user_id FROM conversations c
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            LEFT JOIN messages s ON s.id=(SELECT last_input.id FROM messages last_input
+                WHERE last_input.conversation_id=c.id AND $human ORDER BY last_input.id DESC LIMIT 1)
+            LEFT JOIN messages tail ON tail.id=(SELECT x.id FROM messages x WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1)
+            WHERE c.id>? AND c.id<=? AND $open AND NOT $owner AND c.channel IN ('max','telegram')
+                AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
+                AND COALESCE(c.lead_stage_key,'new') NOT IN ('won','lost')
+                AND (($clock) BETWEEN $start AND $now OR ($tail) BETWEEN $start AND $now)
+            ORDER BY c.id LIMIT ".($limit+1);
+        $q=$pdo->prepare($sql);
+        $q->execute([$after,$fence]);
+        $ids=$q->fetchAll(PDO::FETCH_KEY_PAIR);
+        $more=count($ids)>$limit;
+        if ($more) array_pop($ids);
+        $rows=self::offerResults($pdo,$actor,$ids,$now);
+        return ['rows'=>$rows,'more'=>$more,'after'=>$ids?(int)array_key_last($ids):$after];
+    }
+
+    private static function offerResults(PDO $pdo,int $actor,array $ids,int $now): array
+    {
+        if (!$ids) return [];
+        $rows=self::candidates($pdo,$actor,'admin',0,array_keys($ids));
+        if (count($rows)!==count($ids) || ManagerConversationAccessPolicy::visibleRows($actor,$rows)!==$rows)
+            throw new Manager3IdeaChanged();
+        $out=[];
+        $collect=static function($batch,$work,$inputs,$values,$settled) use (&$out,$ids): void {
+            foreach ($batch as $row) {
+                $id=$row['id'];
+                $v=$values[$id] ?? [];
+                if (isset($settled[$id]) || !empty($work[$id]['restricted']) || !empty($inputs[$id]['support'])
+                    || ($inputs[$id]['sol']['reason_code'] ?? '')==='support' || ($inputs[$id]['next_action'] ?? '')==='no_contact'
+                    || !in_array($row['lead_outcome'],[null,'open'],true) || in_array($row['lead_stage_key'],['won','lost'],true)) continue;
+                if (!$v || ($v['offer_status'] ?? '')==='unavailable') throw new Manager3IdeaChanged();
+                $after=$v['offer_status'] ?? $v['fit'] ?? 'none';
+                if (in_array($after,['unknown','none'],true)) continue;
+                $prior=$v['sent_fit'] ?? 'none';
+                $row['external_user_id']=$ids[$id];
+                $row['offer_review']=['before'=>$v['before_fit'] ?? $after,'after'=>$after,
+                    'prior_before'=>$v['before_sent_fit'] ?? $prior,'prior_after'=>$prior,
+                    'reason'=>$v['offer_reason'] ?? 'compared','evidence'=>$v['offer_evidence'] ?? 'unknown'];
+                $out[]=$row;
+            }
+        };
+        self::ranked($pdo,$actor,'admin',$rows,$now,[],$collect,true);
+        if (Manager3ReadAccess::role($actor)!=='admin') throw new Manager3IdeaChanged();
+        return $out;
+    }
+
+    public static function stillOfferReview(PDO $pdo,array $cards,int $actor,int $now): bool
+    {
+        if ($pdo!==ConversationDb::connection() || $pdo->inTransaction() || count($cards)>50
+            || ProjectConfig::projectId()!=='anytour' || Manager3ReadAccess::role($actor)!=='admin') return false;
+        return self::offerResults($pdo,$actor,array_column($cards,'external_user_id','id'),$now)===$cards;
     }
 
     /** Recheck after the unlocked session wait, including same-second changes of turn or task owner. */
