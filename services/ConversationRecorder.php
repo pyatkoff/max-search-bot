@@ -256,12 +256,32 @@ class ConversationRecorder
     /** An elliptical reply can refer only to the immediately preceding native prompt. */
     public static function precedingManagerOffer($chatId, string $inputId, string $externalId): ?array
     {
+        return self::precedingNativePrompt($chatId, $inputId, $externalId, 'manager_offer_boundary');
+    }
+
+    /** Mark only this turn's question. A failed transport must not create a pending answer. */
+    public static function expectDestinationQuestion($chatId, string $inputId, string $question): void
+    {
+        if (self::solInputId($chatId) !== $inputId) return;
+        self::$solInput['destination_question'] = [
+            'text'=>$question,
+            'boundary'=>self::managerOfferBoundary((int)self::$solInput['conversation_id']),
+        ];
+    }
+
+    public static function followsDestinationQuestion($chatId, string $inputId, string $externalId, array $questions): bool
+    {
+        return self::precedingNativePrompt($chatId, $inputId, $externalId, 'destination_list_boundary', $questions) !== null;
+    }
+
+    private static function precedingNativePrompt($chatId, string $inputId, string $externalId, string $key, ?array $questions = null): ?array
+    {
         try {
             $boundary = self::solBoundary($chatId, $inputId);
             if (!$boundary || $externalId === '') return null;
             // Select the predecessor before checking its author. Never skip over
             // another customer message or a human reply to find an older offer.
-            $q = ConversationDb::connection()->prepare("SELECT turn.input_meta, p.conversation_id, p.metadata_json
+            $q = ConversationDb::connection()->prepare("SELECT turn.input_meta, p.conversation_id, p.metadata_json, p.text
                 FROM (SELECT m.metadata_json AS input_meta, c.channel, c.id AS conversation_id,
                     (SELECT MAX(prev.id) FROM messages prev WHERE prev.conversation_id=c.id AND prev.id<m.id) AS prior_id"
                     .$boundary[0]." AND m.external_message_id=?) turn
@@ -276,8 +296,8 @@ class ConversationRecorder
             $prior = ConversationRecordClock::read($row['metadata_json']);
             if ($at === null || $prior === null || $prior > $at || $at - $prior > 1800) return null;
             $meta = json_decode($row['metadata_json'],true);
-            if (!isset($meta['manager_offer_boundary'])
-                || $meta['manager_offer_boundary'] !== self::managerOfferBoundary((int)$row['conversation_id'])) return null;
+            if (($questions !== null && !in_array($row['text'], $questions, true)) || !isset($meta[$key])
+                || $meta[$key] !== self::managerOfferBoundary((int)$row['conversation_id'])) return null;
             return ['period_button_hash'=>$meta['period_button_hash'] ?? null];
         } catch (Throwable $ignored) {
             return null;
@@ -452,7 +472,13 @@ class ConversationRecorder
             // Mirror only offers actually sent by the native bot. A subsequent
             // restart or handoff invalidates them even without a new message.
             $button = ($metadata['manager_offer_button'] ?? false) === true;
-            unset($metadata['manager_offer_button'], $metadata['manager_offer_boundary']);
+            unset($metadata['manager_offer_button'], $metadata['manager_offer_boundary'], $metadata['destination_list_boundary']);
+            $expected = self::$solInput['destination_question'] ?? null;
+            if (isset($expected['boundary']) && $senderType === 'ai' && $expected['text'] === $text
+                && self::$solInput['conversation_id'] === $conversationId && self::$solInput['channel'] === $platform) {
+                $metadata['destination_list_boundary'] = $expected['boundary'];
+                unset(self::$solInput['destination_question']);
+            }
             if ($senderType === 'ai' && ProjectConfig::projectId() === 'anytour'
                 && in_array($platform, ['max','telegram'], true)
                 && (str_contains($text, '«Позвать менеджера»')

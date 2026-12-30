@@ -186,16 +186,24 @@ class DialogueController
                     'known_departure'=>count($cities) === 1 ? $cities[0]['city'] : null]);
                 return true;
             }
-            // Ask before either geographic resolver or model defaults can commit one of the two places.
+            // Handle alternatives before any geographic resolver or model can commit a single place.
             if (in_array('country', $missing, true)
                 && MaxSearchApi::getEditMode($chatId) === '' && ProjectConfig::projectId() === 'anytour'
                 && (($missing[0] ?? '') === 'country'
-                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))
-                && DestinationResolver::isDestinationPair($plainText)) {
-                $input = is_callable([ConversationRecorder::class, 'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
-                if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
-                MissingFieldQuestionService::send($chatId, 'country', ['destination_alternatives'=>true, 'sol_input'=>$input]);
-                return true;
+                    || (($missing[0] ?? '') === 'city' && SourceHandlingService::wantsAnotherHotel($chatId)))) {
+                $list = in_array($platform, ['max','telegram'], true) && DestinationResolver::isDestinationList($plainText);
+                if ($list || DestinationResolver::isDestinationPair($plainText)) {
+                    $input = is_callable([ConversationRecorder::class, 'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
+                    if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+                    if ($list) {
+                        MissingFieldQuestionService::sendForDestinationList($chatId, $missing, $input);
+                    } else {
+                        MissingFieldQuestionService::send($chatId, 'country', ['destination_alternatives'=>true, 'sol_input'=>$input]);
+                    }
+                    return true;
+                }
+                if ($missing[0] === 'country' && in_array($platform, ['max','telegram'], true)
+                    && self::destinationFollowUp($chatId, $plainText, $missing, $message['message_id'])) return true;
             }
             $departure = DepartureCityResolver::resolveAndStore($chatId, $text, ($missing[0] ?? '') === 'city');
             if (!empty($departure['field_answer'])) {
@@ -239,6 +247,48 @@ class DialogueController
             && MaxSearchApi::getEditMode($chatId) === ''
             && AiShortAnswerHandler::handlePartyCorrection($chatId, $plainText)) return true;
         StateMessageHandler::handle($message, $chatId, $status);
+        return true;
+    }
+
+    /** A bare count after a shared-needs question is not a day of the pending month. */
+    private static function destinationFollowUp($chatId, string $text, array $missing, string $externalId): bool
+    {
+        $number = preg_match('/\A\d{1,2}[.!]?\z/uD', $text);
+        $age = preg_match('/\A\d{1,2}\h*(?:лет|года?)[.!]?\z/iuD', $text);
+        $children = preg_match('/\A(?:\d\h*(?:реб[её]н(?:ок|ка)|детей)|без детей|детей нет|нет)[.!]?\z/iuD', $text);
+        $single = $number || $age || $children;
+        if (!$single && ($details = NeedValueResolver::labelledTripDetails($text)) === null) return false;
+        if ($externalId === '' || !is_callable([ConversationRecorder::class,'followsDestinationQuestion'])) return false;
+        $input = ConversationRecorder::solInputId($chatId);
+        if ($input === null) return false;
+        [$field, $options] = MissingFieldQuestionService::destinationListPrompt($chatId, $missing);
+        if ($field === 'country' || ($age && $field !== 'child_ages')
+            || ($children && !in_array($field, ['children','child_ages'], true))) return false;
+        $questions = [MissingFieldQuestionService::question($field, $options)];
+        if ($field === 'adults' && $options['ask_party']) {
+            $questions[] = MissingFieldQuestionService::question($field, $options + ['clarify_count'=>true]);
+        }
+        if (!ConversationRecorder::followsDestinationQuestion($chatId, $input, $externalId, $questions)) return false;
+        if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+
+        if (!$single) {
+            if (isset($details['adults']) && ($field !== 'adults' || !$options['ask_party'])) return false;
+            if (isset($details['nights']) && $field !== 'nights' && !($field === 'adults' && $options['ask_nights'])) return false;
+            NeedApplicationService::applyParameters($chatId, $details);
+        } elseif ($field === 'adults' && $options['ask_party']) {
+            MissingFieldQuestionService::send($chatId, $field, $options + ['sol_input'=>$input, 'clarify_count'=>true]);
+            return true;
+        } else {
+            $needs = MaxSearchApi::getAiSearchContext($chatId);
+            $knownChildren = (int)($needs['children'] ?? 0);
+            // A repeated headcount is not an age. Leave a changed party to the correction flow.
+            if ($children && $field === 'child_ages') {
+                if (NeedValueResolver::resolve('children', $text)['value'] !== $knownChildren) return false;
+            } else {
+                NeedApplicationService::resolveAndApply($chatId, $field, $text, ['children'=>$knownChildren]);
+            }
+        }
+        NeedProgressionService::advance($chatId, ['sol_input'=>$input, 'destination_list'=>true]);
         return true;
     }
 
