@@ -1,6 +1,6 @@
 {
     "ok": true,
-    "generated_at": "2026-12-30T23:16:10+00:00",
+    "generated_at": "2026-12-30T23:57:42+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
@@ -46,7 +46,7 @@
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-30T23:16:10Z",
+        "sampled_at": "2026-12-30T23:57:42Z",
         "available": true,
         "error": null,
         "mode": "send",
