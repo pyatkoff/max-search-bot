@@ -364,15 +364,19 @@ final class Manager3IdeaFeed
         return $best;
     }
 
+    /** Same candidate scope for the feed and its independent private inventory check. */
+    public static function managerPredicate(int $manager,array &$params): string
+    {
+        $params[]=$manager;
+        return '(c.manager_id IS NULL OR c.manager_id=?) AND '
+            .RegionalRoutingScopeService::candidatePredicate($manager,'c',$params);
+    }
+
     private static function candidates(PDO $pdo, int $actor, string $role, int $cursor, array $ids=[]): array
     {
         $where = Manager3ReadAccess::openPredicate($pdo);
         $params = [$cursor];
-        if ($role === 'manager') {
-            $params[] = $actor;
-            $where .= ' AND (c.manager_id IS NULL OR c.manager_id=?) AND '
-                .RegionalRoutingScopeService::candidatePredicate($actor, 'c', $params);
-        }
+        if ($role === 'manager') $where.=' AND '.self::managerPredicate($actor,$params);
         if ($ids) {
             $where .= ' AND c.id IN ('.implode(',', array_fill(0, count($ids), '?')).')';
             array_push($params, ...$ids);

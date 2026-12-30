@@ -158,6 +158,30 @@ This tests current server ordering. Screen continuity requires a separate
 browser check. Keep transcripts, individual assessments and private identifiers
 out of diagnostics and repository records.
 
+### Check one manager’s list and omissions
+
+An admitted administrator with the current-dialogue grant can follow
+`manager3_views.start_cursor` in a fresh ordinary inventory. The separate
+directory returns display names and signed choices for active AnyTour managers.
+Resolve ambiguous names before selecting. Use each cursor with
+`list_current_dialogues` under the same connection. No account switch occurs.
+
+* `ideas_cursor` follows the manager’s live Ideas pages. Pair rows by index with
+  `coverage.sections` and `coverage.positions`. Each section has its own one-based
+  positions. Use only `active` positions 1 through 10 for the first ten. Report
+  `backlog` and personal `deferred` rows separately.
+* `scope_cursor` independently traverses open native dialogues eligible for
+  the manager by assignment and routing, including visible unassigned rows.
+  Descending dialogue ID does not imply recent activity. Compare the sets by
+  dialogue ID and check the latest customer and manager messages before
+  judging whether an omission matters.
+
+Follow each `next_cursor` while `has_more` is true, including empty pages.
+Website conversations stay outside this inventory and gaps keep their original
+positions. Reads are live. Recheck positions and message revisions after a
+traversal. Restart with fresh cursors if the source or access changes. Store
+no individual findings, names, transcripts or cursors in repository records.
+
 ### Review recent Manager3 selections
 
 Only a current administrator with both the existing current-dialogue grant and

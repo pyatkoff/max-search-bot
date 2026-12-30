@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__.'/InternalOwnerDialogueScope.php';
+require_once __DIR__.'/DialogueReviewPerspective.php';
 require_once __DIR__.'/ConversationRecordClock.php';
 require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/ManagerAiTextRedactor.php';
@@ -11,6 +12,8 @@ require_once __DIR__.'/ManagerCallbackPresentationService.php';
 /** Private, bounded projections of existing live stores. No collector or business-state owner. */
 final class DialogueReviewReadService
 {
+    use DialogueReviewPerspective;
+
     public const MAX_OUTPUT_BYTES=65536;
     public const CURSOR_TTL=1200;
     public const MAX_MESSAGE_BYTES=32768;
@@ -35,8 +38,8 @@ final class DialogueReviewReadService
     public function inventory(int $admin,string $connection,array $args=[]):array
     {
         self::arguments($args,['limit','cursor'],50);
-        $ideas=str_starts_with($args['cursor']??'','m3.')||str_starts_with($args['cursor']??'','mo.');
-        return $this->read($admin,$connection,function(string $key,?array $cards=null,?array $offers=null)use($admin,$connection,$args):array{
+        $ideas=in_array(substr($args['cursor']??'',0,3),['m3.','mo.','mv.'],true);
+        return $this->read($admin,$connection,function(string $key,?array $cards=null,?array $offers=null,?array $view=null)use($admin,$connection,$args):array{
             $now=$this->now();$limit=$args['limit']??25;
             $state=$offers['state']??($cards===null&&isset($args['cursor'])?$this->decode($args['cursor'],'inventory',$key,$admin,$connection):null);
             $kind=$state['k']??'inventory';$newest=$kind==='inventory_newest';
@@ -55,13 +58,23 @@ final class DialogueReviewReadService
                 $ids=array_column($cards,'id');
                 $native=$ids?array_column($this->nativeRows(' AND c.id IN ('.implode(',',array_fill(0,count($ids),'?')).')',
                     $ids,count($ids)),null,'id'):[];
-                $rows=$positions=$tails=$reviews=[];
+                $rows=$positions=$tails=$reviews=$sections=[];
                 foreach($cards as$i=>$card){
                     $row=$native[$card['id']]??null;
-                    if(!$row)continue;
+                    if(!$row){
+                        if(($view['lane']??null)==='scope')self::fail('source_changed');
+                        continue;
+                    }
                     foreach(['customer_id','customer_channel_id','project_key','channel','status','manager_id','source_id','external_user_id']as$field)
                         if($row[$field]!==$card[$field])self::fail('source_changed');
-                    $rows[]=$row;$positions[]=$i+1;$tails[$row['id']]=(string)($card['latest_message_id']??'0');
+                    $rows[]=$row;
+                    if(($view['lane']??null)==='scope'){
+                        if($card!==$row)self::fail('source_changed');
+                        continue;
+                    }
+                    $positions[]=$view['positions'][$i]??($i+1);
+                    if($view!==null)$sections[]=$view['sections'][$i];
+                    $tails[$row['id']]=(string)($card['latest_message_id']??'0');
                     if($offers!==null)$reviews[$row['id']]=self::offerReview($card['offer_review']??null);
                 }
             }elseif($newest){
@@ -73,7 +86,7 @@ final class DialogueReviewReadService
             foreach($rows as$row){
                 $id=(string)$row['id'];$identity=$this->identity($row);$this->boundScopes[$id]=$identity;
                 $mark=$markers[$id]??['latest_message_id'=>'0','latest_event_id'=>'0','recorded_at_unix'=>null];
-                if($cards!==null&&$tails[$id]!==$mark['latest_message_id'])self::fail('source_changed');
+                if($cards!==null&&($view['lane']??null)!=='scope'&&$tails[$id]!==$mark['latest_message_id'])self::fail('source_changed');
                 $dialogues[]=[
                     'dialogue_id'=>$id,'dialogue_ref'=>$this->dialogueRef($row,$key,$admin,$connection),
                     'platform'=>$row['channel'],'status'=>$row['status'],'assigned'=>$row['manager_id']!==null,
@@ -112,11 +125,23 @@ final class DialogueReviewReadService
             }
             if($newest)$result['coverage']+=['order'=>'conversation_id_desc',
                 'latest_activity_inventory'=>false,'all_today_coverage'=>false];
-            if($offers!==null){
+            if($view!==null){
+                $result['next_cursor']=$view['next'];
+                $result['has_more']=$view['next']!==null;
+                if($view['lane']==='directory'){
+                    $result['coverage']['order']='manager3_directory';
+                    $result['manager3_views']=['managers'=>$view['managers']];
+                }elseif($view['lane']==='scope'){
+                    $result['coverage']['order']='manager3_scope';
+                }else{
+                    $result['coverage']+=['order'=>'manager3_view','positions'=>$positions,'sections'=>$sections];
+                }
+            }elseif($offers!==null){
                 $result['coverage']+=['order'=>'manager3_offers','window_days'=>14,'transcripts_returned'=>false];
                 $result['coverage']['transcripts_read']=true;
             }elseif($cards!==null)$result['coverage']+=['order'=>'manager3_ideas','positions'=>$positions];
             if(!isset($args['cursor'])&&!$this->historyAudit&&!$this->forecastReview){
+                $result['manager3_views']=['start_cursor'=>$this->viewCursor($admin,$connection,$key)];
                 $result['manager3_ideas']=['start_cursor'=>'m3.'.$this->encode(
                     ['v'=>1,'k'=>'manager3_ideas','e'=>$now+self::CURSOR_TTL],$key,$admin,$connection)];
                 $result['manager3_offers']=['start_cursor'=>'mo.'.$this->encode(
@@ -250,11 +275,12 @@ final class DialogueReviewReadService
         try{
             if($selectionSources)($this->selectionSourceAuthorize)($admin,$connection);
             $key=$this->key($admin,$connection);
-            $cards=$offers=null;
+            $cards=$offers=$view=null;
             if($ideaRequest!==null){
                 if($this->historyAudit||$this->forecastReview)self::fail('stale_cursor');
                 $offerScan=str_starts_with($ideaRequest['cursor'],'mo.');
-                $start=$this->decode(substr($ideaRequest['cursor'],3),$offerScan?'manager3_offers':'manager3_ideas',$key,$admin,$connection);
+                $lane=match(substr($ideaRequest['cursor'],0,3)){'mv.'=>'manager3_view','mo.'=>'manager3_offers',default=>'manager3_ideas'};
+                $start=$this->decode(substr($ideaRequest['cursor'],3),$lane,$key,$admin,$connection);
                 $before=$this->permission($admin);
                 if($before===null)self::fail('forbidden');
                 // The live feed reads committed state. Its forecast and contact checks
@@ -268,7 +294,9 @@ final class DialogueReviewReadService
                     if($retry&&($this->permission($admin)!==$before||Manager3ReadAccess::role($admin)!=='admin'))self::fail('permission_changed');
                     return $this->now();
                 };
-                if($offerScan){
+                if($lane==='manager3_view'){
+                    $view=$this->viewPage($start,$admin,$connection,$key,$ideaRequest['limit']??25,$clock,$asOf,$cards);
+                }elseif($offerScan){
                     $asOf=$clock(false);
                     $limit=$ideaRequest['limit']??25;
                     $after=(int)$start['a'];$fence=(int)$start['f'];
@@ -302,7 +330,7 @@ final class DialogueReviewReadService
             }
             $owned=true;$permission=$this->permission($admin);if($permission===null)self::fail('forbidden');
             if($cards!==null&&$permission!==$before)self::fail('permission_changed');
-            $result=$cards===null?$operation($key):$operation($key,$cards,$offers);
+            $result=$cards===null?$operation($key):$operation($key,$cards,$offers,$view);
             $this->pdo->rollBack();$owned=false;
             if($queryOnly!==null){$this->pdo->exec('PRAGMA query_only='.($queryOnly?'ON':'OFF'));$queryOnly=null;}
             // All release checks run outside the old source snapshot, including native subject ownership.
@@ -313,8 +341,11 @@ final class DialogueReviewReadService
             if($permission!==$this->permission($admin))self::fail('permission_changed');
             if($cards!==null){
                 if(Manager3ReadAccess::role($admin)!=='admin')self::fail('permission_changed');
-                $current=$offers!==null?Manager3IdeaFeed::stillOfferReview($this->pdo,$cards,$admin,$asOf)
-                    :Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',$cutoff);
+                $current=match(true){
+                    $view!==null=>$this->checkView($view,$start,$cards,$admin,$asOf),
+                    $offers!==null=>Manager3IdeaFeed::stillOfferReview($this->pdo,$cards,$admin,$asOf),
+                    default=>Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',$cutoff)
+                };
                 if(!$current)self::fail('source_changed');
                 if($permission!==$this->permission($admin))self::fail('permission_changed');
                 if($start['e']<$this->now()||!hash_equals($key,$this->key($admin,$connection)))self::fail('stale_cursor');
@@ -629,12 +660,20 @@ final class DialogueReviewReadService
         $body=base64_decode(strtr($m[1],'-_','+/').str_repeat('=',(4-strlen($m[1])%4)%4),true);
         try{$v=json_decode((string)$body,true,16,JSON_THROW_ON_ERROR);}catch(Throwable $e){self::fail('stale_cursor');}
         $keys=match($kind){'inventory','manager3_offers'=>['v','k','f','a','t','e'],'manager3_ideas'=>['v','k','e'],
+            'manager3_view'=>['v','k','e','l','s','a','p'],
             'dialogue'=>['v','k','d','r','e'],'context'=>['v','k','d','r','m','b','p','t','e'],default=>[]};
         $kinds=$kind==='inventory'&&(!$this->historyAudit||$this->forecastReview)?['inventory','inventory_newest']:[$kind];
         $now=$this->now();
         if(!is_array($v)||count($v)!==count($keys)||array_diff(array_keys($v),$keys)||($v['v']??null)!==1||!in_array($v['k']??null,$kinds,true)
             ||!is_int($v['e'])||$v['e']<$now||$v['e']>$now+self::CURSOR_TTL)self::fail('stale_cursor');
         if($kind==='manager3_ideas')return$v;
+        if($kind==='manager3_view'){
+            if(!in_array($v['l'],['directory','ideas','scope'],true)||!is_int($v['a'])||$v['a']<0
+                ||!is_int($v['p'])||$v['p']<1||($v['l']!=='ideas'&&$v['p']!==1)
+                ||($v['l']==='ideas'&&$v['a']>=200)||!is_string($v['s'])
+                ||($v['l']==='directory'?$v['s']!=='':!preg_match('/\A[a-f0-9]{64}\z/D',$v['s'])))self::fail('stale_cursor');
+            return$v;
+        }
         $inventory=in_array($kind,['inventory','manager3_offers'],true);
         foreach($inventory?['f','a']:($kind==='context'?['d','m','b']:['d'])as$field)
             if(!is_string($v[$field])||!self::decimal($v[$field],$field!=='d'))self::fail('stale_cursor');

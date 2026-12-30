@@ -12,6 +12,51 @@ final class Manager3ReadV1
         return method_exists($app, 'ideas') && is_callable([$app, 'ideas']);
     }
 
+    public static function supportsPerspective(Manager3ReadPortV1 $app): bool
+    {
+        return self::VERSION === Manager3ReadPortV1::VERSION && self::supportsIdeas($app)
+            && method_exists($app, 'perspective') && is_callable([$app, 'perspective'])
+            && method_exists($app, 'canSelectManager') && is_callable([$app, 'canSelectManager']);
+    }
+
+    /** A directory or a read-only projection of an independently authorized Ideas page. */
+    public static function perspective(Manager3ReadPortV1 $app, string $csrf, string $binding,
+        ?int $manager, int $page): array
+    {
+        if (!self::supportsPerspective($app) || $page<1 || $page>9007199254740991
+            || ($manager === null ? $page!==1 : ($manager<1 || $manager>9007199254740991))) {
+            throw new Manager3ReadDenied('unavailable', 400);
+        }
+        $snapshot = $app->perspective($csrf, $binding, $manager, $page);
+        $viewer = $snapshot['viewer_id'] ?? null;
+        if (($snapshot['ok'] ?? null)!==true || !is_int($viewer) || $viewer<1 || $viewer>9007199254740991
+            || $viewer===$manager || ($snapshot['view_manager_id'] ?? null)!==$manager) {
+            throw new UnexpectedValueException('invalid_manager3_perspective');
+        }
+        if ($manager === null) {
+            $managers = self::rows($snapshot['managers'], static function(array $row) use ($viewer) {
+                $item = self::fields($row, ['id','name']);
+                if (!is_int($item['id']) || $item['id']<1 || $item['id']>9007199254740991 || $item['id']===$viewer
+                    || !is_string($item['name']) || trim($item['name'])==='') {
+                    throw new UnexpectedValueException('invalid_manager3_manager');
+                }
+                return $item;
+            });
+            return ['ok'=>true, 'viewer_id'=>$viewer, 'managers'=>$managers];
+        }
+        [$data] = self::project('ideas', $snapshot, $binding, '');
+        foreach ($data['conversations'] as &$row) {
+            unset($row['fresh_question'], $row['fresh_deadline']);
+            if (!empty($row['defer_until'])) {
+                // Preserve the v1 timer shape without exposing the owner's write revision.
+                $row['defer_version'] = str_repeat('0',64);
+            } else {
+                unset($row['latest_message_id'], $row['defer_version'], $row['defer_now'], $row['defer_until']);
+            }
+        }
+        return $data + ['view_manager_id'=>$manager];
+    }
+
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
         ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false, int $page=1): array

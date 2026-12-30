@@ -238,7 +238,7 @@ test('only an explicit and current deferral can be written, even if cancellation
   assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
 });
 
-async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null) {
+async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
@@ -247,6 +247,7 @@ async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null
       if(version!==null)admission.headers.set('X-Manager3-Ghost-Watch',version);
       if(diagnostics!==null)admission.headers.set('X-Manager3-Ghost-Diagnostics',diagnostics);
       if(ideasVersion!==null)admission.headers.set('X-Manager3-Ideas',ideasVersion);
+      if(perspective!==null)admission.headers.set('X-Manager3-Perspective',perspective);
       return admission;
     }
     calls.push([url,options]);
@@ -254,6 +255,43 @@ async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null
   }});
   return {source,lifetime,calls,denials:()=>denials};
 }
+
+test('only an admitted perspective reads a manager list and binds every page to the same admin and target',async()=>{
+  for (const [ideas,view] of [[null,'1'],['1',null],['1','01'],['1','1, 1']]) {
+    const {source}=await watchSession(assert.fail,null,null,ideas,view);
+    assert.equal(source.readPerspectives,undefined);
+    assert.equal(source.readPerspective,undefined);
+  }
+  const managers=[{id:12,name:'Менеджер'},{id:13,name:'Менеджер'}];
+  const roster={ok:true,viewer_id:7,managers};
+  let result=roster;
+  const {source,calls,denials}=await watchSession(()=>response(result),null,null,'1','1');
+  const signal=new AbortController().signal;
+  assert.deepEqual(await source.readPerspectives(signal),managers);
+  for (const id of [undefined,null,0,'12',2.4,-5,2**53])
+    await denied(source.readPerspective(id,inbox,signal));
+  await denied(source.readIdeas({...inbox,view_manager_id:12},signal));
+  await denied(source.readPerspective(12,{...inbox,viewer_id:12},signal));
+  result={...page,view_manager_id:12};
+  assert.deepEqual(await source.readPerspective(12,{...inbox,page:3},signal),result);
+  const {csrf,binding}=session();
+  assert.deepEqual(calls.map(([,r])=>JSON.parse(r.body)),[
+    {action:'perspectives',csrf},{action:'ideas',view_manager_id:12,page:3,csrf}
+  ]);
+  assert.ok(calls.every(([url,r])=>url==='/manager/manager3-read.php' && r.headers['X-Manager3-Binding']===binding));
+  await denied(source.readIdeas(inbox,signal));
+  await denied(source.readPerspective(13,inbox,signal));
+  result=page;
+  await denied(source.readPerspective(12,inbox,signal));
+  result={...page,viewer_id:12,view_manager_id:12};
+  await denied(source.readPerspective(12,inbox,signal));
+  assert.equal(denials(),4);
+  for (const bad of [null,{},[{id:1,name:''}],[{id:'12',name:'A'}],[{id:12,name:'A',secret:'B'}],
+    [managers[0],managers[0]],[{id:1,name:'А'.repeat(121)}]]) {
+    result={...roster,managers:bad};
+    await denied(source.readPerspectives(signal));
+  }
+});
 
 test('Ideas requires its own admission version and sends only the bound read, never a rank or viewer',async()=>{
   for (const version of [null,'0','2','01','1, 1']) {

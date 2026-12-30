@@ -8,6 +8,7 @@ require_once __DIR__.'/Manager3ReadAccess.php';
 final class Manager3ReadApp implements Manager3ReadPortV1
 {
     private bool $started = false;
+    private bool $perspectiveAvailable = false;
 
     public function __construct(private readonly Closure $start, private readonly string $cookie) {}
 
@@ -55,7 +56,14 @@ final class Manager3ReadApp implements Manager3ReadPortV1
             || $current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) {
             self::deny(403);
         }
+        $this->perspectiveAvailable = $role === 'admin';
         return ['ok'=>true, 'actorId'=>$actor, 'csrf'=>$csrf, 'binding'=>$binding];
+    }
+
+    /** A UI hint on an already authenticated session, never authority on a later read. */
+    public function canSelectManager(): bool
+    {
+        return $this->perspectiveAvailable;
     }
 
     private function admit(string $csrf, string $binding): array
@@ -89,6 +97,30 @@ final class Manager3ReadApp implements Manager3ReadPortV1
         [$actor, $role] = $this->admit($csrf, $binding);
         require_once __DIR__.'/Manager3InboxSnapshot.php';
         return self::checked(Manager3InboxSnapshot::fromSession($csrf, true, page:$page), $actor, $role);
+    }
+
+    /** Optional v1 extension. A separate method prevents old APPs from silently
+     * ignoring a new parameter and returning the administrator's own queue. */
+    public function perspective(string $csrf, string $binding, ?int $manager, int $page): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        if ($role !== 'admin') self::deny(403);
+        if ($manager !== null) {
+            require_once __DIR__.'/Manager3InboxSnapshot.php';
+            $view = Manager3InboxSnapshot::fromSession($csrf, true, $page, viewManager:$manager);
+            return self::checked($view, $actor, $role);
+        }
+
+        require_once __DIR__.'/Manager3Perspective.php';
+        $current = Manager3ReadAccess::sessionActor($csrf);
+        if (!$current || $current() !== $actor) self::deny(403);
+        ProjectAccessService::initializeReadOnly();
+        $pdo = ConversationDb::connection();
+        if ($current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) self::deny(403);
+        $list = Manager3Perspective::managers($pdo, $actor);
+        if ($current() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role
+            || Manager3Perspective::managers($pdo, $actor) !== $list) self::deny(403);
+        return ['ok'=>true, 'viewer_id'=>$actor, 'managers'=>$list];
     }
 
     public function conversation(string $csrf, string $binding, int $id): array

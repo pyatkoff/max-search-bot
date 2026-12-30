@@ -49,6 +49,27 @@ foreach ([[$legacy,'test',400],[$app,'revoked',403]] as [$port,$csrf,$status]) {
     try { $read($port,true,$csrf); throw new LogicException('unexpected access'); }
     catch (Manager3ReadDenied $e) { if ($e->getCode() !== $status) throw $e; }
 }
+$perspective = static fn($port,?int $id) => Manager3ReadV1::perspective($port,'test',str_repeat('a',64),$id,1);
+foreach ([$legacy,$app] as $old) {
+    try { $perspective($old,8); throw new LogicException('ordinary queue returned as a manager perspective'); }
+    catch (Manager3ReadDenied $e) { if ($e->getCode() !== 400) throw $e; }
+}
+$extension = new class($app->page) extends IdeasLegacyPort {
+    public function canSelectManager(): bool { return true; }
+    public function ideas(string $csrf,string $binding,int $page=1): array { throw new LogicException(); }
+    public function perspective(string $csrf,string $binding,?int $manager,int $page): array { return $this->page; }
+};
+foreach ([null,7,9,'8'] as $wrong) {
+    $extension->page = $app->page + ($wrong===null ? [] : ['view_manager_id'=>$wrong]);
+    try { $perspective($extension,8); throw new LogicException('perspective identity mismatch'); }
+    catch (UnexpectedValueException $e) { if ($e->getMessage()!=='invalid_manager3_perspective') throw $e; }
+}
+$extension->page = $app->page + ['view_manager_id'=>8];
+if ($perspective($extension,8)!==$smart+['view_manager_id'=>8]) throw new RuntimeException('unexpected perspective fields');
+$directory=['ok'=>true,'viewer_id'=>7,'managers'=>[['id'=>8,'name'=>'Test']]];
+$extension->page=$directory+['secret'=>true];
+$extension->page['managers'][0]['login']='private';
+if ($perspective($extension,null)!==$directory) throw new RuntimeException('unexpected manager directory fields');
 $invalid = [null, [], ['action'=>'reply'], ['action'=>'raw']+$idea, ['reason'=>'hidden']+$idea,
     ['ghost'=>1]+$idea, ['at'=>'2027-02-29T09:00:00Z']+$idea, ['since'=>null]+$idea,
     ['since'=>'2028-02-29 10:00:00']+$idea, ['at'=>'2028-02-29T24:00:00Z']+$idea];

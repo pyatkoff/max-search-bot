@@ -31,6 +31,18 @@
 .m3in .m3in-refresh[aria-busy]{color:var(--gray);cursor:wait}
 .m3in .m3in-refresh,.m3in-decide button,.m3in .m3in-primary{display:inline-flex;align-items:center;justify-content:center;gap:7px}
 .m3in-queue:not([hidden]) ~ .m3in-channel:not([hidden]) + .m3in-refresh svg{display:none}
+.m3in .m3in-perspective:not([hidden]),.m3in-view{flex:none;margin:0 16px 10px;border-radius:12px;
+  background:var(--pane);color:var(--green);font-size:14px;font-weight:600}
+.m3in .m3in-perspective:not([hidden]){display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px}
+.m3in .m3in-perspective::after{content:"";margin:0 2px 3px auto;width:7px;height:7px;flex:none;
+  border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
+.m3in .m3in-perspective:enabled:hover,.m3in .m3in-view{background:var(--mint)}
+.m3in-view{display:grid;grid-template-columns:1fr auto;align-items:center;padding:0 8px 8px}
+.m3in-view strong{padding-inline:6px;font-size:13px}
+.m3in .m3in-view-exit{min-height:44px;padding:0 6px;font-size:13px;color:var(--green);border-radius:8px}
+.m3in-view-manager{grid-column:1/-1;width:100%;min-height:44px;border:1px solid var(--rule);border-radius:8px;
+  background:var(--paper);color:var(--ink);font:500 16px system-ui,sans-serif;padding:0 8px;text-overflow:ellipsis}
+.m3in-bar:has(~.m3in-view) .m3in-refresh:disabled,.m3in .m3in-perspective:disabled{opacity:.55;cursor:default}
 .m3in-query{position:relative;flex:none;padding:0 16px 10px}
 .m3in-query svg{position:absolute;left:29px;top:14px;color:var(--gray)}
 .m3in .m3in-search{display:block;width:100%;background:var(--pane);padding:10px 10px 10px 38px;border-radius:12px;border:1px solid var(--rule);font-size:16px}
@@ -69,6 +81,11 @@
   .m3in-bar{padding-block:0}
   .m3in-query{padding-bottom:4px}
   .m3in-notice:not(:empty){padding:0 14px 4px;font-size:13px}
+}
+@media(max-height:600px){
+  .m3in-side:has(.m3in-view){overflow-y:auto;overscroll-behavior:contain}
+  .m3in-side:has(.m3in-view)>*{flex:none}
+  .m3in-side:has(.m3in-view) .m3in-list{overflow:visible}
 }
 .m3in-list{overflow:auto;overscroll-behavior:contain;padding:0 8px 12px}
 .m3in .m3in-review-toggle{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:48px;

@@ -12,15 +12,16 @@ final class Manager3InboxSnapshot
 {
     public const DEFERRAL_SECONDS = 900;
 
-    public static function fromSession(string $csrf, bool $ideas=false, int $page=1, ?int $target=null): ?array
+    public static function fromSession(string $csrf, bool $ideas=false, int $page=1, ?int $target=null,
+        ?int $viewManager=null): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($sessionActor, null, $ideas, $page, $target) : null;
+        return $sessionActor ? self::read($sessionActor, null, $ideas, $page, $target, $viewManager) : null;
     }
 
     /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
     public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null,
-        bool $ideas=false, int $page=1, ?int $target=null): ?array
+        bool $ideas=false, int $page=1, ?int $target=null, ?int $viewManager=null): ?array
     {
         try {
             ProjectAccessService::initializeReadOnly();
@@ -29,19 +30,30 @@ final class Manager3InboxSnapshot
             if (!is_int($actor) || $pdo->inTransaction()) return null;
             $role = Manager3ReadAccess::role($actor);
             if ($role === null) return null;
+            // A manager is a filter for the ranked read only. The session, viewer,
+            // binding and checks on every unlocked wait belong to the administrator.
+            if ($viewManager !== null) {
+                if (!$ideas || $target !== null || $role !== 'admin') return null;
+                require_once __DIR__.'/Manager3Perspective.php';
+            }
+            $allowed = static fn():bool => $viewManager === null
+                ? !$pdo->inTransaction() && Manager3ReadAccess::role($actor) === $role
+                : Manager3Perspective::allowed($pdo, $actor, $viewManager);
 
             // Check the unlocked session before reading any conversation and again after I/O.
-            if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
+            if ($sessionActor() !== $actor || !$allowed()) return null;
             $pagination = [];
             if ($ideas) {
                 require_once __DIR__.'/Manager3IdeaFeed.php';
-                $start=static function(bool $retry) use ($sessionActor,$actor,$pdo,$role):int {
-                    if ($retry && ($sessionActor()!==$actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor)!==$role)) {
+                $owner = $viewManager ?? $actor;
+                $scope = $viewManager === null ? $role : 'manager';
+                $start=static function(bool $retry) use ($sessionActor,$actor,$allowed):int {
+                    if ($retry && ($sessionActor()!==$actor || !$allowed())) {
                         throw new RuntimeException('access_changed');
                     }
                     return time();
                 };
-                $visible = Manager3IdeaFeed::livePage($pdo,$actor,$role,$page,$start,$now,$pagination);
+                $visible = Manager3IdeaFeed::livePage($pdo,$owner,$scope,$page,$start,$now,$pagination);
                 $cutoff = gmdate('Y-m-d H:i:s', $now);
                 $more = $pagination['ideas_total'] > $pagination['ideas_page'] * 100;
             } else {
@@ -57,9 +69,10 @@ final class Manager3InboxSnapshot
             $portraits = ($avatars ?? new ManagerCustomerAvatarService())->cachedThumbnails($visible);
             // Revalidate the chosen page after the unlocked wait. Dialogue and
             // Ideas orderings differ but both recheck the exact selected turn.
-            if ($sessionActor() !== $actor || $pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
+            if ($sessionActor() !== $actor || !$allowed()) return null;
             if ($ideas) {
-                if (!Manager3IdeaFeed::stillOpen($pdo, $visible, $actor, $role, $cutoff)) return null;
+                if (!Manager3IdeaFeed::stillOpen($pdo, $visible, $owner, $scope, $cutoff)) return null;
+                if ($viewManager !== null && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible) return null;
             } elseif ($visible) {
                 $fresh = self::batch($pdo, $actor, $role, $now, 0, array_column($visible,'id'));
                 $fresh = self::withDeferrals($pdo, $actor, $role, $fresh, $now, false);
@@ -67,7 +80,7 @@ final class Manager3InboxSnapshot
                 ksort($expected);
                 if (array_column($fresh, null, 'id') !== $expected) return null;
             }
-            if ($pdo->inTransaction() || Manager3ReadAccess::role($actor) !== $role) return null;
+            if (!$allowed()) return null;
             $rows = [];
             if (!$ideas) {
                 $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone(ManagerAvailabilityService::BUSINESS_TIMEZONE));
@@ -104,7 +117,7 @@ final class Manager3InboxSnapshot
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
                 if ($ideas) {
                     $entry['idea'] = $row['idea'];
-                    if ($role==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
+                    if ($scope==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
                         $entry['delivery_check']=true;
                     }
                     // An interrupted turn can explain priority but cannot
@@ -130,17 +143,18 @@ final class Manager3InboxSnapshot
                 if (isset($portraits[$entry['id']])) $entry['portrait']=$portraits[$entry['id']];
                 $rows[]=$entry;
             }
+            if ($viewManager !== null) $pagination['view_manager_id'] = $viewManager;
             return ['ok'=>true, 'viewer_id'=>$actor, 'has_more'=>$more, 'conversations'=>$rows] + $pagination;
         } catch (Manager3IdeaChanged $changed) {
-            if (Manager3ReadAccess::role($actor) !== $role) return null;
+            if (!isset($allowed) || !$allowed()) return null;
             throw $changed;
         } catch (PDOException $failure) {
             // A lock timeout or transaction retry is not a revoked session.
             // Only an already admitted Ideas read with fresh identity/role
             // confirmation may surface as temporarily unavailable (HTTP 503).
-            if ($ideas && isset($actor,$pdo,$role) && !$pdo->inTransaction()
+            if ($ideas && isset($allowed) && !$pdo->inTransaction()
                 && in_array((int)($failure->errorInfo[1] ?? 0),[1205,1213,3024],true)
-                && $sessionActor()===$actor && Manager3ReadAccess::role($actor)===$role) {
+                && $sessionActor()===$actor && $allowed()) {
                 throw new Manager3IdeaChanged();
             }
             return null;

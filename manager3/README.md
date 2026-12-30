@@ -12,6 +12,15 @@ After a confirmed quote changes, the editor compares both full totals and marks 
 
 A manager can keep up to three separate trips for the same conversation. The current question remains in view. With multiple trips, the manager explicitly links it to each applicable trip before Ghost can be inserted there. The link is private to the current read and can be removed. Switching trips or changing the link clears the confirmed price, preview and any unedited insertion. The selected trip keeps its own manual answer, cursor and offers. Nothing infers the target of a date change or updates a different trip.
 
+## Review a manager’s Ideas
+
+In «Идеи», an AnyTour administrator can select «Посмотреть глазами менеджера»
+and choose an active manager. The list uses that manager’s visibility, ranking,
+backlog and deferrals. The administrator keeps their own session. Search and
+channel filters apply to the page on screen. Conversation opening, draft tools,
+replies and changes to deferrals are unavailable. «Выйти из просмотра» clears
+the selection and reloads the administrator’s list.
+
 ## Dialogue priority
 
 A Telegram restart stored as a plain `/start` message, optionally followed by a launch token, is a service command. Both pages keep the outstanding question and its original wait. The restart cannot trigger a new Sol assessment or revive an answered question.

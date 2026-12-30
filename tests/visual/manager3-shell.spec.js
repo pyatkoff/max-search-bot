@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas,onIdeas}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas,onIdeas,perspective=false}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3408,6 +3408,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(watch && action==='session')headers['X-Manager3-Ghost-Watch']='1';
     if(diagnostics && action==='session')headers['X-Manager3-Ghost-Diagnostics']='1';
     if(smartIdeas && action==='session')headers['X-Manager3-Ideas']='1';
+    if(perspective && action==='session')headers['X-Manager3-Perspective']='1';
     await route.fulfill({headers,json});
   });
   await page.setViewportSize({width:1080,height:680});
@@ -3785,6 +3786,146 @@ base('Manager3 Ideas delivery checks jump to the loaded subset across a long pag
   await expect(rows.nth(80)).toContainText('Гость 89');
   await expect(rows.nth(80)).toBeInViewport();
   expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
+const perspectiveName='Посмотреть глазами менеджера';
+function perspectiveRow(id,display_name) {
+  return {id,display_name,project_key:'anytour',channel:id%2?'telegram':'max',
+    priority_reason:'recent',next_action:'reply',latest_message_id:id,
+    fresh_question:true,last_preview_text:'Как забронировать тур на двоих?',
+    idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
+}
+
+async function openPerspective(page,serve) {
+  await page.clock.install();
+  const entry=perspectiveRow(7,'Общая очередь');
+  const state=await openCoreInbox(page,null,{smartIdeas:{conversations:[entry]},perspective:true,
+    inbox:{conversations:[{...entry,display_name:'Обычный диалог'}]},prepared:true,watch:true});
+  const requests=[];
+  page.on('request',request=>{
+    if (request.method()==='POST') requests.push(new URL(request.url()).pathname);
+  });
+  const reads=[];
+  await page.route('**/manager/manager3-read.php',async route=>{
+    const req=route.request(),body=req.postDataJSON();
+    if (body.action!=='perspectives' && !Object.hasOwn(body,'view_manager_id')) return route.fallback();
+    const headers={'Cache-Control':'no-store'};
+    expect(req.headers()['x-manager3-binding']).toBe('b'.repeat(64));
+    expect(body.csrf).toBe('a'.repeat(48));
+    if (body.action==='perspectives') {
+      expect(Object.keys(body).sort()).toEqual(['action','csrf']);
+      return route.fulfill({headers,json:{ok:true,viewer_id:2,managers:[
+        {id:8,name:'Светлана'}, {id:9,name:'Александра Фёдоровна Новгородцева'}]}});
+    }
+    expect(body.action).toBe('ideas');
+    expect([8,9]).toContain(body.view_manager_id);
+    reads.push([body.view_manager_id,body.page??1]);
+    const data=await serve(body);
+    if (!data) return route.fulfill({status:403,headers,json:{ok:false}});
+    return route.fulfill({headers,json:{ok:true,viewer_id:2,view_manager_id:body.view_manager_id,...data}});
+  });
+  await page.getByRole('button',{name:perspectiveName,exact:true}).click();
+  const select=page.getByRole('combobox',{name:'Менеджер',exact:true});
+  await expect(select.locator('option[value="8"]')).toHaveText('Светлана');
+  await expect(select).toHaveValue('');
+  await select.selectOption('8');
+  return {...state,select,reads,requests};
+}
+
+base('Manager3 perspective requires explicit capability even with Ideas enabled',async({page})=>{
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations:[perspectiveRow(7,'Турист')]}});
+  await expect(page.locator('.m3in-perspective,.m3in-view')).toHaveCount(0);
+  await expect(page.locator('.m3in-reply')).toHaveCount(1);
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 perspective keeps manager order, backlog and deferrals read-only',async({page},testInfo)=>{
+  const deal=perspectiveRow(7,'Ирина');
+  const question={...perspectiveRow(10,'Ирина'),last_preview_text:'Вылет из Казани на следующей неделе',
+    idea:{action:'prepare_selection',reason:'new_request',ghost:false,profit:true}};
+  const review={id:11,display_name:'Дмитрий',project_key:'anytour',channel:'max',priority_reason:'recent',
+    next_action:'review',last_preview_text:'Подумаем',idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  const held={...perspectiveRow(12,'Анна'),defer_version:'d'.repeat(64),defer_now:1000,defer_until:1900};
+  const {select,calls,reads,requests,errors}=await openPerspective(page,({view_manager_id})=>view_manager_id===8
+    ? {ideas_page:1,ideas_pages:1,ideas_total:3,deferred_total:1,backlog_total:1,
+      conversations:[deal,question,review,held]} : {conversations:[perspectiveRow(7,'Другая очередь')]});
+  const rows=page.locator('.m3in-row'),exit=page.getByRole('button',{name:'Выйти из просмотра'});
+  const forbidden=page.locator('.m3in-reply,.m3in-ghost,.m3in-decide,.m3in-compose,.m3in-undo,.m3in-enter,textarea');
+  await expect(rows.locator('.m3in-preview')).toHaveText([deal.last_preview_text,question.last_preview_text]);
+  await expect(page.locator('.m3in-page-info')).toContainText('Идей 2 · Отложено 1');
+  await expect(page.locator('.m3in-view')).toContainText('Только просмотр');
+  for(const width of [1440,768,430,390]) {
+    await page.setViewportSize({width,height:width>=768?900:844});
+    await expect(select).toHaveValue('8');
+    await expect(exit).toBeInViewport();
+    await expect(rows.first()).toBeInViewport();
+    await expect(forbidden).toHaveCount(0);
+    await bounded(page);
+    await testInfo.attach('ideas-perspective-'+width,{body:await page.screenshot(),contentType:'image/png'});
+  }
+  await rows.first().click();
+  const sheet=page.locator('.m3in-sheet');
+  await expect(sheet.locator('button')).toHaveText(['Закрыть']);
+  await expect(forbidden).toHaveCount(0);
+  await sheet.locator('.m3in-close').click();
+  await page.locator('.m3in-review-toggle').click();
+  await expect(rows.last()).toContainText('Дмитрий');
+  await page.locator('.m3in-postponed summary').click();
+  await expect(page.locator('.m3in-held')).toContainText('Анна');
+  await expect(forbidden).toHaveCount(0);
+  await select.selectOption('9');
+  await expect(rows).toHaveText([/Другая очередь/]);
+  await expect(page.locator('main')).not.toContainText(/Ирина|Дмитрий|Анна/);
+  await bounded(page);
+  await exit.click();
+  await expect(rows).toHaveText([/Общая очередь/]);
+  await expect(page.locator('main')).not.toContainText(/Светлана|Другая очередь/);
+  await expect(page.locator('.m3in-reply')).toHaveCount(1);
+  expect(reads.map(([id])=>id)).toContain(9);
+  expect(calls.every(([action])=>['session','ideas'].includes(action))).toBe(true);
+  expect(requests.every(path=>path==='/manager/manager3-read.php')).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 perspective retains the target on paging and clears a refused refresh',async({page})=>{
+  let denied=false;
+  const {reads,errors}=await openPerspective(page,({page=1})=>denied?null:{
+    ideas_page:page,ideas_pages:2,ideas_total:101,deferred_total:0,backlog_total:0,
+    conversations:page===1?Array.from({length:100},(_,i)=>perspectiveRow(i+1,'Гость '+(i+1))):[perspectiveRow(101,'Последний')]});
+  const rows=page.locator('.m3in-row');
+  await expect(rows).toHaveCount(100);
+  await page.locator('.m3in-page-next').click();
+  await expect(rows).toHaveText([/Последний/]);
+  denied=true;
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('main')).toContainText('Просмотр закрыт');
+  await expect(page.locator('main')).not.toContainText(/Светлана|Последний/);
+  // An automatic refresh can also run while WebKit lays out the long page.
+  expect(reads[0]).toEqual([8,1]);
+  expect(reads.every(([id])=>id===8)).toBe(true);
+  expect(reads.slice(-2)).toEqual([[8,2],[8,2]]);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 perspective ignores a late response after leaving for Dialogues',async({page})=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{release=resolve});
+  const fetching=new Promise(resolve=>{started=resolve});
+  const {errors}=await openPerspective(page,async()=>{
+    started();
+    await waiting;
+    return {conversations:[perspectiveRow(7,'Запоздалый результат')]};
+  });
+  await fetching;
+  try {
+    await page.locator('.m3-nav [data-view="dialogues"]').click();
+    await expect(page.locator('.m3in-row')).toContainText('Обычный диалог');
+  } finally {release()}
+  await page.getByRole('button',{name:'Идеи',exact:true}).click();
+  await expect(page.locator('.m3in-row')).toContainText('Общая очередь');
+  await expect(page.locator('main')).not.toContainText(/Светлана|Запоздалый результат/);
   expect(errors).toEqual([]);
 });
 

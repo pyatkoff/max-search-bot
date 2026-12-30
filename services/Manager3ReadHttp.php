@@ -35,6 +35,12 @@ final class Manager3ReadHttp
             $body = json_decode($raw, true, 4);
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
+            $viewManager = null;
+            if ($action === 'ideas' && array_key_exists('view_manager_id', $body)) {
+                $viewManager = $body['view_manager_id'];
+                if (!is_int($viewManager) || $viewManager < 1 || $viewManager > 9007199254740991) self::deny(400);
+                unset($body['view_manager_id']);
+            }
             $page = 1;
             if ($action === 'session') {
                 // A shell has no CSRF yet. Never return any business data on this path.
@@ -44,7 +50,7 @@ final class Manager3ReadHttp
             } elseif ($action === 'ideas' && array_key_exists('page', $body)) {
                 $page = $body['page'];
                 if (count($body) !== 3 || !is_int($page) || $page < 1 || $page > 9007199254740991) self::deny(400);
-            } elseif ($action === 'inbox' || $action === 'ideas') {
+            } elseif ($action === 'inbox' || $action === 'ideas' || $action === 'perspectives') {
                 if (count($body) !== 2) self::deny(400);
             } elseif ($action === 'attachment') {
                 $mid = $body['message_id'] ?? null;
@@ -72,7 +78,13 @@ final class Manager3ReadHttp
                 header('X-Manager3-Ghost-Watch: 1');
                 header('X-Manager3-Ghost-Diagnostics: 1');
                 if (Manager3ReadV1::supportsIdeas($app)) header('X-Manager3-Ideas: 1');
+                if (Manager3ReadV1::supportsPerspective($app) && $app->canSelectManager()) header('X-Manager3-Perspective: 1');
                 $host->respond($session, 200);
+            }
+            if ($action === 'perspectives' || $viewManager !== null) {
+                $data = Manager3ReadV1::perspective($app, $csrf, $binding, $viewManager, $page);
+                header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
+                $host->respond($data, 200);
             }
             if ($action === 'attachment') {
                 $file = $app->attachment($csrf, $binding, $cid, $mid, $index, $revision);
