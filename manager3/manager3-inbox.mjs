@@ -2469,18 +2469,37 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     label.textContent=original;
     trigger.removeAttribute('aria-busy');
     if (closed || doc.hidden || root.hidden || !root.isConnected || (connect && !doc.hasFocus())) return;
-    if (result && rows.includes(row)) applyDeferral(row,result);
-    // A return requested during this write must use a later list read.
-    if (request.refresh && selected===request.selected) {
+    if (result && rows.includes(row)) {
+      applyDeferral(row,result);
+      // Move only the confirmed question. A slow or failed poll must not
+      // leave the totals contradicting the visible personal deadline.
+      if (pagination) {
+        const change=result.until?1:-1;
+        setPagination({...pagination,total:pagination.total-change,deferred:pagination.deferred+change});
+      }
+    }
+    // Keep an explicit Back and the legacy inbox on their normal path.
+    // Refresh during a write on the ranked page needs only the new poll.
+    if (request.refresh && selected===request.selected && (request.returningFrom || !hasIdeasPage())) {
       loadList(request.returningFrom);
       return;
     }
     if (!rows.includes(row)) return;
     // The change can also move an idea back into the ranked page.
-    scheduleFeed(100);
-    if (result) return true;
+    if (result) {
+      scheduleFeed(100);
+      return true;
+    }
     if (sheet?.row===row) dismissPreview(true);
     const message=result===null?'Отсрочка или вопрос изменились. ':'Не удалось подтвердить изменение отсрочки. ';
+    // A conflict or missing acknowledgement is not loss of admission.
+    // Reconcile on the same page, even when its rows turn out unchanged.
+    if (hasIdeasPage()) {
+      feedStale=true;
+      notice.textContent=message+'Проверяем список…';
+      scheduleFeed(0);
+      return;
+    }
     // Never close another conversation, an editor or a different preview
     // to reconcile an uncertain write, and never retry the command.
     if (!selected && !sheet && !hold && !composingList() && doc.activeElement!==search &&

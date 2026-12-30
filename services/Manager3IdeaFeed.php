@@ -98,8 +98,15 @@ final class Manager3IdeaFeed
         $action = $pending ? ($input['next_action'] ?? null) : null;
         $support = $pending && ($code === 'support' || ($input['support'] ?? false));
         $urgent = $support || $code === 'urgent' || ($sol['priority'] ?? '') === 'high';
-        $booking = $pending && !$support && ($code === 'booking' || ($input['ready_to_book'] ?? false)
-            || (!empty($input['photo_decision']) && $age<self::DAY && !$undated && $action!=='no_contact'));
+        // A customer's named booking day is a priority hint, never a task,
+        // departure date, receipt, draft or permission to contact them.
+        $day=$input['booking_day'] ?? null;
+        $decisionCurrent=$day===null || ($now<$day+self::DAY && isset($input['input_at'])
+            && $input['input_at']<=$now && $action!=='no_contact');
+        $photo=!empty($input['photo_decision']) && !$undated && $action!=='no_contact'
+            && ($age<self::DAY || ($day!==null && $now>=$day));
+        $booking = $pending && !$support && ($code === 'booking'
+            || ($decisionCurrent && (!empty($input['ready_to_book']) || $photo)));
         // Use the shared full-series category only for ranking. It cannot confer
         // a draft, a new turn ID, financial evidence or a contact permission.
         $series=$pending ? ($work['series_reason']??null) : null;
