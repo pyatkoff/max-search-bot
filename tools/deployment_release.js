@@ -1103,6 +1103,14 @@ async function failedPublisherBodyTerminal(api,p=PUBLISHER_BODY_RECOVERY){
   requireValue(Buffer.isBuffer(bytes)&&bytes.length>0&&bytes.length<=2*1024*1024
     &&Buffer.from(bytes.toString('utf8')).equals(bytes),'original_terminal_log_unavailable');
   const lines=bytes.toString('utf8').split(/\r?\n/).filter(l=>/^\d{4}-\d\d-\d\dT[0-9:.]+Z release_slot=/.test(l));
+  // The generic gate error does not identify a checkout. Bind it to
+  // the failed preparation window and its single original stop marker.
+  if(p===CHECKOUT_2357_RECOVERY){
+    requireValue(prepare.started_at==='2026-12-30T20:52:55Z'&&prepare.completed_at==='2026-12-30T20:52:59Z',
+      'failed_terminal_executed');
+    requireValue(lines[0]==='2026-12-30T20:52:59.4478269Z release_slot=held reason=unclassified_gate',
+      'failed_terminal_reason_changed');
+  }
   if(p===LATE_OBSERVER_RECOVERY){
     requireValue(stamp(prepare.started_at)&&stamp(prepare.completed_at)&&prepare.started_at<'2026-12-29T21:00:10Z'
       &&prepare.completed_at>='2026-12-29T21:00:24Z'&&prepare.completed_at<'2026-12-29T21:00:39Z','failed_terminal_executed');

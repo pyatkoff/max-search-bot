@@ -3309,6 +3309,8 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const failed=wave.own;failed.status='completed';failed.conclusion='failure';f.runs.set(failed.id,failed);
   const failure=job('release-slot',failed,[step('Prepare the exact release proof before terminal publication','failure'),
     step(R.TERMINAL_BINDING_STEP,'skipped'),step(R.TERMINAL_STEP,'skipped')],'failure');failure.id=p.job_id;
+  if(p===R.CHECKOUT_2357_RECOVERY)
+    Object.assign(failure.steps[0],{started_at:'2026-12-30T20:52:55Z',completed_at:'2026-12-30T20:52:59Z'});
   if(p===R.LATE_OBSERVER_RECOVERY){
     Object.assign(failed,{created_at:'2026-12-29T20:58:25Z',updated_at:'2026-12-29T21:00:28Z'});
     Object.assign(failure.steps[0],{started_at:'2026-12-29T20:58:41Z',completed_at:'2026-12-29T21:00:24Z'});
@@ -3332,9 +3334,11 @@ function publisherBodyFixture(p=R.PUBLISHER_BODY_RECOVERY){
   const branchRuns=[native];
   f.api.jobLog=async id=>{
     equal(id,p.job_id,'only the fixed stopped original log is read');
+    if(p===R.CHECKOUT_2357_RECOVERY)
+      return Buffer.from('2026-12-30T20:52:59.4478269Z release_slot=held reason=unclassified_gate\n');
     if(p===R.LATE_OBSERVER_RECOVERY)
       return Buffer.from('2026-12-29T21:00:24.5708459Z release_slot=held reason=gates_changed\n');
-    const reason=[R.OBSERVER_TERMINAL_RECOVERY,R.CANCELLED_OBSERVER_RECOVERY,R.CHECKOUT_OBSERVER_RECOVERY,R.CHECKOUT_2357_RECOVERY].includes(p)
+    const reason=[R.OBSERVER_TERMINAL_RECOVERY,R.CANCELLED_OBSERVER_RECOVERY,R.CHECKOUT_OBSERVER_RECOVERY].includes(p)
       ?'unclassified_gate':'record_changed';
     return Buffer.from(T+' release_slot=held reason='+reason+'\n');
   };
@@ -3446,6 +3450,12 @@ async function checkoutObserverRecoveryCases(p=R.CHECKOUT_OBSERVER_RECOVERY){
       '6caeaec80df1fcb02d5c49caab62bfc036c6abea','f35ee5ac8cc3e91eaffb7050ddca05234e6228bdd39a03c951248966dd75f73d']);
   const observer=x=>x.f.jobs.get(p.checkout_run)[0];
   for(const [label,mutate,code='unclassified_gate']of [
+    ...(latest?[
+      ['unrelated failure window',x=>x.failure.steps[0].started_at=T,'failed_terminal_executed'],
+      ['changed stop time',x=>x.failure.steps[0].completed_at=T,'failed_terminal_executed'],
+      ['substituted log with same reason',x=>x.f.api.jobLog=async()=>Buffer.from(T+' release_slot=held reason=unclassified_gate\n'),
+        'failed_terminal_reason_changed'],
+    ]:[]),
     ['missing observer',x=>x.f.runs.delete(p.checkout_run)],
     ['foreign cancelled observer',x=>x.f.runs.set(prior.queued_run,{...x.f.runs.get(p.checkout_run),id:prior.queued_run})],
     ['extra job',x=>x.f.jobs.get(p.checkout_run).push({...copy(observer(x)),id:prior.queued_job})],
