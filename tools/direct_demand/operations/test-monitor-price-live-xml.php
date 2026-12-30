@@ -45,9 +45,10 @@ function curl_getinfo(object $c,int $key):int{return 200;}
 function curl_close(object $c):void {}
 
 $release=$argv[1]??'';
-$priced=in_array($release,['--priced-off','--priced-on'],true);
+$owner5=in_array($release,['--owner5-off','--owner5-on'],true);
+$priced=$owner5||in_array($release,['--priced-off','--priced-on'],true);
 $extension=$priced||in_array($release,['--max170-off','--max170-on'],true);
-$active=in_array($release,['--max170-on','--priced-on'],true);
+$active=in_array($release,['--max170-on','--priced-on','--owner5-on'],true);
 $modern=$extension||$release==='--current';
 $combined=$modern||$release==='--telegram';
 $checks=0;$clock=1800000000;
@@ -131,7 +132,9 @@ METHODS,$next);
     $endpoint="<?php /* exact MAX170 entry point */\n";
     $helper="<?php /* exact supplement reader */\n";
     $catalogueFile='{"rows":[17]}';
+    $archived=$only."\n/* five owner exclusions */\n";
     $pins=[
+        'b9191adb5d60e8f1101885e19234859d29becd1522f9f2400aebfcec7452ea7e'=>$archived,
         'd81aea39f8eb4aeb84c2b437ddaab97197a6df39377dc51a40bfee829884736a'=>$current,
         '9fe2e3c78f00e9d4563d270e890917f3efaecec9aab078e326b3bc1c974d1486'=>$next,
         '1819a79c1a55e8bf9e21813044d6ecdd2b578268cb241cd7686cf9b0aa1a9123'=>$only,
@@ -147,7 +150,7 @@ METHODS,$next);
     $originalEndpoint=$fixture['feed/hotel-offers.php'];
     $extraPaths=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile];
     if($extension){
-        $fixture[$reader]=$priced?$only:$next;
+        $fixture[$reader]=$owner5?$archived:($priced?$only:$next);
         $fixture['feed/hotel-offers.php']=$endpoint;
         $fixture=['services/Max190FeedSupplement.php'=>$helper,'resources/max190-feed-supplement.json'=>$catalogueFile]+$fixture;
     }
@@ -193,7 +196,13 @@ try{
     }
     check(monitor_price_live_max(),'live');
     if($modern){
-        check(monitor_price_live_mode(true)==='both' && PRICE_MAX170_ACTIVE===$active,'exact_tuple');
+        check(monitor_price_live_mode(true)==='both' && PRICE_MAX170_ACTIVE===$active
+            && defined('PRICE_TG_EXCLUSION5')===$owner5,'exact_tuple');
+        if($priced){
+            file_put_contents($reader,$owner5?$only:$archived);
+            rejects(fn()=>monitor_price_live_mode(true));
+            file_put_contents($reader,$fixture[$reader]);
+        }
         hook_ready_renderer_gate(false);
         foreach($fixture as $path=>$bytes){
             file_put_contents($path,$bytes.'!');

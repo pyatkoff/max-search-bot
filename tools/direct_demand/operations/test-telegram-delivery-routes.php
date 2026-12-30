@@ -52,7 +52,9 @@ routesTest(count($filtered)===1348 && !array_intersect_key($filtered,monitor_pri
 $filteredResult=TelegramDeliveryRoutes::reconcile($snap,$filtered,$filtered,$old,[],$now);
 routesTest($filteredResult===$r);
 routesDeny(fn()=>TelegramDeliveryRoutes::projection(preg_replace('~<offer id="tg_'.$first.'">.*?</offer>~s','',$filteredXml),$rev));
-routesTest(!array_intersect_key($r['fresh'],monitor_price_owner_excluded())&&count(monitor_price_owner_excluded())===288);
+routesTest(!array_intersect_key($r['fresh'],monitor_price_owner_excluded())&&count(monitor_price_owner_excluded())===293);
+routesTest(hash('sha256',json_encode(array_keys(monitor_price_owner_excluded()),JSON_THROW_ON_ERROR))
+    ==='e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb');
 $unknown=$snap;
 $blankId=array_key_first(array_filter($scope,fn($spec)=>!isset($spec['hold'])&&!in_array($spec['tv'],$ids,true)&&!isset(monitor_price_owner_excluded()[$spec['tv']])));
 foreach($unknown['items'] as &$item)if($item['tourvisorHotelId']===$blankId)$item['state']='unread';unset($item);
@@ -232,7 +234,7 @@ routesTest($feed[$first]['price']===31500.25 && $updated[$first]['price']===2150
 
 // This flag is immutable for one process. Do not leak it into tests importing the old projection fixture.
 if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
-    $added=array_keys(array_diff_key(monitor_price_owner_excluded(),monitor_price_previous_excluded()));
+    $added=array_keys(array_diff_key(monitor_price_excluded47(),monitor_price_previous_excluded()));
     routesTest(count($added)===47&&hash('sha256',json_encode($added,JSON_THROW_ON_ERROR))==='14e10e5def0fcd5b286ae26b8d6a0754d8d255ada9db44bff0c0b9a9f3228b22');
     $next47=$pauseXml(array_values(array_unique([...$paused,...$added])));
     routesDeny(fn()=>TelegramDeliveryRoutes::projection($next47,$rev));
@@ -242,5 +244,34 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
     routesDeny(fn()=>TelegramDeliveryRoutes::projection($cleanXml,$rev));
     routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$paused,...$added,$first]),$rev));
     routesTest(!array_intersect_key(TelegramDeliveryRoutes::reconcile($snap,$feed47,$feed47,$pending,[],$now)['fresh'],monitor_price_owner_excluded()));
-    echo "Exact 1297 Telegram rows after owner 47 exclusion, historical projection rejected in new mode.\n";
+    $five=[2803,22940,24744,28668,109335];
+    routesTest(array_keys(array_diff_key(monitor_price_owner_excluded(),monitor_price_excluded47()))===$five);
+    $active5=$pauseXml([...$paused,...$added,...$five]);
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($active5,$rev));
+    // Stale waiting IDs must not cause another attempt in either renderer mode.
+    $stale=$pending;
+    $stale['waiting']=array_values(array_unique([...$pending['waiting'],2803,28668,109335]));
+    $legacyQueue=TelegramDeliveryRoutes::reconcile($snap,$feed47,$feed47,$stale,[],$now);
+    routesTest(!array_intersect([...$legacyQueue['empty'],...$legacyQueue['waiting']],$five));
+    $return=$snap;
+    foreach($return['items'] as &$item)if(in_array($item['tourvisorHotelId'],$five,true)){
+        $item['state']='observed';
+        $item['offers']=[tg259TestOffer($item['tourvisorHotelId'],$now,31500.25)];
+    }
+    unset($item);
+    routesTest(TelegramDeliveryRoutes::reconcile($return,$feed47,$feed47,$stale,[],$now)===$legacyQueue);
+    define('PRICE_TG_EXCLUSION5',true);
+    $feed5=TelegramDeliveryRoutes::projection($active5,$rev);
+    routesTest(count($feed5)===1292 && $feed5===array_diff_key($feed47,array_flip($five)));
+    routesDeny(fn()=>TelegramDeliveryRoutes::projection($next47,$rev));
+    routesDeny(fn()=>TelegramDeliveryRoutes::reconcile($snap,$feed47,$feed5,$stale,[],$now));
+    routesTest(TelegramDeliveryRoutes::reconcile($snap,$feed5,$feed5,$stale,[],$now)===$legacyQueue);
+    routesTest(TelegramDeliveryRoutes::reconcile($return,$feed5,$feed5,$stale,[],$now)===$legacyQueue);
+    foreach($five as $tv){
+        $wrong=array_diff($five,[$tv]);
+        routesDeny(fn()=>TelegramDeliveryRoutes::projection($pauseXml([...$paused,...$added,...$wrong,$first]),$rev));
+        routesTest(isset($routes[$tv]) && !isset($legacyQueue['fresh'][$tv]));
+    }
+    routesTest(TelegramDeliveryRoutes::all()===$previous && $grant==='PRICE_NATIVE_TELEGRAM '.TelegramDeliveryRoutes::digest());
+    echo "Verified 1297 and 1292 Telegram route projections, five archived IDs never queued.\n";
 }

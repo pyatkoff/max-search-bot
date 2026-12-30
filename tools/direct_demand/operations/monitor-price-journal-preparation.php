@@ -201,6 +201,9 @@ function monitor_hook_previous_cursor($stream,string $path,string $bundleSha,str
     } elseif ($offset===1044931 && hash('sha256',substr($source,0,$offset))==='c125322d9fc113c749047affce973f090c015bae9ef25a25de4d036b289994ec') {
         // Price-only advertising changes no journal format, decoder or replay rule.
         $previous='6aeb7df81b3e66d79e635c13580f03fcb579d6beded0213ff8f0be24fd5952be';
+    } elseif ($offset===1046711 && hash('sha256',substr($source,0,$offset))==='8b03b661d5b793fa9c2eab6876a70b84f6b2a01f476ff94e313c2cfb8854674c') {
+        // The owner archive leaves journal encoding, proof and replay unchanged.
+        $previous='3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66';
     } else return null;
     if ($bundleSha===$previous) return null;
     $history=monitor_hook_prepared_history($stream,$path,$previous,$prior);
