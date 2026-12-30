@@ -440,6 +440,57 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Corrupt attachment metadata and a new first send remove old checks without breaking adjacent rows',
         !isset($after[615]['idea']['sales_check']) && !isset($after[616]['idea']['sales_check']) && isset($after[617]));
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 601 AND 623");
+    $lead="Направляю варианты с минимальной стоимостью на данный момент. Это нижняя граница бюджета для выбранного направления.  "
+        ."Если рассматриваете только этот бюджет, можем отталкиваться от этих вариантов:\n\n";
+    $priceCards="🌴 Island Bay 3*\n📅 06.01 на 9+1 ночей\n🔥 200 650 RUB\n\n"
+        ."🌴 Quiet Garden 2*\n📅 06.01 на 9+1 ночей\n🔥 203 000 RUB\n\n"
+        ."🌴 Hotel Palm (Ex. Summer Inn) 4*\n📅 04.01 на 10 ночей\n🔥 230 000 RUB";
+    $link="\n\nПодробнее здесь: https://qui-quo.ru/AA11-BB22";
+    $ask="С 03.01 +-3дня\nНа 10-11 ночей\nБюджет +-200тыс за 10 дней";
+    foreach ([624=>$priceCards,625=>str_replace('203 000 RUB','203 000 RUB за человека',$priceCards),
+        626=>str_replace('06.01','20.02',$priceCards),627=>$priceCards."\nПлюс билеты",628=>$priceCards."\nЕсли оплатите сегодня",
+        629=>str_replace('203 000 RUB','от 203 000 RUB',$priceCards)] as $cid=>$blocks) {
+        $seed($cid,'offer_sent',3,$ask,null,$lead.$blocks.$link);
+    }
+    $sub="Подборка туров https://qui-quo.ru/AA11-BB22\nОбратите внимание: к сожалению, вариантов с возвращением 14-го числа нет. "
+        ."На данный момент доступны только туры продолжительностью 6 ночей с возвращением 11-го числа.";
+    foreach ([630=>$sub,631=>$sub,632=>$selection] as $cid=>$reply) {
+        $seed($cid,'offer_sent',4,'На десять дней',null,$reply);
+        for ($j=1;$j<=18;++$j) {
+            $stampAt=$now-5*$day+$j;
+            $pdo->mutate("INSERT INTO messages VALUES(".($cid*100-$j).",$cid,'outbound','ai','Анкета','".$utc($stampAt)."',
+                'telegram',".$pdo->quote($stamp($stampAt)).",NULL,'button$j')");
+        }
+        $old=$now-20*$day;
+        $pdo->mutate("UPDATE messages SET id=".($cid*100-19).",metadata_json=".$pdo->quote($stamp($old))." WHERE id=".($cid*100).";
+            UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-4*$day))." WHERE id=".($cid*100+1));
+    }
+    $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=63101");
+    $checked=$testCards($now);
+    preparedReplyCheck('A bounded budget introduction preserves nearby dated options for review only',
+        ($checked[624]['idea']['sales_check']??null)==='opportunity' && $checked[624]['idea_next']==='review'
+        && $checked[624]['turn']===null && !$checked[624]['idea']['ghost']
+        && !array_filter(ManagerSelectionPackagePrice::parse($lead.$priceCards.$link),static fn($o)=>$o['amount']!==null));
+    preparedReplyCheck('Never infer a full tour from a conditional or incomplete package, or borrow the date of the expensive option',
+        !array_intersect([625,626,627,628,629],array_keys(array_filter($checked,static fn($r)=>isset($r['idea']['sales_check'])))));
+    preparedReplyCheck('A verified live offer retains a stated return substitution through form navigation, without reviving an old request',
+        ($checked[630]['idea']['sales_check']??null)==='changes' && !isset($checked[631]['idea']['sales_check'])
+        && !isset($checked[632]['idea']['sales_check']));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 624 AND 632");
+    foreach ([633=>'А ещё дешевле есть варианты? С 23 декабря до 29 декабря',
+        634=>'Есть дешевле с 12 января?',635=>'Есть дешевле с 23 декабря?',636=>'Не нужно дешевле с 23 декабря'] as $cid=>$question) {
+        $seed($cid,'working',2,$question,null,'Это нижняя граница бюджета для выбранного направления.');
+        $when=$now-2*$day-1800;
+        $receipt=$cid===635?'':'offer'.$cid;
+        $pdo->mutate("INSERT INTO messages VALUES(".($cid*100-1).",$cid,'outbound','manager',".$pdo->quote($selection).",
+            '".$utc($when)."','telegram',".$pdo->quote($stamp($when)).",'1','$receipt')");
+    }
+    $adjusted=$testCards($now);
+    preparedReplyCheck('Only a recent price objection on a delivered selection with upcoming dates needs a review after a budget floor reply',
+        ($adjusted[633]['idea']['sales_check']??null)==='changes'
+        && !array_intersect([634,635,636],array_keys(array_filter($adjusted,static fn($r)=>isset($r['idea']['sales_check'])))));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 633 AND 636");
+
 
     // A failed first response is a supervisor check only. A manual disposition
     // stays resolved, and a fresh question keeps its existing priority.
