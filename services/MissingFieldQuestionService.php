@@ -71,6 +71,14 @@ class MissingFieldQuestionService
             $city = htmlspecialchars($options['known_departure'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             return "Какой город вылета проверить первым? Напишите «{$city}» или полное название другого города.";
         }
+        if ($field === 'adults' && !empty($options['ask_party'])) {
+            $duration = !empty($options['ask_nights']) ? ' и на сколько ночей' : '';
+            $prefix = !empty($options['clarify_count']) ? 'Уточните, пожалуйста, к чему относится число. ' : '';
+            return $prefix."Сколько взрослых и детей поедет$duration? Если будут дети, укажите их возраст на момент поездки.";
+        }
+        if ($field === 'country' && !empty($options['destination_list'])) {
+            return 'С какого направления начнём поиск?';
+        }
         if ($field === 'country' && !empty($options['destination_alternatives'])) {
             return 'Какое из двух направлений проверить первым? Напишите название.';
         }
@@ -184,6 +192,9 @@ class MissingFieldQuestionService
                 $text = SolDialogueText::question($field, $options) ?? $text;
             }
             if (!ConversationRecorder::solTurnCurrent($chatId, $options['sol_input'])) return false;
+            if (!empty($options['destination_list']) && in_array($field, ['adults','children','child_ages','nights'], true)) {
+                ConversationRecorder::expectDestinationQuestion($chatId, $options['sol_input'], $text);
+            }
         }
         return IntegrationRegistry::messenger()->send($chatId, $text);
     }
@@ -218,9 +229,31 @@ class MissingFieldQuestionService
             : $messenger->sendWithButtons($chatId,$text,$buttons);
     }
 
+    /** Keep the destination open until a single country is needed for search. */
+    public static function destinationListPrompt($chatId, array $missing): array
+    {
+        $shared = array_intersect($missing, ['city','adults','children','child_ages','nights']);
+        $field = reset($shared) ?: 'country';
+        $trip = self::hasTripDates($chatId);
+        return [$field, [
+            'destination_list'=>true, 'trip_dates'=>$trip,
+            'ask_party'=>in_array('children', $shared, true),
+            'ask_nights'=>in_array('nights', $shared, true) && !$trip,
+        ]];
+    }
+
+    public static function sendForDestinationList($chatId, array $missing, ?string $input): bool
+    {
+        [$field, $options] = self::destinationListPrompt($chatId, $missing);
+        return self::send($chatId, $field, $options + ['sol_input'=>$input]);
+    }
+
     public static function sendForMissing($chatId, array $missing, array $options = []): bool
     {
         $field = (string)($missing[0] ?? '');
+        if ($field === 'country' && !empty($options['destination_list'])) {
+            return self::sendForDestinationList($chatId, $missing, $options['sol_input'] ?? null);
+        }
         return self::send($chatId, $field, $options);
     }
 

@@ -81,6 +81,29 @@ class NeedValueResolver
         return self::result(false, null, 'unsupported');
     }
 
+    /** Labelled counts and/or duration only. Never discard leftover clauses or assume zero children. */
+    public static function labelledTripDetails(string $text): ?array
+    {
+        if (strlen($text) > 256) return null;
+        $duration = [];
+        if (preg_match('/\A(?:(.+?)[,\h]+)??(?:на\h+)?(\d{1,2}\h*ноч(?:ь|и|ей))[.!]?\z/iuD', $text, $m)) {
+            $duration['nights'] = self::resolve('nights', $m[2])['value'];
+            if ($duration['nights'] === null) return null;
+            if ($m[1] === '') return $duration;
+            $text = $m[1];
+        }
+        if (preg_match('/\A([1-6]\h*взросл(?:ых|ый|ая|ые))(?:[,\h]+(без детей|детей нет|[0-3]\h*(?:реб[её]н(?:ок|ка)|детей)))?[.!]?\z/iuD', $text, $counts)) {
+            $adults = self::resolve('adults', $counts[1])['value'];
+            if ($adults === null) return null;
+            if (!isset($counts[2])) return ['adults'=>$adults] + $duration;
+            $children = self::resolve('children', $counts[2])['value'];
+            if ($children === null) return null;
+            return ['adults'=>$adults, 'children'=>$children] + $duration;
+        }
+        $party = self::partyBreakdown($text, null);
+        return $party === null ? null : $party + $duration;
+    }
+
     /** At the adults step, require a complete labelled child count and ages unless a total is pending. */
     public static function partyBreakdown(string $text, ?int $total): ?array
     {

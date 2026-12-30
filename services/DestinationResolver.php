@@ -39,6 +39,35 @@ class DestinationResolver
         return $names[0] !== $names[1];
     }
 
+    /** A complete list, not a request about the places or a single country plus its resort. */
+    public static function isDestinationList(string $text): bool
+    {
+        if (strlen($text) > 320 || !preg_match('//u', $text)) return false;
+        $list = preg_replace('~\A(?:(?:я|мы)\h+)?(?:рассмотр(?:ю|им)|рассматрива(?:ю|ем))(?:\h*:\h*|\h+)~iu',
+            '', trim($text), 1, $intro);
+        $items = preg_split('~\h*[,;/]\h*(?:(?:и|или|либо)\h+)?|\h+(?:и|или|либо)\h+~iu', rtrim($list, '.!'), 9);
+        // Bare pairs have their own clarification. An explicit list may also contain just two choices.
+        if (!$items || count($items) > 8 || count($items) < ($intro ? 2 : 3)) return false;
+        foreach ($items as $item) {
+            if (!preg_match('~\A[а-яёa-z]+(?:[-\h][а-яёa-z]+){0,3}\z~iuD', $item)) return false;
+        }
+
+        $places = [];
+        foreach (self::countryNames() as $country) {
+            $places[$country] = $country;
+            $places[preg_replace(['/я\z/u','/а\z/u'], ['ю','у'], $country)] = $country;
+        }
+        // These labels are for detecting alternatives only, never for seeding a search.
+        $places += ['гоа'=>'индия', 'бали'=>'индонезия'];
+        $seen = [];
+        foreach ($items as $item) {
+            $place = $places[self::norm($item)] ?? self::norm(self::standaloneResortCountry($item));
+            if ($place === '') return false;
+            $seen[$place] = true;
+        }
+        return count($seen) > 1;
+    }
+
     private static function countryNames(): array
     {
         return array_map([self::class,'norm'], array_column(self::allRows(self::$countryHL, ['UF_CID','UF_NAME']), 'UF_NAME'));

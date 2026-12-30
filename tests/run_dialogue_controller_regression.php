@@ -114,6 +114,7 @@ class DestinationCatalogRepository {
             $rows = $id === 2 ? [
                 ['UF_CID'=>1,'UF_NAME'=>'Египет'],['UF_CID'=>4,'UF_NAME'=>'Турция'],['UF_CID'=>47,'UF_NAME'=>'Россия'],
                 ['UF_CID'=>991,'UF_NAME'=>'Индонезия'],['UF_CID'=>993,'UF_NAME'=>'Шри-Ланка'],
+                ['UF_CID'=>5,'UF_NAME'=>'Вьетнам'],
             ] : ($id === 3 ? [
                 ['UF_TID'=>100,'UF_CID'=>47,'UF_NAME'=>'Самара','UF_PARENT_TID'=>0],
                 ['UF_TID'=>992,'UF_CID'=>991,'UF_NAME'=>'о. Бали','UF_PARENT_TID'=>0],
@@ -2183,6 +2184,194 @@ PHP
                 $check($platform.' explicit destination after the pair advances to party size',
                     [MaxSearchApi::getAiSearchContext($chat), end($sent)['text'] ?? null],
                     [['city'=>'Самара','country'=>'Индонезия'], MissingFieldQuestionService::question('adults')]);
+            }
+            foreach (['Рассматриваю Турцию и Гоа', 'Мы рассмотрим: Египет, Вьетнам или Шри Ланка.',
+                'Гоа, Шри-Ланка, Вьетнам, Египет', 'Бали / Египет / Као Лак',
+                'Турция либо Вьетнам либо Индонезия'] as $list) {
+                $check('recognize complete destination list: '.$list, DestinationResolver::isDestinationList($list), true);
+            }
+            foreach (['Турция или Египет', 'Рассматриваем Египет, Хургада', 'Шри-Ланка, Шри Ланка, Шри-Ланку',
+                'Египет, Индонезия, не Турция', 'Египет, Турция, Шри-Ланка?', 'Бали, Индонезия, отель',
+                'Рассматриваем Египет, Гоа, сколько стоит', 'Египет, Вьетнам, Гоа, на 7 ночей',
+                'Египет, Вьетнам, Гоа, позовите менеджера', 'Египет, Гоа, Турция, не пишите',
+                'Сравните Египет, Вьетнам и Турцию', 'Египет, Самара, Турция', 'из Самары, Бали, Египет',
+                'Египет, Вьетнам, Гоа, бронь', 'Египет, Вьетнам, Гоа, /start'] as $other) {
+                $check('leave mixed or ambiguous reply with its owner: '.$other, DestinationResolver::isDestinationList($other), false);
+            }
+            // A list of possible destinations is a qualification answer. A rejected
+            // model reply would otherwise send the generic verification fallback.
+            foreach (['max','telegram'] as $index=>$platform) {
+                $user = $chatBase + 8110 + $index;
+                $chat = $platform === 'max' ? -$user : $user;
+                $chats[] = $chat;
+                $base = $publications[$platform];
+                $post = $registry->registerPublication('anytour', $platform, $base['bot_key'], $base['channel_id'],
+                    $platform === 'max' ? 'mid.multi.destinations' : '993', ['text'=>'Отдых на море в мае','format'=>'native']);
+                $messenger = $platform === 'max' ? $maxMessenger : $telegramMessenger;
+                $mirror = new ReflectionProperty($messenger, 'recordOutbound');
+                $mirror->setValue($messenger, true);
+                $enter($platform, $user, $post['start_payload']);
+                // The native tail must be strictly newer than the publication entry.
+                $pdo->exec("UPDATE post_entries SET created_at=datetime('now','-1 minute') WHERE conversation_id IN
+                    (SELECT id FROM conversations WHERE external_chat_id='$chat')");
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                MaxSearchApi::$statuses[$chat] = MaxSearchApi::$statusAi;
+                $year = (int)date('Y')+1;
+                PendingMonthStore::set($chat, 5, $year, true, ['kind'=>'window','from'=>"02.05.$year",'to'=>"05.05.$year"]);
+                $period = PendingMonthStore::get($chat);
+                $savedSol = AiInvocationService::$sol;
+                $savedAnswer = AiInvocationService::$answer;
+                AiInvocationService::$sol = true;
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>''];
+                $sentBefore = count($sent);
+                AiInvocationService::$calls = []; MaxSearchApi::$parameterWrites = [];
+                $optionsText = 'Рассматриваем Шри-Ланка, Гоа, Вьетнам, Египет';
+                $native($platform, $user, ++$mid, $optionsText);
+                $check($platform.' several destinations advance to shared trip needs without choosing one',
+                    [array_column(array_slice($sent,$sentBefore),'text'), count(AiInvocationService::$calls),
+                     MaxSearchApi::$parameterWrites, MaxSearchApi::getSavedData($chat), DestinationResolver::getStored($chat),
+                     PendingMonthStore::get($chat)===$period],
+                    [['Сколько взрослых и детей поедет и на сколько ночей? Если будут дети, укажите их возраст на момент поездки.'],
+                     0, [], [65=>'4'], [], true]);
+                $native($platform, $user, $mid, $optionsText);
+                $check($platform.' redelivery of an options list is silent', count($sent)-$sentBefore, 1);
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'search',
+                    'parameters'=>['country'=>'Турция']];
+                $native($platform, $user, ++$mid, '2 взрослых, без детей, на 7 ночей');
+                $needs = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' party and nights after a list do not select a destination',
+                    [$needs['adults']??null, $needs['children']??null, $needs['nights']??null, $needs['country']??null,
+                     $needs['city']??null, PendingMonthStore::get($chat), end($sent)['text']??null, count(AiInvocationService::$calls)],
+                    [2,0,'7',null,'Самара',$period,'С какого направления начнём поиск?',0]);
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                $native($platform, $user, ++$mid, $optionsText);
+                $native($platform, $user, ++$mid, '2 взрослых, 1 ребёнок 6 лет, 9 ночей');
+                $needs = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' labelled family reply keeps the age and nights separate from dates and countries',
+                    [$needs['adults']??null, $needs['children']??null, $needs['child_ages']??null, $needs['nights']??null,
+                     $needs['country']??null, PendingMonthStore::get($chat), count(AiInvocationService::$calls)],
+                    [2,1,'6','9',null,$period,0]);
+                foreach ([
+                    ['7 ночей', 'Сколько взрослых и детей поедет? Если будут дети, укажите их возраст на момент поездки.', '2 взрослых, без детей'],
+                    ['на 7 ночей', 'Сколько взрослых и детей поедет? Если будут дети, укажите их возраст на момент поездки.', '2 взрослых, детей нет'],
+                    ['2 взрослых, без детей', MissingFieldQuestionService::question('nights'), '7'],
+                ] as [$partial, $ask, $rest]) {
+                    MaxSearchApi::$needs[$chat] = [65=>'4'];
+                    AiInvocationService::$calls = [];
+                    $native($platform, $user, ++$mid, $optionsText);
+                    $native($platform, $user, ++$mid, $partial);
+                    $prompt = end($sent)['text'] ?? null;
+                    $native($platform, $user, ++$mid, $rest);
+                    $needs = MaxSearchApi::getAiSearchContext($chat);
+                    $check($platform.' partial answer after alternatives asks only the remaining question: '.$partial,
+                        [$prompt, $needs['adults']??null, $needs['children']??null, $needs['nights']??null,
+                         $needs['country']??null, PendingMonthStore::get($chat)===$period, count(AiInvocationService::$calls),
+                         end($sent)['text']??null],
+                        [$ask,2,0,'7',null,true,0,'С какого направления начнём поиск?']);
+                }
+                AiInvocationService::$calls = [];
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'question', 'parameters'=>[], 'reply'=>'Цена 90000 рублей.'];
+                foreach ([
+                    [[72=>'7'], 'Сколько взрослых и детей поедет? Если будут дети, укажите их возраст на момент поездки.'],
+                    [[67=>'2',68=>'1'], MissingFieldQuestionService::question('child_ages')],
+                    [[67=>'2',68=>'0',72=>'7'], 'С какого направления начнём поиск?'],
+                    [[67=>'2',68=>'0'], MissingFieldQuestionService::question('nights')],
+                ] as [$known, $expected]) {
+                    $before = MaxSearchApi::$needs[$chat] = [65=>'4'] + $known;
+                    $sentBefore = count($sent);
+                    $native($platform, $user, ++$mid, 'Турция, Шри Ланка или Гоа');
+                    $check($platform.' list asks only an open need: '.$expected,
+                        [array_column(array_slice($sent,$sentBefore),'text'), count(AiInvocationService::$calls),
+                         MaxSearchApi::getSavedData($chat), PendingMonthStore::get($chat)],
+                        [[$expected], 0, $before, $period]);
+                }
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'search', 'parameters'=>[]];
+                $native($platform, $user, ++$mid, 'Турция');
+                $check($platform.' explicit follow-up selection is accepted and retains the original window',
+                    [MaxSearchApi::getAiSearchContext($chat)['country'] ?? null, PendingMonthStore::get($chat)],
+                    ['Турция', $period]);
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'search', 'parameters'=>['country'=>'Турция']];
+                $native($platform, $user, ++$mid, $optionsText);
+                $native($platform, $user, ++$mid, '2 взрослых, 1 ребёнок, на 7 ночей');
+                $agesPrompt = end($sent)['text'] ?? null;
+                $native($platform, $user, ++$mid, '1 ребёнок');
+                $check($platform.' repeated child count never supplies a missing age',
+                    [MaxSearchApi::getAiSearchContext($chat)['child_ages']??null, end($sent)['text']??null],
+                    [null, MissingFieldQuestionService::question('child_ages')]);
+                $native($platform, $user, ++$mid, '6');
+                $needs = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' child age still open after family count and duration',
+                    [$agesPrompt, $needs['adults']??null, $needs['children']??null, $needs['child_ages']??null,
+                     $needs['nights']??null, $needs['country']??null, PendingMonthStore::get($chat)===$period],
+                    [MissingFieldQuestionService::question('child_ages'),2,1,'6','7',null,true]);
+                MaxSearchApi::$needs[$chat] = [65=>'4'];
+                $native($platform, $user, ++$mid, $optionsText);
+                $native($platform, $user, ++$mid, '2');
+                $native($platform, $user, ++$mid, '2 взрослых');
+                $childPrompt = end($sent)['text'] ?? null;
+                $native($platform, $user, ++$mid, '1 ребёнок');
+                $native($platform, $user, ++$mid, '6 лет');
+                $native($platform, $user, ++$mid, 'на 7 ночей');
+                $needs = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' clarification then one field per turn does not infer a country, date or missing age',
+                    [$childPrompt, $needs['adults']??null, $needs['children']??null, $needs['child_ages']??null,
+                     $needs['nights']??null, $needs['country']??null, PendingMonthStore::get($chat)===$period],
+                    [MissingFieldQuestionService::question('children'),2,1,'6','7',null,true]);
+                AiInvocationService::$answer = ['sol_dialogue'=>true, 'intent'=>'search', 'parameters'=>[]];
+                PendingMonthStore::set($chat, 5, $year);
+                foreach ([
+                    [[67=>'2',68=>'0'], '7', 'nights', '7'],
+                    [[67=>'2',68=>'1'], '5', 'child_ages', '5'],
+                    [[], '4', 'adults', null],
+                ] as [$known, $number, $field, $expected]) {
+                    MaxSearchApi::$needs[$chat] = [65=>'4'] + $known;
+                    $native($platform, $user, ++$mid, $optionsText);
+                    $native($platform, $user, ++$mid, $number);
+                    $context = MaxSearchApi::getAiSearchContext($chat);
+                    $check($platform.' bare number after list clarification preserves month: '.$field,
+                        [$context[$field]??null, $context['date']??null, $context['country']??null, PendingMonthStore::get($chat)],
+                        [$expected,null,null,['month'=>5,'year'=>$year]]);
+                }
+                MaxSearchApi::$needs[$chat] = [65=>'4',67=>'2',68=>'0'];
+                $native($platform, $user, ++$mid, $optionsText);
+                ConversationRecorder::outbound($platform, $chat, 'Какого числа планируете вылет?');
+                $native($platform, $user, ++$mid, '8');
+                $context = MaxSearchApi::getAiSearchContext($chat);
+                $check($platform.' intervening question invalidates destination-list context',
+                    [$context['nights']??null,$context['date']??null], [null,"08.05.$year"]);
+                foreach (['restart','unmarked'] as $barrier) {
+                    MaxSearchApi::$needs[$chat] = [65=>'4',67=>'2',68=>'0'];
+                    PendingMonthStore::set($chat, 5, $year);
+                    $native($platform, $user, ++$mid, $optionsText);
+                    $recorded = $barrier === 'restart'
+                        ? ConversationRecorder::eventByChat($platform, $chat, 'bot_started')
+                        : ConversationRecorder::outbound($platform, $chat, MissingFieldQuestionService::question('nights'));
+                    $native($platform, $user, ++$mid, '8');
+                    $context = MaxSearchApi::getAiSearchContext($chat);
+                    $check($platform.' do not reuse destination-list question after '.$barrier,
+                        [$recorded, $context['nights']??null, $context['date']??null], [true,null,"08.05.$year"]);
+                }
+                foreach ([true,false] as $withPost) {
+                    if (!$withPost) {
+                        $user += 1000;
+                        $chat = $platform === 'max' ? -$user : $user;
+                        $chats[] = $chat;
+                        $enter($platform, $user);
+                    }
+                    MaxSearchApi::$needs[$chat] = [65=>'4',67=>'2',68=>'1'];
+                    PendingMonthStore::set($chat, 5, $year);
+                    $native($platform, $user, ++$mid, $optionsText);
+                    $native($platform, $user, ++$mid, '5');
+                    $native($platform, $user, ++$mid, '7');
+                    $context = MaxSearchApi::getAiSearchContext($chat);
+                    $check($platform.' age then duration keep month, post='.(int)$withPost,
+                        [$context['child_ages']??null,$context['nights']??null,$context['date']??null,
+                         $context['country']??null,PendingMonthStore::get($chat)], ['5','7',null,null,['month'=>5,'year'=>$year]]);
+                }
+                $mirror->setValue($messenger, false);
+                AiInvocationService::$sol = $savedSol;
+                AiInvocationService::$answer = $savedAnswer;
             }
             // A second, distinct button click can replace the source hotel after
             // the date question. Use the actual keyboard and both native adapters.
