@@ -44,6 +44,11 @@ foreach (range(10,209) as $id) {
         INSERT INTO customer_channels VALUES($id,$id,'telegram','anytour','user$id')");
     $message->execute([$id*10,$id,'outbound','manager','Отправлено',$stamp($now-3600),'7','sent'.$id]);
 }
+$db->exec("ALTER TABLE conversations ADD COLUMN external_chat_id TEXT;
+    ALTER TABLE conversations ADD COLUMN last_message_at TEXT;
+    ALTER TABLE customer_channels ADD COLUMN external_chat_id TEXT;
+    UPDATE conversations SET external_chat_id='room'||id;
+    UPDATE customer_channels SET external_chat_id='room'||id");
 $load=static function(int $first,int $last) use ($db):array {
     return $db->query("SELECT c.*,(SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) AS latest_message_id
         FROM conversations c WHERE c.id BETWEEN $first AND $last")->fetchAll(PDO::FETCH_ASSOC);
@@ -401,4 +406,107 @@ $db->sqliteCreateFunction('replace',static function($text,$search,$replacement) 
 $db->prepare('UPDATE messages SET text=? WHERE id=110')->execute([str_repeat('long/offer ',1200)]);
 activityCheck($forecast($load(11,11))===[11=>$all[11]] && $normalizations===0,
     'a long outbound offer is never normalized as an inbound command');
+// A long verified menu can push all personal contributions outside the quick
+// window. The full forecast must agree between an audit and an ordinary read.
+$db->exec("DELETE FROM messages WHERE conversation_id=11");
+$message->execute([2200,11,'inbound','customer','Подберите тур в Египет','{}','user11','entry']);
+$menuMeta=json_encode(['type'=>'callback','source_key'=>'telegram:default']);
+foreach (range(2201,2234) as $n) $message->execute($n%2
+    ? [$n,11,'outbound','ai','Меню','{}',null,null]
+    : [$n,11,'inbound','customer','show_tours',$menuMeta,'user11','cb'.$n]);
+$audit=static function()use($db,$load,$now,$forecast) {
+    $rows=$load(11,11);
+    $gaps=[];
+    $values=Manager3IdeaValue::forecasts($db,$rows,[],$now,$done,[],$gaps);
+    activityCheck($values===$forecast($rows),'inventory diagnostics must not affect the forecast');
+    return [$values[11],$gaps[11]??null];
+};
+[$legacyCustomer,$gap]=$audit();
+activityCheck($gap==='clock' && ($legacyCustomer['refinement']??null)==='legacy_customer'
+    && $legacyCustomer['probability']>0 && $legacyCustomer['probability']<$neutral['probability']
+    && !empty($legacyCustomer['history_only']) && !isset($legacyCustomer['priced']) && !isset($legacyCustomer['days']),
+    'a verified question before a long menu can refine only its own general estimate');
+$message->execute([2199,11,'outbound','manager','Отправлено','{}','7','sent2199']);
+[$legacyExchange]=$audit();
+activityCheck(($legacyExchange['refinement']??null)==='legacy_exchange'
+    && $legacyExchange['probability']>$legacyCustomer['probability'],'a verified exchange differs from a lone customer message');
+$db->exec("SAVEPOINT old_day;
+    UPDATE conversations SET last_message_at='2020-01-01 05:12:53' WHERE id=11");
+[$veryOld]=$audit();
+activityCheck($veryOld['probability']<$legacyExchange['probability'] && $veryOld['probability']>0,
+    'a matching old final day discounts an undated exchange without inventing a clock');
+$db->exec("UPDATE messages SET created_at='2020-01-01 23:59:58' WHERE conversation_id=11");
+activityCheck($audit()[0]===$veryOld,'no hour, minute or second of a bare date affects ranking');
+$db->exec("UPDATE messages SET created_at='2020-02-31 13:15:00' WHERE conversation_id=11");
+activityCheck($audit()[0]===$legacyExchange,'an invalid or conflicting day cannot establish silence');
+$db->exec("ROLLBACK TO old_day; RELEASE old_day;
+    SAVEPOINT send;
+    UPDATE messages SET external_message_id=NULL WHERE id=2199");
+activityCheck($audit()[0]===$legacyCustomer,'a missing undated receipt cannot count as a second participant');
+$db->exec("ROLLBACK TO send; RELEASE send");
+$db->exec("SAVEPOINT status;
+    UPDATE messages SET text='Спасибо!' WHERE id=2200");
+activityCheck($audit()[0]['probability']<$legacyExchange['probability'],'a courtesy response discounts a historical exchange');
+$db->exec("UPDATE messages SET text='Не пишите мне' WHERE id=2200");
+activityCheck($audit()[0]===$neutral,'a refusal cannot supply activity');
+$db->exec("ROLLBACK TO status; RELEASE status");
+$db->exec("SAVEPOINT verify_time");
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id=2200")->execute([$stamp($now-86400)]);
+[$datedExchange,$cause]=$audit();
+activityCheck(($datedExchange['refinement']??null)==='exchange' && $cause==='clock'
+    && $datedExchange['probability']>$legacyExchange['probability']
+    && $forecast($load(11,11),[],86400)[11]['probability']<$datedExchange['probability'],
+    'only a recorded human turn can establish precise recency');
+$db->exec("ROLLBACK TO verify_time; RELEASE verify_time");
+foreach (["UPDATE messages SET sender_id='other' WHERE id=2200",
+    "UPDATE messages SET sender_id='8' WHERE id=2199",
+    "UPDATE messages SET metadata_json='bad' WHERE id=2220",
+    "UPDATE customer_channels SET external_chat_id='other' WHERE id=11",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',2200,'telegram','11','11',88,'scope_excluded')",
+    "INSERT INTO conversation_events(conversation_id,event_type) VALUES(11,'tour_booking_record')"] as $change) {
+    $db->exec('SAVEPOINT missing; '.$change);
+    activityCheck($audit()[0]===$neutral,'a recipient, history or scope mismatch cannot be bypassed');
+    $db->exec('ROLLBACK TO missing; RELEASE missing');
+}
+$db->exec("DELETE FROM messages WHERE id IN (2199,2200)");
+activityCheck($audit()[0]===$neutral,'a long menu alone is not evidence of an enquiry');
+$db->exec("UPDATE messages SET text='manager_request' WHERE id=2234");
+[$button]=$audit();
+activityCheck(($button['refinement']??null)==='handoff' && $button['probability']<$legacyCustomer['probability']
+    && !isset($button['confirmed_request']),'an explicit manager button is weaker than a real question');
+$db->exec("DELETE FROM messages WHERE conversation_id=11");
+activityCheck($audit()[0]===$neutral,'no message and no verified handoff leaves the prior intact');
+
+$db->exec("SAVEPOINT website");
+$message->execute([2260,11,'inbound','customer','Можно подробнее об этом туре?',
+    $record(['type'=>'message','source_key'=>'website:anytour-main'],$now-3600),'user11','web-11']);
+$db->exec("UPDATE conversations SET channel='website' WHERE id=11;
+    UPDATE customer_channels SET channel='website' WHERE id=11;
+    UPDATE messages SET channel='website' WHERE id=2260");
+[$website]=$audit();
+activityCheck(($website['refinement']??null)==='customer' && $website['probability']>$legacyCustomer['probability']
+    && !isset($website['priced']) && !isset($website['confirmed_request']),'a verified standalone website question can qualify on its own');
+$db->exec("UPDATE messages SET external_message_id=NULL WHERE id=2260");
+activityCheck($audit()[0]===$neutral,'an unauthenticated website input cannot qualify');
+$db->exec("ROLLBACK TO website; RELEASE website");
+
+// Cost remains bounded by pages on an inventory of otherwise general
+// website inputs. Unknown source, opt-out and assistance stay excluded.
+$db->exec("SAVEPOINT batch;
+    DELETE FROM messages WHERE conversation_id BETWEEN 12 AND 78;
+    UPDATE conversations SET channel='website' WHERE id BETWEEN 12 AND 78;
+    UPDATE customer_channels SET channel='website' WHERE id BETWEEN 12 AND 78");
+foreach (range(12,78) as $id) {
+    $text=match($id) {
+        77=>'Не пишите мне', 78=>'Не можем заселиться', default=>'Можно подробнее об этом туре?',
+    };
+    $message->execute([3000+$id,$id,'inbound','customer',$text,
+        $record(['type'=>'message','source_key'=>'website:anytour-main'],$now-3600),'user'.$id,'web-'.$id]);
+}
+$db->exec("UPDATE messages SET channel='website' WHERE conversation_id BETWEEN 12 AND 78");
+$batch=$forecast($load(12,78));
+activityCheck(count(array_column($batch,'refinement'))===65 && $batch[77]===$neutral && $batch[78]===$neutral
+    && $db->calls<=10,'the deeper pass runs by pages without treating a stop or incident as sales evidence');
+$db->exec("ROLLBACK TO batch; RELEASE batch");
+
 echo "PASS Manager3 bounded activity, receipt and legacy evidence\n";

@@ -449,6 +449,19 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
+    $pdo->mutate("UPDATE messages SET text='05.02.' WHERE id=61600");
+    preparedReplyCheck('A short numeric answer alone cannot establish the date of an unanswered handoff',
+        !isset($testCards($now)[616]['idea']['sales_check']));
+    $pdo->mutate("INSERT INTO messages VALUES(61599,616,'outbound','ai','Какая ориентировочная дата вылета?',
+        '".$utc($handoff-130)."','telegram',".$pdo->quote($stamp($handoff-130)).",'','date')");
+    $shortDate=$testCards($now)[616]??[];
+    preparedReplyCheck('A future numeric date directly after the bot departure prompt allows only a first-answer review',
+        ($shortDate['idea']['sales_check']??null)==='first_check' && $shortDate['idea_next']==='review'
+        && $shortDate['turn']===null && !$shortDate['idea']['ghost']);
+    $pdo->mutate("UPDATE messages SET text='Из какого города планируете вылет?' WHERE id=61599");
+    preparedReplyCheck('An unrelated bot prompt cannot give a numeric answer a departure date',
+        !isset($testCards($now)[616]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM messages WHERE id=61599; UPDATE messages SET text='С 14 января по 20 января' WHERE id=61600");
     preparedReplyCheck('A stated substitution needs review even without an archived price',
         ($again[617]['idea']['sales_check']??null)==='changes');
     $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($inputAt+30,['attachments'=>'invalid']))." WHERE id=61502;
@@ -506,6 +519,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Only a recent price objection on a delivered selection with upcoming dates needs a review after a budget floor reply',
         ($adjusted[633]['idea']['sales_check']??null)==='changes'
         && !array_intersect([634,635,636],array_keys(array_filter($adjusted,static fn($r)=>isset($r['idea']['sales_check'])))));
+    preparedReplyCheck('A verified budget floor with no new option remains a routine sale review',
+        $adjusted[633]['idea_lane']==='sale' && $adjusted[633]['sort'][0]===8);
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 633 AND 636");
 
 
@@ -538,6 +553,18 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             ($laterCards[$cid]['idea']['sales_check']??null)==='terms' && $laterCards[$cid]['idea_next']==='review'
             && $laterCards[$cid]['idea_lane']==='sale' && $laterCards[$cid]['turn']===null
             && $laterCards[$cid]['sort']===$teamCards[$cid]['sort']);
+    }
+    preparedReplyCheck('A selected option and verified deposit terms outrank a general question about booking',
+        $laterCards[637]['sort'][0]<$laterCards[639]['sort'][0] && $laterCards[637]['sort'][0]>1);
+    $audit=Manager3IdeaFeed::forecastAudit($pdo,2,[637,639],$now);
+    preparedReplyCheck('Only categorical priority and coverage cross the private audit boundary',
+        array_keys($audit)===[637,639] && array_keys($audit[637])===['before','after','priority']
+        && $audit[637]['priority']==='checkout' && $audit[639]['priority']==='request');
+    foreach ([[1,[637]],[2,[637,637]],[2,[637,999997]],[2,array_fill(0,51,637)]] as [$actor,$ids]) {
+        $blocked=false;
+        try { Manager3IdeaFeed::forecastAudit($pdo,$actor,$ids,$now); }
+        catch (Manager3IdeaChanged) { $blocked=true; }
+        preparedReplyCheck('A non-admin or invalid forecast page cannot access a partial audit',$blocked);
     }
     preparedReplyCheck('Do not cross a missing receipt, a refusal, a different manager or an unrelated percentage',
         !array_intersect([638,640,641,642],array_keys(array_filter($laterCards,static fn($r)=>isset($r['idea']['sales_check'])))));

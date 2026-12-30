@@ -159,3 +159,53 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('An explicit refusal after the same price still blocks both projections',
         $page(1)===null && $page(2)===null);
 })();
+
+(static function():void {
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
+        INSERT INTO customer_channels VALUES(101,10,'anytour','telegram','guest','room');
+        UPDATE conversations SET customer_channel_id=101,external_chat_id='room';
+        DELETE FROM messages;
+        DELETE FROM conversation_events;");
+    $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    try {
+        if ($mysql) $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/066_modeled_conversion_profiles.sql'));
+        else $pdo->mutate("CREATE TABLE modeled_conversion_profile_versions(id INTEGER PRIMARY KEY,project_key TEXT,platform TEXT,
+            customer_key TEXT,conversation_id TEXT,journal_cursor INTEGER,observed_at_unix INTEGER,profile_json TEXT);
+        CREATE INDEX ix_profile_scope_time ON modeled_conversion_profile_versions(project_key,platform,customer_key,conversation_id,id);
+        CREATE TABLE modeled_conversion_profile_sources(project_key TEXT,source_kind TEXT,source_id INTEGER,
+            platform TEXT,customer_key TEXT,conversation_id TEXT,journal_id INTEGER,source_status TEXT,PRIMARY KEY(project_key,source_kind,source_id));
+        CREATE INDEX ix_profile_scope ON modeled_conversion_profile_sources(project_key,platform,customer_key,conversation_id,journal_id);");
+        ProjectAccessService::initializeReadOnly();
+        $now=strtotime('2026-10-20 12:00:00 UTC');
+        $read=static function(int $offset=0,array $inputs=[]) use ($pdo,$now):array {
+            $rows=$pdo->query("SELECT c.*,NULL latest_message_id FROM conversations c")->fetchAll(PDO::FETCH_ASSOC);
+            $gaps=[];
+            $values=Manager3IdeaValue::forecasts($pdo,$rows,$inputs,$now+$offset,$settled,[],$gaps);
+            return [$values[101]??null,$gaps[101]??null];
+        };
+        $base=Manager3IdeaValue::general();
+        preparedReplyCheck('Dates alone are not behavioural evidence',$read()===[$base,'no_input']);
+        $pdo->mutate("INSERT INTO conversation_events VALUES(1,101,'waiting_manager','customer','{}','2026-10-19 10:01:00')");
+        [$value,$before]=$read();
+        preparedReplyCheck('A verified handoff survives an empty message import as a low-confidence estimate only',
+            $before==='no_input' && ($value['refinement']??null)==='history' && $value['history_only']
+            && $value['value_rub']<$base['value_rub'] && $value['value_rub']>$read(14*86400)[0]['value_rub']
+            && !isset($value['priced']) && !isset($value['confirmed_request']));
+        $pdo->mutate("INSERT INTO conversation_events VALUES(2,101,'manager_taken','manager','{}','2026-10-19 10:02:00')");
+        preparedReplyCheck('Confirmed pickup differentiates an untouched handoff without inferring delivery',
+            $read()[0]['value_rub']>$value['value_rub'] && $read()[0]['value_rub']<$base['value_rub']);
+        preparedReplyCheck('No CRM refinement with an unbound signal or contact restriction',
+            $read(0,[101=>[]])[0]===$base && $read(0,[101=>['restricted'=>true]])[0]===null);
+        $pdo->mutate("UPDATE customer_channels SET external_chat_id='foreign'");
+        preparedReplyCheck('No lifecycle estimate from an unrelated recipient',$read()[0]===$base);
+        $pdo->mutate("UPDATE customer_channels SET external_chat_id='room';
+            INSERT INTO conversation_events VALUES(3,101,'tour_booking_record','manager','{}','2026-10-19 10:03:00')");
+        preparedReplyCheck('No CRM fallback across a recorded booking',$read()[0]===$base);
+    } finally {
+        if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,
+            modeled_conversion_profile_sources, modeled_conversion_profiles_state');
+    }
+})();

@@ -1,10 +1,13 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__.'/Manager3IdeaInterest.php';
+require_once __DIR__.'/CallbackGeneration.php';
+
 /**
  * Last resort for an already admitted general forecast. This projection
- * knows participation and delivery only. No trip, intent, historic amount,
- * contact permission, or action is inferred from silence.
+ * uses verified participation and delivery only. Silence never provides
+ * trip details, prices, contact permission, or an actionable sales signal.
  */
 final class Manager3DialogueActivity
 {
@@ -172,11 +175,11 @@ final class Manager3DialogueActivity
     }
 
     /** Activity uses twelve indexed rows and no text. The separate private
-     * comparison consumes a larger bounded window after scope verification.
-     * Keep invalid rows as barriers. Neither projection uses bare DATETIME. */
-    public static function recent(PDO $pdo,array $scopes,bool $mysql,bool $offers=false): array
+     * comparison and residual pass consume bounded windows after scope
+     * verification. No bare DATETIME can establish a recording instant. */
+    public static function recent(PDO $pdo,array $scopes,bool $mysql,bool $offers=false,bool $detail=false): array
     {
-        if (!$scopes || count($scopes)>($offers ? 16 : 200)) return [];
+        if (!$scopes || count($scopes)>($offers ? 16 : ($detail ? 32 : 200))) return [];
         $profiles=array_filter($scopes,static fn(array $item)=>$item['profile_id']!==null);
         $journalFields=$journalJoin='';
         if ($profiles) {
@@ -190,7 +193,7 @@ final class Manager3DialogueActivity
         }
         $sender=$mysql ? 'CAST(c.manager_id AS BINARY)' : 'CAST(c.manager_id AS TEXT)';
         $index=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
-        $width=$offers ? 64 : 12;
+        $width=($offers || $detail) ? 64 : 12;
         $slice="SELECT * FROM (SELECT id FROM messages$index WHERE conversation_id=? ORDER BY id DESC LIMIT $width) recent";
         $batch=implode(' UNION ALL ',array_fill(0,count($scopes),$slice));
         $open=Manager3ReadAccess::openPredicate($pdo);
@@ -198,6 +201,10 @@ final class Manager3DialogueActivity
         $offerColumns=$offers ? "CASE WHEN LENGTH(s.text)<=CASE WHEN s.sender_type='manager' THEN 32768 ELSE 4096 END
                 THEN s.text END AS body,HEX(cc.external_chat_id)=HEX(c.external_chat_id)
                 AND TRIM(c.external_chat_id)<>'' AND TRIM(cc.external_user_id)<>'' AS recipient," : '';
+        if ($detail) $offerColumns="s.created_at AS local_date,c.last_message_at AS last_day,
+                CASE WHEN s.direction='inbound' AND s.sender_type='customer' AND LENGTH(s.text)<=1024
+                THEN s.text END AS body,HEX(cc.external_chat_id)=HEX(c.external_chat_id)
+                AND TRIM(c.external_chat_id)<>'' AND TRIM(cc.external_user_id)<>'' AS recipient,";
         $ordinary=str_replace('m.text','s.text',Manager3TurnSignals::notRestartSql('m'));
         $customer="s.direction='inbound' AND s.sender_type='customer'";
         // Begin at the bounded ID slice. A join starting at the open
@@ -268,6 +275,226 @@ final class Manager3DialogueActivity
         return true;
     }
 
+    /**
+     * Only for unresolved priors after the regular bounded passes. A long
+     * bot menu can hide a real question, and a request for a human is a
+     * different observation from an enquiry. Neither authorizes an action.
+     */
+    public static function supplement(PDO $pdo,array $current,array $inputs,array $out,int $now): array
+    {
+        if (!$current || count($current)>200 || $pdo->inTransaction()) return [];
+        $allowed=$result=[];
+        foreach ($current as $id=>$item) {
+            $prior=$out[$id] ?? null;
+            if (!$prior || $prior['source']!=='baseline' || !empty($prior['contextual'])
+                || isset($prior['priced']) || isset($prior['budgeted']) || isset($prior['sales_check'])
+                || isset($prior['confirmed_request']) || $item['excluded'] || !$item['latest_message_id']
+                || !empty($item['receipt_failed']) || (string)$item['inbound_id']!==(string)$item['input_id']
+                || $item['channel']!==$item['last_channel']) continue;
+            if (array_key_exists($id,$inputs) && (!is_array($inputs[$id]) || !self::bind($item,$inputs[$id]))) continue;
+            $allowed[$id]=$item;
+        }
+        if (!$allowed) return [];
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        try {
+            $scopes=self::scopes($pdo,$allowed,$mysql,$now);
+            foreach (array_chunk($scopes,32,true) as $page) {
+                foreach (self::recent($pdo,$page,$mysql,false,true) as $id=>$rows) {
+                    $value=self::trajectory($page[$id],$rows,$out[$id],$now);
+                    if ($value) $result[$id]=$value;
+                }
+            }
+        } catch (PDOException $unavailable) {
+            // Optional analysis cannot invalidate the admitted prior.
+            return [];
+        }
+        return $result;
+    }
+
+    private static function trajectory(array $item,array $rows,array $base,int $now): ?array
+    {
+        krsort($rows,SORT_NUMERIC);
+        $tail=reset($rows);
+        if (!$tail['recipient'] || (int)$tail['id']!==(int)$item['latest_message_id']
+            || $tail['platform_now']!==$item['channel']) return null;
+        foreach (['customer_id','customer_channel_id','status','manager_id','source_id'] as $key) {
+            if ((string)$item[$key] !== (string)$tail[$key]) return null;
+        }
+        $last=$now;
+        $activity=$boundary=$previous=$interest=$handoffAt=$observed=null;
+        $turns=$switches=$sends=0;
+        $activityDay=$handoffDay=null;
+        $inbound=$menu=$handoff=$unverifiedControl=false;
+        foreach ($rows as $mid=>$r) {
+            $meta=json_decode($r['meta'] ?? '',true,32);
+            $at=ConversationRecordClock::read($r['meta']);
+            $type=$meta['type'] ?? 'message';
+            $linked=$meta['linked_message'] ?? null;
+            if (!self::intact($item,$r,$meta,$last,$at,$clockOmitted)) return null;
+            $last=$at ?? $last;
+            if ($r['sender_type']==='customer' && $r['direction']==='inbound') {
+                if (!$r['peer'] || !$r['delivered'] || (!$inbound && ($mid!==(int)$item['input_id']
+                    || (string)$at!==(string)$item['input_at']))) return null;
+                if ($item['channel']==='website') {
+                    require_once __DIR__.'/WebsiteSessionService.php';
+                    if (($meta['source_key'] ?? '')!==WebsiteSessionService::sourceKey()) return null;
+                }
+                $inbound=true;
+                if ($type==='callback') {
+                    if ($linked || !is_string($meta['source_key'] ?? null) || trim($meta['source_key'])==='') return null;
+                    $menu=true;
+                    if ($clockOmitted || ($item['profile_id']!==null
+                        && empty($item['omissions']['action_or_unknown_message_type']))) $unverifiedControl=true;
+                    if (!$handoff && !$turns && self::requestsManager($r['body'] ?? '')) {
+                        $handoff=true;
+                        $handoffAt=$at;
+                        $handoffDay=$r['local_date'];
+                    }
+                    continue;
+                }
+                if ($r['restart'] || in_array($type,['start','bot_started'],true)) {
+                    if (!$turns && !$handoff) return null;
+                    break;
+                }
+                if (!self::personal($item,$r,$meta,$at,$clockOmitted)) return null;
+                if (!$turns && isset($item['anchor']) && ($item['anchor']['id']!==$mid || $item['anchor']['at']!==$at)) return null;
+                if ($boundary!==null && $boundary!==$mid) return null;
+                $boundary=null;
+                if (!$turns) {
+                    $text=$r['body'] ?? '';
+                    $kind=Manager3TurnSignals::classify($text,$meta);
+                    if (in_array($kind,['support','declined'],true)) return null;
+                    $interest=Manager3IdeaInterest::classify($text,$meta);
+                    if ($interest==='decline') return null;
+                }
+                ++$turns;
+            } elseif ($r['direction']==='outbound' && $type==='message' && empty($meta['is_bot']) && !$linked) {
+                if (in_array($r['sender_type'],['system','ai','bot'],true)) {
+                    if (!$r['automated']) return null;
+                    if (isset($item['pending_activity']) && $mid===(int)$item['latest_message_id'] && $r['sender_type']!=='system') {
+                        if (isset($meta['ghost_bot_reply_for'])) return null;
+                        if (array_key_exists('ghost_handoff_ack_for',$meta)) {
+                            if (ManagerGhostHandoff::target($r['meta'],$mid)!==$item['anchor']['id']) return null;
+                        } elseif (!isset($item['interrupted']) && !isset($item['handoff_at'])) return null;
+                    }
+                    continue;
+                }
+                if ($r['sender_type']!=='manager' || !$r['owned'] || $item['status']!=='manager') return null;
+                if (!$r['delivered']) {
+                    // A legacy mirror cannot prove a delivery. A separately
+                    // authenticated earlier inbound still speaks for itself.
+                    if ($at!==null || $item['input_at']!==null || array_key_exists('_manager_reply_boundary',$meta)) return null;
+                    continue;
+                }
+                if (!$inbound && isset($item['pending_activity'])) return null;
+                if (array_key_exists('_manager_reply_boundary',$meta)) {
+                    $proof=$meta['_manager_reply_boundary'];
+                    $target=$proof['customer_message_id'] ?? null;
+                    if (($proof['version'] ?? null)!==1 || count($proof)!==3 || !is_int($target) || $target<0 || $target>=$mid
+                        || !is_int($proof['request_event_id'] ?? null) || $proof['request_event_id']<0
+                        || ($boundary!==null && $target!==$boundary)) return null;
+                    $boundary=$target;
+                }
+                ++$sends;
+            } else return null;
+            if ($previous===null) {
+                $activity=$at;
+                $activityDay=$r['local_date'];
+                $observed=$r['observed_at_unix'] ?? null;
+            } elseif ($previous!==$r['sender_type']) ++$switches;
+            $previous=$r['sender_type'];
+            if ($turns>=6) break;
+        }
+        if (($item['input_id'] && !$inbound) || ($boundary!==null && $boundary!==0) || (!$turns && isset($item['anchor']))) return null;
+        if (!$turns && ($unverifiedControl || (!$sends && !$handoff))) return null;
+        if (!$turns && !$sends) {
+            $activity=$handoffAt;
+            $activityDay=$handoffDay;
+        }
+        $code=match(true) {
+            !$turns=>$sends ? 'delivery' : 'handoff',
+            $activity===null=>$sends ? 'legacy_exchange' : 'legacy_customer',
+            default=>$sends ? 'exchange' : 'customer',
+        };
+        // Same conservative participation weights as the short window.
+        // Repeated back-and-forth is stronger than a single long monologue.
+        $factor=$turns ? ($sends ? 0.30 : 0.20) : ($sends ? 0.10 : 0.04);
+        if ($menu) $factor*=0.65;
+        if ($turns) {
+            $factor*=1+0.07*$turns+0.04*min(4,$switches);
+            $factor*=match ($interest) {
+                'pause','price','courtesy','ping'=>0.40,
+                'booking','offer','request'=>1.12,
+                default=>1.0,
+            };
+        }
+        // A journal observation bounds how long ago this action took
+        // place. It cannot date it precisely or make old activity fresher.
+        $recency=$activity!==null ? self::decay($now-$activity) : 0.10;
+        if ($activity===null) {
+            if ($observed && $observed<$now) $recency=min($recency,self::decay($now-$observed));
+            $recency*=self::oldDayDiscount($activityDay,$tail,$now);
+        }
+        $p=round(min($base['probability'],Manager3IdeaValue::general()['probability'])*$factor*$recency,6);
+        if ($p<=0 || $p>=$base['probability']) return null;
+        return ['probability'=>$p,'value_rub'=>(int)round($base['base_rub']*$p),
+            'contextual'=>true,'behavioural'=>true,'history_only'=>true,'refinement'=>$code]+$base;
+    }
+
+    private static function requestsManager(string $action): bool
+    {
+        if ($action==='source_choice_manager') return true;
+        $wrapped=CallbackGeneration::parse($action);
+        if ($wrapped && CallbackGeneration::wrap($wrapped['payload'],$wrapped['generation'])!==$action) return false;
+        return in_array($wrapped['payload'] ?? $action,['manager_request','manager_after_tours'],true);
+    }
+
+    /** Discount the undated prior per 30 days of inactivity. Require
+     * agreement of the last verified action, tail and conversation day,
+     * with two whole days of slack. Never synthesize a Unix timestamp. */
+    private static function oldDayDiscount(?string $date,array $tail,int $now): float
+    {
+        require_once __DIR__.'/Manager3IdeaObligations.php';
+        $day=Manager3IdeaObligations::calendarDay($date);
+        if (!$day || $day<'2000-01-01' || $day!==Manager3IdeaObligations::calendarDay($tail['local_date'])
+            || $day!==Manager3IdeaObligations::calendarDay($tail['last_day'])) return 1.0;
+        $zone=new DateTimeZone('Europe/Moscow');
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone($zone)->setTime(0,0);
+        if ($day>=$today->format('Y-m-d')) return 1.0;
+        $days=(new DateTimeImmutable($day,$zone))->diff($today)->days;
+        return 1.0/sqrt(1+intdiv(max(0,$days-2),30));
+    }
+
+    private static function decay(int $age): float
+    {
+        $active=min($age,Manager3IdeaValue::ACTIVITY_WINDOW);
+        return pow(0.5,$active/(5*86400))/sqrt(1+($age-$active)/(5*86400));
+    }
+
+    private static function intact(array $item,array $r,$meta,int $last,?int $at,?bool &$clockOmitted): bool
+    {
+        $linked=$meta['linked_message'] ?? null;
+        return is_array($meta) && (!array_key_exists('_recorded_clock',$meta) || $at!==null) && $at<=$last
+            && ($meta['project_key'] ?? 'anytour')==='anytour' && empty($meta['is_deleted']) && empty($meta['is_hidden'])
+            && empty($meta['is_spam']) && !isset($meta['edited_at']) && empty($meta['forwarded']) && empty($meta['is_forwarded'])
+            && empty($meta['forward_origin']) && (!$linked || ($linked['type'] ?? '')==='reply')
+            && self::verified($item,$r,$at,$clockOmitted);
+    }
+
+    private static function personal(array $item,array $r,array $meta,?int $at,bool $clockOmitted): bool
+    {
+        $type=$meta['type'] ?? 'message';
+        if (!in_array($type,['message','contact'],true) || !empty($meta['is_bot']) || !$r['substantive']) return false;
+        if ($item['profile_id']===null || $item['empty_observation']
+            || isset($item['evidence']['message:journal:'.$r['journal_id']])) return true;
+        // Actions are deliberately omitted by the journal adapter. Require
+        // both an explicit omission and a match on the immutable message.
+        $action=$type==='contact' || ($at===null && !array_key_exists('type',$meta));
+        $omitted=$clockOmitted ? !empty($item['omissions']['source_clock_unresolved'])
+            : $action && !empty($item['omissions']['action_or_unknown_message_type']);
+        return $omitted && empty($meta['linked_message']);
+    }
+
     private static function estimate(array $item,array $rows,array $base,int $now): ?array
     {
         krsort($rows,SORT_NUMERIC);
@@ -286,12 +513,7 @@ final class Manager3DialogueActivity
             $mid=(int)$r['id'];
             $type=$meta['type'] ?? 'message';
             $linked=$meta['linked_message'] ?? null;
-            if (!is_array($meta) || (array_key_exists('_recorded_clock',$meta) && $at===null) || $at>$last
-                || ($meta['project_key'] ?? 'anytour')!=='anytour'
-                || !empty($meta['is_deleted']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
-                || isset($meta['edited_at']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
-                || !empty($meta['forward_origin']) || ($linked && ($linked['type'] ?? '')!=='reply')
-                || !self::verified($item,$r,$at,$clockOmitted)) break;
+            if (!self::intact($item,$r,$meta,$last,$at,$clockOmitted)) break;
             $last=$at ?? $last;
             if ($r['sender_type']==='customer' && $r['direction']==='inbound') {
                 if (!$r['peer'] || !$r['delivered'] || (!$inbound && ($mid!==(int)$item['input_id']
@@ -319,17 +541,7 @@ final class Manager3DialogueActivity
                 // Linked replies keep quoted bodies in metadata. Only the
                 // author's own nonempty message is considered. A native
                 // contact is an action, never a phone or a price feature.
-                if (!in_array($type,['message','contact'],true) || !empty($meta['is_bot']) || !$r['substantive']) break;
-                if ($item['profile_id']!==null && !$item['empty_observation']
-                    && !isset($item['evidence']['message:journal:'.$r['journal_id']])) {
-                    // The journal adapter deliberately excludes actions from
-                    // textual evidence. Require both the reported omission
-                    // and an independent match on this immutable message.
-                    $action=$type==='contact' || ($at===null && !array_key_exists('type',$meta));
-                    $omitted=$clockOmitted ? !empty($item['omissions']['source_clock_unresolved'])
-                        : $action && !empty($item['omissions']['action_or_unknown_message_type']);
-                    if (!$omitted || $linked) break;
-                }
+                if (!self::personal($item,$r,$meta,$at,$clockOmitted)) break;
                 if (!$turns) {
                     if ((isset($item['anchor']) && ($item['anchor']['id']!==$mid || $item['anchor']['at']!==$at))
                         || ($boundary!==null && $boundary!==$mid)) return null;
@@ -384,12 +596,7 @@ final class Manager3DialogueActivity
         if ($contact) $factor*=0.70;
         if ($handoff) $factor*=0.90;
         $factor*=1+$turns*0.07;
-        $recency=0.10;
-        if ($activity!==null) {
-            $age=$now-$activity;
-            $active=min($age,Manager3IdeaValue::ACTIVITY_WINDOW);
-            $recency=pow(0.5,$active/(5*86400))/sqrt(1+($age-$active)/(5*86400));
-        }
+        $recency=$activity!==null ? self::decay($now-$activity) : 0.10;
         $p=round($base['probability']*$factor*$recency,6);
         return ['probability'=>$p,'value_rub'=>(int)round($base['base_rub']*$p),
             'contextual'=>true,'behavioural'=>true,'history_only'=>true]+$base;

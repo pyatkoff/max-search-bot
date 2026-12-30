@@ -160,6 +160,40 @@ This tests current server ordering. Screen continuity requires a separate
 browser check. Keep transcripts, individual assessments and private identifiers
 out of diagnostics and repository records.
 
+### Check Manager3 forecast coverage
+
+Use `manager3_ideas.audit_cursor` from a fresh ordinary
+`list_current_dialogues` result with the same account and connection. This
+explicit review requires current-dialogue access and current Manager3 admin
+admission. It is unavailable in retained or saved-forecast inventories.
+Request up to 50 rows and follow each signed `next_cursor` until
+`has_more=false`, including a page that returns no rows.
+
+The order is `manager3_audit`. It traverses open, authorized MAX and Telegram
+conversations assigned to a manager or awaiting one, in descending dialogue ID
+order. It includes quiet rows without a visible idea. Bot conversations, test
+data, internal owner chats, website rows and unmatched native contacts stay
+outside this review. `total_open_at_this_read` refers to the wider native
+inventory. Count distinct returned IDs for audit coverage.
+
+Pair each ordinary row by index with `coverage.forecast_audit`. The server
+compares both rules at the same instant for that page. It rechecks visibility,
+activity markers and categories before release. Pages can change between
+reads. Restart if a source changes, access changes or a cursor expires.
+
+* `before` gives the earlier outcome (`individual` or `excluded`) or the reason
+  for using the general estimate (`no_input`, `clock`, `blocked`, `receipt`,
+  `profile` or `other`).
+* `after` gives the current category. Track `general` and `excluded` separately
+  from `individual` and estimates supported by dialogue evidence.
+* `priority` identifies the commercial or operational category. To check a
+  sales rank use `all_cursor` and match the dialogue and activity markers.
+
+This comparison re-evaluates today's evidence. Use the existing immutable
+observations and confirmed outcomes to validate historical predictions.
+The inventory returns no transcript, monetary amount, private score or
+permission to contact a customer. Keep all row-level results private.
+
 ### Check one manager’s list and omissions
 
 An admitted administrator with the current-dialogue grant can follow

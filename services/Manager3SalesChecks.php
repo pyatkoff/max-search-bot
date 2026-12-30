@@ -201,7 +201,12 @@ final class Manager3SalesChecks
         foreach ([$o,$q,$a,...$items] as $item) {
             if (!empty($item[1]['attachments']) || ($item[1]['type']??'message')!=='message' || self::stopped($item[2])) return null;
         }
-        return ['kind'=>'terms','at'=>$q[0],'priority'=>2];
+        $selected=$direct && $now-$q[0]<=7*self::DAY
+            && preg_match('~\b(?:(?:(?:первый|второй|третий|этот) )?вариант (?:мне |нам )?(?:понравился|подходит)|'
+                .'(?:выбрали|выбираем|бер[её]м) (?:первый|второй|третий|этот) вариант)\b~iu',$q[2])
+            && preg_match('~\b(?:брон\pL*|заброни\pL*|предоплат\pL*)\b~iu',$q[2])
+            && !preg_match('~\b(?:но|однако|подума\pL*|сомнев\pL*|пока|друг\pL*|дорог\pL*)\b~iu',$q[2]);
+        return ['kind'=>'terms','at'=>$q[0],'priority'=>2]+($selected?['selected'=>true]:[]);
     }
 
     private static function review(array $row,array $list,array $evidence,bool $manual,int $now,?string &$reason): ?array
@@ -246,12 +251,20 @@ final class Manager3SalesChecks
         if (!$sent && $row['first_reply']) {
             if (!$last['handoff'] || !$pos || $now-$at<self::DAY) return null;
             $answers=0;$date=false;
-            foreach ($list as $m) {
+            foreach ($list as $i=>$m) {
                 if ($m['sender_type']!=='customer' || $m['direction']!=='inbound' || !($v=self::clean($m,$now))
                     || $v[0]>$at || $at-$v[0]>3600 || ($v[1]['type']??'message')!=='message'
                     || !empty($v[1]['attachments']) || !$v[2] || $v[2][0]==='/') continue;
                 ++$answers;
                 if (self::future($v[2],$v[0],$now)!==null || preg_match('~\b(?:январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь) 20\d\d\b~iu',$v[2])) $date=true;
+                // A bare date belongs only to its immediately preceding departure prompt.
+                if (!$date && preg_match('~\A[0-9]{1,2}\.[0-9]{2}(?:\.20[0-9]{2})?\.?\z~D',$v[2])
+                    && ($prior=$list[$i+1]??null) && $prior['sender_type']==='ai' && $prior['direction']==='outbound'
+                    && trim((string)$prior['sender_id'])===''
+                    && ($q=self::clean($prior,$now)) && $q[0]<=$v[0] && $v[0]-$q[0]<=3600
+                    && ($q[1]['type']??'message')==='message' && empty($q[1]['attachments'])
+                    && Manager3TripAnswers::prompt((string)$prior['body'])==='date'
+                    && self::future('с '.$v[2],$v[0],$now)!==null) $date=true;
             }
             return $answers>=4 && $date ? ['kind'=>'first_check','at'=>$at,'priority'=>1] : null;
         }
@@ -285,7 +298,7 @@ final class Manager3SalesChecks
             && ($proposal=self::clean($prior,$now)) && $proposal[0]<=$at && $at-$proposal[0]<=self::DAY
             && ($proposal[1]['type']??'message')==='message' && empty($proposal[1]['attachments'])
             && !self::stopped($proposal[2]) && Manager3OfferComparison::candidate((string)$prior['body'])) {
-            return ['kind'=>'changes','at'=>$at,'priority'=>0];
+            return ['kind'=>'changes','at'=>$at,'priority'=>0,'floor'=>true];
         }
         if (!Manager3OfferComparison::candidate($last['body'])) return null;
         $budget=self::budget($text);

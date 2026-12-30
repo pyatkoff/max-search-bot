@@ -19,15 +19,42 @@ trait DialogueReviewPerspective
 
     /** Independent control population, including visible open rows without an idea.
      * Advance over the SQL batch even when routing removes every row. */
-    private function viewScope(int $manager,int $after,int $limit):array
+    private function viewScope(int $actor,int $after,int $limit,bool $team=false):array
     {
         $params=$after?[$after]:[];
         $where=Manager3ReadAccess::openPredicate($this->pdo);
-        $filter=Manager3IdeaFeed::managerPredicate($manager,$params);
-        $raw=$this->nativeRows(($after?' AND c.id<?':'')." AND $where AND $filter",$params,$limit+1,true);
+        if (!$team) $where.=' AND '.Manager3IdeaFeed::managerPredicate($actor,$params);
+        $raw=$this->nativeRows(($after?' AND c.id<?':'')." AND $where",$params,$limit+1,true);
         $batch=array_slice($raw,0,$limit);
         $last=$batch?(int)end($batch)['id']:0;
-        return [ManagerConversationAccessPolicy::visibleRows($manager,$batch),count($raw)>$limit?$last:0];
+        return [ManagerConversationAccessPolicy::visibleRows($actor,$batch),count($raw)>$limit?$last:0];
+    }
+
+    /** One explicit admin read. Neither the financial projection nor its
+     * private inputs may be copied to the inventory, even on a future change. */
+    private function forecastCategories(int $admin,array $cards,int $asOf):array
+    {
+        if (!$cards) return [];
+        $ids=array_map('intval',array_column($cards,'id'));
+        $audit=Manager3IdeaFeed::forecastAudit($this->pdo,$admin,$ids,$asOf);
+        if (count($audit)!==count($ids)) self::fail('source_changed');
+        $allowed=[
+            'before'=>['individual','excluded','no_input','clock','blocked','receipt','profile','other'],
+            'after'=>['individual','excluded','general','exchange','customer','outbound','activity','history','request','stage','handoff'],
+            'priority'=>['sale','both','urgent','service','deferred','backlog','quiet','excluded','decision','checkout','request','review'],
+        ];
+        $result=[];
+        foreach ($ids as $id) {
+            $item=$audit[$id]??null;
+            if (!is_array($item) || count($item)!==count($allowed)) self::fail('source_changed');
+            $safe=[];
+            foreach ($allowed as $field=>$values) {
+                if (!in_array($item[$field]??null,$values,true)) self::fail('source_changed');
+                $safe[$field]=$item[$field];
+            }
+            $result[]=$safe;
+        }
+        return $result;
     }
 
     /** Positions count the original UI slots before intersecting native scope.
@@ -39,6 +66,14 @@ trait DialogueReviewPerspective
         $view=['next'=>null,'limit'=>$limit,'lane'=>$state['l']];
         if ($state['l']==='all') {
             return $this->rankedView($view,$state,$admin,$connection,$key,$clock,$asOf,$cards);
+        }
+        if ($state['l']==='audit') {
+            [$cards,$next]=$this->viewScope($admin,$after,$limit,true);
+            $asOf=$clock(false);
+            $view['markers']=$this->activityMarkers($cards);
+            $view['audit']=$this->forecastCategories($admin,$cards,$asOf);
+            if ($next) $view['next']=$this->viewCursor($admin,$connection,$key,'audit','',$next);
+            return $view+['boundary'=>$next];
         }
         require_once __DIR__.'/Manager3Perspective.php';
         $directory=Manager3Perspective::managers($this->pdo,$admin);
@@ -154,6 +189,11 @@ trait DialogueReviewPerspective
     {
         if ($view['lane']==='all') {
             return Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',gmdate('Y-m-d H:i:s',$asOf));
+        }
+        if ($view['lane']==='audit') {
+            return $this->viewScope($admin,$state['a'],$view['limit'],true)===[$cards,$view['boundary']]
+                && $this->forecastCategories($admin,$cards,$asOf)===$view['audit']
+                && $this->activityMarkers($cards)===$view['markers'];
         }
         $current=Manager3Perspective::managers($this->pdo,$admin);
         if ($view['lane']==='directory') return $current===$view['directory'];

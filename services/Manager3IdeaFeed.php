@@ -514,7 +514,7 @@ final class Manager3IdeaFeed
     /** Identical four-part key for every sale, regardless of who opens
      * the feed. A wait, a draft or a task never supplies commercial evidence. */
     private static function salesKey(int $id,?array $pending,?array $sale,array $input,array $forecast,
-        int $value,?array $package,int $now): ?array
+        int $value,?array $package,int $now,?array $check): ?array
     {
         $kind=$sale['idea']['sales_check']??null;
         $proof=$input['evidence']??[];
@@ -524,7 +524,12 @@ final class Manager3IdeaFeed
             $imminent=isset($sale['idea']['offer_at']) && self::shortOfferWindow($forecast,$package,$now);
             $priority=match(true) {
                 $decision=>1,
-                $kind==='first_check'=>8,
+                // A verified choice followed by deposit terms is stronger
+                // than a generic purchase question. A price floor without a
+                // substitute remains a review, even before a close departure.
+                $kind==='terms' && !empty($check['selected'])=>3,
+                $kind==='checkout'=>4,
+                $kind==='first_check' || ($kind==='changes' && !empty($check['floor']))=>8,
                 $imminent, $kind!==null=>5,
                 default=>8,
             };
@@ -537,10 +542,12 @@ final class Manager3IdeaFeed
             $concrete=!empty($forecast['confirmed_request']) || !empty($forecast['priced'])
                 || !empty($forecast['budgeted']) || isset($forecast['deadline_days'])
                 || in_array($interest,['request','offer','booking','price'],true)
-                || (isset($proof['trip']['destination']) && !empty($forecast['contextual']))
+                || (isset($proof['trip']['destination']) && !empty($forecast['contextual']) && empty($forecast['refinement']))
                 || ($forecast['source']!=='baseline' && isset($input['input_id']));
             if (!$decision && (!$concrete || in_array($interest,['decline','pause','ping','courtesy'],true))) return null;
-            $priority=$decision ? 1 : 5;
+            $purchase=!empty($proof['booking_question']) && $interest==='offer' && !isset($input['idea_preview'])
+                && $at>$now-self::DAY && $at<=$now && ($input['input_id']??null)===($proof['id']??0);
+            $priority=$decision ? 1 : ($purchase?4:5);
         }
         // The forecast already accounts for fit, departure and decay. Use
         // customer evidence and finally the dialogue ID to break exact ties.
@@ -637,7 +644,7 @@ final class Manager3IdeaFeed
                 if (!empty($entry['idea']['backlog'])) {
                     if ($w['needed'] && !$w['restricted']) $entry['idea']['unanswered']=true;
                 } else {
-                    $key=$commercial ? self::salesKey($id,$pending,$sale,$input,$forecast,$value,$packages[$id]??null,$now) : null;
+                    $key=$commercial ? self::salesKey($id,$pending,$sale,$input,$forecast,$value,$packages[$id]??null,$now,$sales[$id]??null) : null;
                     $reply=!($commercial && $acknowledged) && in_array($pending['idea_next']??null,['reply','assign'],true);
                     $urgent=$reply && (!$key || !empty($row['first_reply']) || $pending['sort'][0]<=3
                         || ($w['since']!==null && $w['since']<=$now-self::WAIT_RISK));
@@ -699,6 +706,59 @@ final class Manager3IdeaFeed
         };
         self::ranked($pdo,$actor,'admin',$rows,$now,$calibration,$collect);
         if (Manager3ReadAccess::role($actor)!=='admin') throw new Manager3IdeaChanged();
+        return $out;
+    }
+
+    /** Re-evaluate the exact native scope supplied by the private reader.
+     * Before and after use the same cutoff and inputs. No offer, amount,
+     * evidence, profile identity or sort key may cross this boundary. */
+    public static function forecastAudit(PDO $pdo,int $admin,array $ids,int $now): array
+    {
+        if (!$ids || !array_is_list($ids) || count($ids)>50 || $now<1
+            || $pdo!==ConversationDb::connection() || $pdo->inTransaction()
+            || ProjectConfig::projectId()!=='anytour' || Manager3ReadAccess::role($admin)!=='admin'
+            || array_filter($ids,static fn($id)=>!is_int($id) || $id<1)
+            || count(array_unique($ids))!==count($ids)) throw new Manager3IdeaChanged();
+        $rows=self::candidates($pdo,$admin,'admin',0,$ids);
+        if (count($rows)!==count($ids) || ManagerConversationAccessPolicy::visibleRows($admin,$rows)!==$rows
+            || array_diff(array_column($rows,'channel'),['max','telegram'])) throw new Manager3IdeaChanged();
+        $out=[];
+        $collect=static function($batch,$work,$inputs,$values,$settled,$entries,$gaps) use (&$out): void {
+            $cards=array_column($entries,null,'id');
+            foreach ($batch as $row) {
+                $id=(int)$row['id'];
+                if (!self::commercial($row,$work[$id],$inputs[$id]??[],isset($settled[$id]))) {
+                    $out[$id]=['before'=>'excluded','after'=>'excluded','priority'=>'excluded'];
+                    continue;
+                }
+                $value=$values[$id]??null;
+                if (!$value) throw new Manager3IdeaChanged();
+                $card=$cards[$id]??null;
+                $individual=$value['source']!=='baseline' || !empty($value['contextual']);
+                $before=$gaps[$id]??($individual?'individual':'other');
+                $after=match($value['refinement']??null) {
+                    'legacy_exchange','exchange'=>'exchange',
+                    'legacy_customer','customer'=>'customer',
+                    'delivery','outbound'=>'outbound',
+                    'history'=>'history','stage'=>'stage','handoff'=>'handoff','request'=>'request',
+                    default=>!$individual?'general':($before==='individual'?'individual':'activity'),
+                };
+                $priority=match(true) {
+                    !$card=>'quiet',
+                    !empty($card['deferral']['defer_until'])=>'deferred',
+                    !empty($card['idea']['backlog'])=>'backlog',
+                    !in_array($card['idea_lane']??null,['sale','both'],true)=>
+                        ($card['idea_lane']??null)==='urgent'?'urgent':'service',
+                    default=>match($card['sort'][0]) {
+                        1=>'decision',3,4=>'checkout',5=>'request',8=>'review',default=>'sale',
+                    },
+                };
+                $out[$id]=compact('before','after','priority');
+            }
+        };
+        self::ranked($pdo,$admin,'admin',$rows,$now,Manager3ForecastCalibration::current($pdo,$now),$collect);
+        if (count($out)!==count($ids) || Manager3ReadAccess::role($admin)!=='admin'
+            || self::candidates($pdo,$admin,'admin',0,$ids)!==$rows) throw new Manager3IdeaChanged();
         return $out;
     }
 
