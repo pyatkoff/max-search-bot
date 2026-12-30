@@ -87,6 +87,12 @@ class StateMessageHandler
             {
                 $country = trim($message['text']);
                 $countryRes =  MaxSearchApi::getCountryByName($country);
+                $resort = null;
+                if (!$countryRes && is_callable([DestinationResolver::class, 'requestedResort'])
+                    && ProjectConfig::projectId() === 'anytour' && RuntimeStorage::usesMysql()) {
+                    $resort = DestinationResolver::requestedResort($country);
+                    if ($resort) $countryRes = MaxSearchApi::getCountryByName($resort['country']);
+                }
                 if($countryRes)
                 {
                     $countryId = CountryValueContract::fromDirectoryId($countryRes["ID"] ?? null);
@@ -97,6 +103,10 @@ class StateMessageHandler
                         $countryId,
                         true
                     )) return;
+                    // A resort may refine only a country actually written into this wizard step.
+                    if ($resort && (string)(MaxSearchApi::getSavedData($chat_id)[$status] ?? '') === $countryId) {
+                        DestinationResolver::resolveAndStore($chat_id, $country, destinationAnswer:true);
+                    }
                     if(!EditFlowService::finishIfNeeded($chat_id,'country'))
                         MaxSearchApi::showAdultsButtons($chat_id);
                 }

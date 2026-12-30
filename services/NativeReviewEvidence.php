@@ -76,7 +76,7 @@ final class NativeReviewEvidence
         if ($text===TourResultsService::PREPARING_TEXT) {
             return ['kind'=>'search_preparing','basis'=>'exact_template'];
         }
-        if ($text===TourResultsService::messageText()) {
+        if (TourResultsService::isResultsText($text)) {
             $sent=$bound && ($r['kind']??null)==='search_results' && ($r['search_button']??null)===true;
             return ['kind'=>'search_results','basis'=>$sent?'recorded_send':'exact_template',
                 'search_button'=>$sent?true:null,'page_fetched'=>false];

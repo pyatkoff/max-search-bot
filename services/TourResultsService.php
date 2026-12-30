@@ -16,7 +16,7 @@ class TourResultsService
     {
         $url = $model['claim_url'] ?? null;
         $button = $model['buttons'][0][0] ?? null;
-        if (($model['text'] ?? null) !== self::messageText() || !is_string($url)
+        if (!self::isResultsText($model['text'] ?? '') || !is_string($url)
             || !filter_var($url, FILTER_VALIDATE_URL) || !str_starts_with($url, ProjectConfig::searchUrl().'?')
             || !is_array($button) || empty($button['text']) || !is_string($button['text']) || trim($button['text']) === ''
             || ($button['url'] ?? null) !== $url || array_key_exists('callback_data',$button)) return false;
@@ -30,6 +30,9 @@ class TourResultsService
     public static function build($chatId, string $name = ''): array
     {
         $savedData = (array)MaxSearchApi::getSavedData($chatId);
+        $status = DialogueStateMachine::statusMap();
+        $resort = is_callable([DestinationResolver::class, 'summaryResort'])
+            ? DestinationResolver::summaryResort($chatId, (int)($savedData[$status['country']] ?? 0)) : '';
         $savedData['NAME'] = $name;
         MaxSearchApi::saveClaim($chatId, $savedData);
 
@@ -37,15 +40,15 @@ class TourResultsService
         // snapshot that was submitted, including the single selected day.
         $claimUrl = ProjectConfig::searchUrlFromSavedData(
             $savedData,
-            DialogueStateMachine::statusMap(),
+            $status,
             (string)MaxSearchApi::getLatestYclid($chatId)
         );
 
         return [
             'claim_url' => $claimUrl,
-            'text' => self::messageText(),
+            'text' => self::messageText($resort),
             'buttons' => [
-                ButtonFactory::row(ButtonFactory::url('🔥 Посмотреть на сайте', $claimUrl)),
+                ButtonFactory::row(ButtonFactory::url($resort === '' ? '🔥 Посмотреть на сайте' : 'Посмотреть по стране', $claimUrl)),
                 ButtonFactory::row(ButtonFactory::callback('👩‍💼 Подобрать тур с менеджером', 'manager_after_tours')),
                 ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')),
             ],
@@ -62,8 +65,22 @@ class TourResultsService
         return $url . $separator . 'chat=' . rawurlencode((string)$chatId) . '&url=' . rawurlencode($targetUrl);
     }
 
-    public static function messageText(): string
+    public static function isResultsText(mixed $text): bool
     {
+        if (!is_string($text)) return false;
+        if ($text === self::messageText()) return true;
+        return preg_match('/\nВаш курорт — ([\p{L}\h-]{1,64})\./u', $text, $match) === 1
+            && $text === self::messageText($match[1]);
+    }
+
+    public static function messageText(string $resort = ''): string
+    {
+        if ($resort !== '') {
+            return "🔎 <b>Поиск туров по стране</b>\n\nВаш курорт — $resort. "
+                . "По ссылке откроется поиск по всей стране. Выберите курорт в фильтрах на сайте. "
+                . "Если его нет в списке, менеджер поможет с подбором.\n\n"
+                . "Проверьте даты, состав поездки, питание и категорию отеля. Если едут дети, проверьте их возраст.";
+        }
         return "🔥 <b>Поиск туров готов</b>\n\n"
             . "На сайте автоматически подставятся город вылета, направление, дата, ночи и количество взрослых. "
             . "Если едут дети, проверьте их количество и возраст; категорию отеля, питание и бюджет тоже при необходимости проверьте в форме. Эти условия сохранены для менеджера.\n\n"
