@@ -11,6 +11,7 @@ require_once __DIR__.'/SolAssessment.php';
 require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/Manager3TripAnswers.php';
 require_once __DIR__.'/Manager3DialogueActivity.php';
+require_once __DIR__.'/Manager3LeadActivity.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ManagerGhostHandoff.php';
 
@@ -192,6 +193,9 @@ final class Manager3IdeaValue
                         };
                     }
                 }
+                // Save the original reason for audit before the deeper pass.
+                if ($cover) $out=Manager3DialogueActivity::supplement($pdo,$current,$inputs,$out,$now)+$out;
+                if ($cover) $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
             } catch (PDOException $ignored) {
                 // Incomplete or unavailable analytical storage is not a zero or an invitation
                 // to substitute another forecast for a known profile.

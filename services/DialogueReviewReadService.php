@@ -48,6 +48,7 @@ final class DialogueReviewReadService
             $fence=$state['f']??(string)$summary['upper_id'];$after=$state['a']??'0';$started=$state['t']??$now;
             // A cursor is a continuation hint, never a license to invent a future cutoff.
             if(self::greater($after,$fence))self::fail('stale_cursor');
+            $control=in_array($view['lane']??null,['scope','audit'],true);
             if($state!==null){
                 $maximum=(string)$this->q('SELECT COALESCE(MAX(id),0) FROM conversations WHERE project_key=?',['anytour'])->fetchColumn();
                 if(self::greater($fence,$maximum))self::fail('stale_cursor');
@@ -62,13 +63,13 @@ final class DialogueReviewReadService
                 foreach($cards as$i=>$card){
                     $row=$native[$card['id']]??null;
                     if(!$row){
-                        if(($view['lane']??null)==='scope')self::fail('source_changed');
+                        if($control)self::fail('source_changed');
                         continue;
                     }
                     foreach(['customer_id','customer_channel_id','project_key','channel','status','manager_id','source_id','external_user_id']as$field)
                         if($row[$field]!==$card[$field])self::fail('source_changed');
                     $rows[]=$row;
-                    if(($view['lane']??null)==='scope'){
+                    if($control){
                         if($card!==$row)self::fail('source_changed');
                         continue;
                     }
@@ -87,10 +88,11 @@ final class DialogueReviewReadService
             }else $rows=$this->nativeRows(' AND c.id>? AND c.id<=?',[$after,$fence],$limit+1);
             $more=count($rows)>$limit;$rows=array_slice($rows,0,$limit);
             $markers=$this->activityMarkers($rows);$dialogues=[];
+            if(($view['lane']??null)==='audit'&&$view['markers']!==$markers)self::fail('source_changed');
             foreach($rows as$row){
                 $id=(string)$row['id'];$identity=$this->identity($row);$this->boundScopes[$id]=$identity;
                 $mark=$markers[$id]??['latest_message_id'=>'0','latest_event_id'=>'0','recorded_at_unix'=>null];
-                if($cards!==null&&($view['lane']??null)!=='scope'&&$tails[$id]!==$mark['latest_message_id'])self::fail('source_changed');
+                if($cards!==null&&!$control&&$tails[$id]!==$mark['latest_message_id'])self::fail('source_changed');
                 $dialogues[]=[
                     'dialogue_id'=>$id,'dialogue_ref'=>$this->dialogueRef($row,$key,$admin,$connection),
                     'platform'=>$row['channel'],'status'=>$row['status'],'assigned'=>$row['manager_id']!==null,
@@ -137,7 +139,7 @@ final class DialogueReviewReadService
             // Ranking can consult stored text even when the native intersection
             // is empty. The inventory never returns the source text.
             if($cards!==null&&($view['lane']??null)!=='directory'){
-                $result['coverage']['transcripts_read']=($view['lane']??null)!=='scope'||!empty($cards);
+                $result['coverage']['transcripts_read']=!$control||!empty($cards);
                 $result['coverage']['transcripts_returned']=false;
             }
             if($view!==null){
@@ -148,6 +150,9 @@ final class DialogueReviewReadService
                     $result['manager3_views']=['managers'=>$view['managers']];
                 }elseif($view['lane']==='scope'){
                     $result['coverage']['order']='manager3_scope';
+                }elseif($view['lane']==='audit'){
+                    $result['coverage']['population']='current_authorized_anytour_max_telegram_manager_or_waiting_manager';
+                    $result['coverage']+=['order'=>'manager3_audit','forecast_audit'=>$view['audit']];
                 }else{
                     $result['coverage']+=['order'=>$view['lane']==='all'?'manager3_all':'manager3_view',
                         'positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks,'idea_lanes'=>$lanes];
@@ -159,7 +164,8 @@ final class DialogueReviewReadService
                 $result['manager3_views']=['start_cursor'=>$this->viewCursor($admin,$connection,$key)];
                 $result['manager3_ideas']=['start_cursor'=>'m3.'.$this->encode(
                     ['v'=>1,'k'=>'manager3_ideas','e'=>$now+self::CURSOR_TTL],$key,$admin,$connection),
-                    'all_cursor'=>$this->viewCursor($admin,$connection,$key,'all')];
+                    'all_cursor'=>$this->viewCursor($admin,$connection,$key,'all'),
+                    'audit_cursor'=>$this->viewCursor($admin,$connection,$key,'audit')];
                 $result['manager3_offers']=['start_cursor'=>'mo.'.$this->encode(
                     ['v'=>1,'k'=>'manager3_offers','f'=>$fence,'a'=>'0','t'=>$now,'e'=>$now+self::CURSOR_TTL],$key,$admin,$connection)];
             }
@@ -692,10 +698,10 @@ final class DialogueReviewReadService
             ||!is_int($v['e'])||$v['e']<$now||$v['e']>$now+self::CURSOR_TTL)self::fail('stale_cursor');
         if($kind==='manager3_ideas')return$v;
         if($kind==='manager3_view'){
-            if(!in_array($v['l'],['directory','ideas','scope','all'],true)||!is_int($v['a'])||$v['a']<0
+            if(!in_array($v['l'],['directory','ideas','scope','all','audit'],true)||!is_int($v['a'])||$v['a']<0
                 ||!is_int($v['p'])||$v['p']<1||(!in_array($v['l'],['ideas','all'],true)&&$v['p']!==1)
                 ||($v['l']==='ideas'&&$v['a']>=200)||($v['l']==='all'&&$v['a']>=100)||!is_string($v['s'])
-                ||(in_array($v['l'],['directory','all'],true)?$v['s']!=='':!preg_match('/\A[a-f0-9]{64}\z/D',$v['s'])))self::fail('stale_cursor');
+                ||(in_array($v['l'],['directory','all','audit'],true)?$v['s']!=='':!preg_match('/\A[a-f0-9]{64}\z/D',$v['s'])))self::fail('stale_cursor');
             return$v;
         }
         $inventory=in_array($kind,['inventory','manager3_offers'],true);

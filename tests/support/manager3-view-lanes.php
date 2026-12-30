@@ -4,6 +4,7 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
 
 (static function():void {
     require_once dirname(__DIR__,2).'/services/DialogueReviewReadService.php';
+    require_once dirname(__DIR__,2).'/services/DialogueReviewMcpAdapter.php';
     require_once dirname(__DIR__,2).'/services/Manager3InboxSnapshot.php';
     $pdo=preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
@@ -42,6 +43,35 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Only explicit current reads can sample the entire Ideas order',is_string($all));
     $personal=$read($start['manager3_views']['start_cursor'])['manager3_views']['managers'][0]['ideas_cursor'];
     $top=$read($start['manager3_ideas']['start_cursor']);
+    $audit=$start['manager3_ideas']['audit_cursor']??null;
+    preparedReplyCheck('Only an explicit signed forecast inventory can return per-dialogue classifications',
+        is_string($audit) && !isset($start['coverage']['forecast_audit']) && !isset($top['coverage']['forecast_audit'])
+        && !isset($read($personal)['coverage']['forecast_audit']) && !isset($read($all)['coverage']['forecast_audit']));
+    $cursor=$audit;
+    $sizes=$classified=[];
+    $adapter=new DialogueReviewMcpAdapter($pdo,$reader);
+    do {
+        $part=$adapter->call('list_current_dialogues',['cursor'=>$cursor,'limit'=>50],2,$connection);
+        $sizes[]=$part['returned'];
+        $items=$part['coverage']['forecast_audit'];
+        $valid=$part['coverage']['order']==='manager3_audit' && array_is_list($items)
+            && $part['coverage']['population']==='current_authorized_anytour_max_telegram_manager_or_waiting_manager'
+            && count($items)===$part['returned'] && !$part['coverage']['transcripts_returned']
+            && $part['coverage']['transcripts_read'] && !isset($part['manager3_ideas'])
+            && !$part['database_writes'] && !$part['customer_sends'] && !$part['read_markers_changed'];
+        foreach ($part['dialogues'] as $i=>$row) {
+            $valid=$valid && array_keys($row)===array_keys($start['dialogues'][0])
+                && array_keys($items[$i])===['before','after','priority'];
+            $classified[$row['dialogue_id']]=$items[$i];
+        }
+        preparedReplyCheck('Forecast inventory preserves the ordinary row shape and exposes no amounts, scores or identities',
+            $valid && !preg_match('/expected_rub|value_rub|priority_score|priority_band|sort|PRIVATE/',json_encode($part['coverage'])));
+        $cursor=$part['next_cursor'];
+    } while ($cursor);
+    preparedReplyCheck('Every assigned native row is covered once across full pages, including service and button-only rows',
+        $sizes===[50,50,8] && array_keys($classified)===range(408,301)
+        && $classified[408]['before']==='individual' && $classified[301]['before']==='excluded'
+        && $classified[301]['after']==='excluded' && $classified[304]['before']!=='individual');
     $sales=array_map('strval',range(355,408));
     preparedReplyCheck('The first ten sales exclude service-only requests without skipping dual-purpose cards',
         !$top['has_more'] && $top['coverage']['positions']===range(1,10)
@@ -86,6 +116,11 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
         && $complete['coverage']['sections']===['active','active','urgent','urgent','urgent','urgent']);
     $pdo->mutate("UPDATE conversations SET manager_id=NULL,status='waiting_manager' WHERE id=357");
     $shared=$read($personal);
+    $filtered=$read($audit);
+    preparedReplyCheck('The forecast inventory includes shared unassigned work but excludes AI and unmatched native contacts',
+        array_column($filtered['dialogues'],'dialogue_id')===['357','355','304','303','302','301']
+        && !$filtered['dialogues'][0]['assigned'] && !$filtered['has_more']
+        && count($filtered['coverage']['forecast_audit'])===6);
     preparedReplyCheck('The private comparison covers a shared unassigned sale and preserves native gaps without exposing scores',
         $shared['coverage']['sales_comparison']===['same','same','','','','']
         && array_column($shared['dialogues'],'dialogue_id')===['355','357','301','302','303','304']
@@ -112,4 +147,52 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
         && $reject(fn()=>(new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32),historyAudit:true))
             ->inventory(2,$connection,['cursor'=>$all]))
         && !$pdo->sourceWriteAttempts && !$pdo->cacheWrites);
+    $future=new DialogueReviewReadService($pdo,static fn()=>$now+DialogueReviewReadService::CURSOR_TTL+1,static fn()=>str_repeat('k',32));
+    preparedReplyCheck('Forecast review is unavailable for another actor, connection, mode or expired cursor',
+        $reject(fn()=>$reader->inventory(1,$connection,['cursor'=>$audit]))
+        && $reject(fn()=>$reader->inventory(2,str_repeat('b',32),['cursor'=>$audit]))
+        && $reject(fn()=>$read('m3.'.substr($audit,3)))
+        && $reject(fn()=>$future->inventory(2,$connection,['cursor'=>$audit]))
+        && $reject(fn()=>(new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32),forecastReview:true))
+            ->inventory(2,$connection,['cursor'=>$audit]))
+        && $reject(fn()=>(new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32),historyAudit:true))
+            ->inventory(2,$connection,['cursor'=>$audit])));
+    $pdo->mutate("INSERT INTO customer_channels VALUES(601,10,'anytour','max','guest601','chat601'),
+        (602,10,'anytour','website','guest602','chat602');
+        INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,
+            started_at,last_message_at,external_chat_id,is_test) VALUES
+            (601,10,601,'anytour',0,'max','manager',1,'$utc','$utc','chat601',0),
+            (602,10,602,'anytour',0,'website','manager',1,'$utc','$utc','chat602',0),
+            (603,10,601,'anytour',0,'max','manager',1,'$utc','$utc','chat601',1),
+            (604,10,601,'anytour',0,'max','closed',1,'$utc','$utc','chat601',0),
+            (1,10,301,'anytour',0,'telegram','manager',1,'$utc','$utc','chat301',0)");
+    $sparse=$read($audit);
+    preparedReplyCheck('Quiet MAX rows without messages remain visible while test, website, owner and closed rows stay outside',
+        array_column($sparse['dialogues'],'dialogue_id')===['601','357','355','304','303','302','301']
+        && $sparse['dialogues'][0]['latest_message_id']==='0' && $sparse['dialogues'][0]['platform']==='max');
+    $calls=0;
+    $race=new DialogueReviewReadService($pdo,static fn()=>$now,static function()use(&$calls,$pdo) {
+        if (++$calls===2) $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type) VALUES(700,357,'test')");
+        return str_repeat('k',32);
+    });
+    $rejected=false;
+    try { $race->inventory(2,$connection,['cursor'=>$audit]); }
+    catch (DialogueReviewReadException $e) { $rejected=$e->reason==='source_changed'; }
+    preparedReplyCheck('A new event during the private audit withholds the entire page even if the category stays unchanged',
+        $rejected && !$pdo->inTransaction() && !$pdo->sourceWriteAttempts && !$pdo->cacheWrites);
+    $calls=0;
+    $race=new DialogueReviewReadService($pdo,static fn()=>$now,static function()use(&$calls,$pdo) {
+        if (++$calls===2) $pdo->mutate("UPDATE managers SET is_active=0 WHERE id=2");
+        return str_repeat('k',32);
+    });
+    $rejected=false;
+    try { $race->inventory(2,$connection,['cursor'=>$audit]); }
+    catch (DialogueReviewReadException $e) { $rejected=$e->reason==='permission_changed'; }
+    preparedReplyCheck('Revoking current access before release withholds all forecast classifications',
+        $rejected && !$pdo->inTransaction() && !$pdo->sourceWriteAttempts && !$pdo->cacheWrites);
+    $pdo->mutate("UPDATE managers SET is_active=1 WHERE id=2; UPDATE conversations SET status='ai'");
+    $empty=$read($audit);
+    preparedReplyCheck('An empty audit never reads the wider native population for forecasts',
+        $empty['dialogues']===[] && $empty['coverage']['forecast_audit']===[]
+        && !$empty['coverage']['transcripts_read'] && !$empty['has_more'] && $empty['next_cursor']===null);
 })();
