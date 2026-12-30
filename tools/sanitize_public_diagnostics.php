@@ -115,6 +115,7 @@ function publicManager3Inventory(array $value): array
         ['offers_total','offers_compared','offers_no_options','offers_no_request','offers_changed',
             'offers_expired','offers_unverified','offer_scan_failed','recent14_offers_detected','top_offers_detected',
             'offers_prior_only','recent14_prior_only','offers_date_changed'],
+        ['index_rows','index_forecasted','index_live','index_skipped','index_missed'],
         $groups['crm'],$groups['dialogue'],$groups['observations'],
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;

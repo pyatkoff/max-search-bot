@@ -56,6 +56,7 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'offers_changed'=>1,'offers_expired'=>2,'offers_unverified'=>3,'offer_scan_failed'=>0,
     'recent14_offers_detected'=>8,'top_offers_detected'=>2,'offers_prior_only'=>3,
     'recent14_prior_only'=>2,'offers_date_changed'=>1,
+    'index_rows'=>80,'index_forecasted'=>79,'index_live'=>45,'index_skipped'=>59,'index_missed'=>0,
     'crm_total'=>125,'crm_total_sales'=>22,'crm_closed'=>100,'crm_sales'=>21,'crm_priced_sales'=>19,
     'crm_bound'=>55,'crm_bound_sales'=>16,'crm_forecasted'=>45,'crm_matched'=>38,
     'crm_matched_sales'=>12,'crm_amount_pairs'=>37,'crm_limited'=>1,
@@ -222,6 +223,8 @@ $cases=[
     ['boolean counter',['pending'=>true]+$feed,$failedFeed],
     ['fractional counter',['pages'=>1.5]+$feed,$failedFeed],
     ['negative counter',['missing'=>-1]+$feed,$failedFeed],
+    ['partial index',array_diff_key($feed,['index_missed'=>1]),$failedFeed],
+    ['private index',['index_rows'=>['conversation_id'=>1234]]+$feed,$failedFeed],
     ['partial result',['ok'=>true,'active'=>0],$failedFeed],
     ['non-object result','PRIVATE FEED STRING',$failedFeed],
 ];

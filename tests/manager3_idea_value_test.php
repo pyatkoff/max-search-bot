@@ -1022,6 +1022,35 @@ valueCheck(($matched['fit'] ?? null)==='match' && $matched['base_rub']===12250 &
     && !empty($matched['contextual']) && $matched['days']===5 && $matched['source']==='baseline'
     && !isset($matched['sales_check']) && !isset($matched['city_key']),
     'a current verified full questionnaire and an exact delivery can refine a private sparse estimate');
+$quiet=['needed'=>false,'restricted'=>false,'task_id'=>null,'evidence'=>$tail];
+$potentialPackage=$requestedOffer+['potential'=>true];
+$early=$potentialPackage['at']+6*3600;
+$earlyForecast=$sparseQuote($potentialPackage,$early-$at);
+$review=static function(int $time,array $changes=[],array $package=[],array $work=[],array $row=[],bool $settled=false)
+    use ($earlyForecast,$potentialPackage,$quiet,$after):?array {
+    return Manager3IdeaReminders::potential($row+$after[0],$work+$quiet,$changes+$earlyForecast,
+        $package+$potentialPackage,$settled,$time);
+};
+$privateCheck=$review($early);
+valueCheck($privateCheck===['idea'=>['action'=>'check_offer','reason'=>'review','ghost'=>false,
+    'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$potentialPackage['at'])],'idea_next'=>'review','turn'=>null,'due'=>null,
+    'task_id'=>null,'sort'=>[8,-$potentialPackage['at'],10]],'only a private review of the verified matched delivery, no price or reply');
+valueCheck(!$review($early-1) && !$review($early,['days'=>8]) && !$review($early,['days'=>0])
+    && !$review($early,['value_rub'=>Manager3IdeaValue::general()['value_rub']])
+    && !$review($early,[],[],[],[],true),'a quiet review needs urgency, meaningful expected profit and no settlement');
+foreach (['partial','unknown','mismatch'] as $fit) valueCheck(!$review($early,['fit'=>$fit]),'no potential on '.$fit);
+foreach (['historical_fit','aged','behavioural','history_only','offer_date_changed','sales_check'] as $key) {
+    valueCheck(!$review($early,[$key=>true]),'no potential from '.$key);
+}
+foreach ([['potential'=>false],['estimate_only'=>true],['id'=>99],['options'=>[]],['options'=>[['departure'=>$early]]]] as $change) {
+    valueCheck(!$review($early,[],$change),'no review for a detached or forecast-only package');
+}
+foreach ([['restricted'=>true],['needed'=>true],['task_id'=>123],['new_handoff'=>true],
+    ['evidence'=>['interest'=>'pause']+$tail],['evidence'=>['interest'=>'price']+$tail]] as $change) {
+    valueCheck(!$review($early,[],[],$change),'no review can override a pause or another obligation');
+}
+valueCheck(!$review($early,[],[],[],['lead_outcome'=>'won']) && !$review($early,[],[],[],['lead_stage_key'=>'booking']),
+    'no expansion to a sale or a booking');
 $detached=$requestedOffer;
 $detached['options'][0]['amount']=400000;
 valueCheck($sparseQuote($detached)===$neutral && $sparseQuote($requestedOffer,6*86400)===$neutral,

@@ -112,6 +112,18 @@ foreach ([
     "UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.unix',2000000000) WHERE id=100",
 ] as $sql) $mutate($sql,'unverified');
 $mutate("UPDATE messages SET text='Теперь в Турцию' WHERE id=100",'changed');
+$db->exec("SAVEPOINT dates;UPDATE messages SET text='Египет с 14 февраля 2 взрослых и ребенок' WHERE id=100");
+$change=['input_id'=>100,'input_at'=>$now-1200,'evidence'=>Manager3IdeaInterest::evidence([
+    'input_id'=>100,'input_text'=>'Египет с 14 февраля 2 взрослых и ребенок','input_meta'=>$stamp($now-1200)])];
+$later=$project($change);
+$check(!empty($later['offer_date_changed']) && $later['base_rub']===10000
+    && !isset($later['priced']) && !isset($later['fit']) && !isset($later['offer_status']),
+    'a verified change reaches live ranking without the old amount, fit or audit data');
+$db->exec("UPDATE messages SET text=REPLACE(text,'12.01','14.02') WHERE id=99");
+$check(!isset($project($change)['offer_date_changed']),'a compatible date cannot create a recalculation');
+$db->exec("UPDATE messages SET external_message_id=NULL,text=REPLACE(text,'14.02','12.01') WHERE id=99");
+$check(!isset($project($change)['offer_date_changed']),'an unconfirmed send cannot create a recalculation');
+$db->exec('ROLLBACK TO dates; RELEASE dates');
 $db->exec("SAVEPOINT prior;UPDATE messages SET text='Теперь в Турцию' WHERE id=100");
 $check($one()['sent_fit']==='match' && !isset($project($question)['fit']),
     'changed conditions preserve original comparison only for the audit');

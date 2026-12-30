@@ -166,6 +166,16 @@ try {
             } catch (Throwable $ignored) { /* Independent of the dialogue collector. */ }
         }
     }
+    // Spare time only. A partial warm-up leaves unexamined rows on the live path.
+    if ($automatic && hrtime(true)+4_000_000_000<$deadline
+        && is_file(dirname(__DIR__).'/services/Manager3IdeaIndex.php')) {
+        try {
+            require_once dirname(__DIR__).'/services/Manager3IdeaIndex.php';
+            for ($i=0;$i<3 && hrtime(true)+4_000_000_000<$deadline;++$i) {
+                if (Manager3IdeaIndex::refresh($pdo,time())<200) break;
+            }
+        } catch (Throwable $ignored) { /* Independent of drafts, including during rollout. */ }
+    }
     ManagerPreparationHealth::record('ok','complete',['candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count']]+['provider_calls'=>$providerCalls]+$queueCounts+$deliveryCounts);
     $finished=true;
     echo json_encode(['ok'=>true,'candidates'=>$batch['candidate_count'],'captured'=>$batch['exported_count'],
