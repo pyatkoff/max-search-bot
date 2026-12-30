@@ -2,11 +2,11 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import hashlib, subprocess, sys
 bundle = Path(sys.argv[1]).read_bytes()
-if hashlib.sha256(bundle).hexdigest() != '3fb0bc81c98723c18eab340e686755355262517415d60b69e552c9530acfdb66':
+if hashlib.sha256(bundle).hexdigest() != 'fe60ce3dcb7370bd6aae8396ebf0e2e0dc8a1488694b4519df63948d95b55b4a':
     raise SystemExit('Recheck the journal helpers against the new bundle')
 lines = bundle.decode().splitlines(True)
 # Import the journal writer, child append, parent assertion and parent append only.
-helpers = ''.join(lines[3720:3817]+lines[3880:3882]+lines[12599:12600]+lines[12650:12658])
+helpers = ''.join(lines[3739:3836]+lines[3899:3901]+lines[12621:12622]+lines[12672:12680])
 if hashlib.sha256(helpers.encode()).hexdigest() != '3d90d9a16bb893a86831827bf8080fcb8b06eff638f0b0c6422e2783a61d8bf1':
     raise SystemExit('Reviewed journal helper bytes changed')
 with TemporaryDirectory() as tmp:
@@ -17,7 +17,7 @@ with TemporaryDirectory() as tmp:
 subprocess.run(['php','test-monitor-price-hotel-xml.php',str(Path(sys.argv[1]).resolve())],check=True)
 subprocess.run(['php','test-monitor-price-live-xml.php'],check=True)
 subprocess.run(['php','test-monitor-price-live-xml.php','--telegram'],check=True)
-for mode in ('--current', '--max170-off', '--max170-on'):
+for mode in ('--current', '--max170-off', '--max170-on', '--owner5-off', '--owner5-on'):
     subprocess.run(['php', '-d', 'allow_url_fopen=0', 'test-monitor-price-live-xml.php', mode], check=True)
 
 

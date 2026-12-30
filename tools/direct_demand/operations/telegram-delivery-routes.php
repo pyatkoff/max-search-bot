@@ -136,10 +136,13 @@ final class TelegramDeliveryRoutes
     private static function completeProjection(array $map,array $rows):bool
     {
         $extended=defined('PRICE_TG_EXCLUSION47');
-        $active=array_diff_key($map,$extended?monitor_price_owner_excluded():monitor_price_previous_excluded());
+        $owner5=defined('PRICE_TG_EXCLUSION5');
+        if($owner5&&!$extended)return false;
+        $excluded=$owner5?monitor_price_owner_excluded():($extended?monitor_price_excluded47():monitor_price_previous_excluded());
+        $active=array_diff_key($map,$excluded);
         if(defined('PRICE_TG_HIDE_CONFLICTS')){
             $active=array_diff_key($active,array_flip(TelegramPriceRoster::CONFLICTS));
-            if(count($active)!==($extended?1297:1343))return false;
+            if(count($active)!==($owner5?1292:($extended?1297:1343)))return false;
         }elseif(count($rows)===count($map)&&!array_diff_key($map,$rows))return true;
         return count($rows)===count($active)&&!array_diff_key($active,$rows);
     }
