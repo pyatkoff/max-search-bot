@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas,onIdeas,perspective=false}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas,onIdeas,perspective=false,viewReason=false}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3409,6 +3409,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(diagnostics && action==='session')headers['X-Manager3-Ghost-Diagnostics']='1';
     if(smartIdeas && action==='session')headers['X-Manager3-Ideas']='1';
     if(perspective && action==='session')headers['X-Manager3-Perspective']='1';
+    if(viewReason && action==='session')headers['X-Manager3-Perspective-Reason']='1';
     await route.fulfill({headers,json});
   });
   await page.setViewportSize({width:1080,height:680});
@@ -3797,10 +3798,10 @@ function perspectiveRow(id,display_name) {
     idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
 }
 
-async function openPerspective(page,serve) {
+async function openPerspective(page,serve,viewReason) {
   await page.clock.install();
   const entry=perspectiveRow(7,'Общая очередь');
-  const state=await openCoreInbox(page,null,{smartIdeas:{conversations:[entry]},perspective:true,
+  const state=await openCoreInbox(page,null,{smartIdeas:{conversations:[entry]},perspective:true,viewReason,
     inbox:{conversations:[{...entry,display_name:'Обычный диалог'}]},prepared:true,watch:true});
   const requests=[];
   page.on('request',request=>{
@@ -3818,7 +3819,15 @@ async function openPerspective(page,serve) {
       return route.fulfill({headers,json:{ok:true,viewer_id:2,managers:[
         {id:8,name:'Светлана'}, {id:9,name:'Александра Фёдоровна Новгородцева'}]}});
     }
+    if (body.action==='perspective_reason') {
+      expect(Object.keys(body).sort()).toEqual(['action','conversation_id','csrf','view_manager_id']);
+      const reason=await viewReason(body);
+      if (!reason) return route.fulfill({status:403,headers,json:{ok:false}});
+      return route.fulfill({headers,json:{ok:true,viewer_id:2,view_manager_id:body.view_manager_id,
+        conversation_id:body.conversation_id,reason}});
+    }
     expect(body.action).toBe('ideas');
+    expect(req.headers()['x-manager3-sales-checks']).toBe('1');
     expect([8,9]).toContain(body.view_manager_id);
     reads.push([body.view_manager_id,body.page??1]);
     const data=await serve(body);
@@ -3856,6 +3865,7 @@ base('Manager3 perspective keeps manager order, backlog and deferrals read-only'
   await expect(rows.locator('.m3in-preview')).toHaveText([deal.last_preview_text,question.last_preview_text]);
   await expect(page.locator('.m3in-page-info')).toContainText('Идей 2 · Отложено 1');
   await expect(page.locator('.m3in-view')).toContainText('Только просмотр');
+  await expect(page.locator('.m3in-reason')).toHaveCount(0);
   for(const width of [1440,768,430,390]) {
     await page.setViewportSize({width,height:width>=768?900:844});
     await expect(select).toHaveValue('8');
@@ -3886,6 +3896,78 @@ base('Manager3 perspective keeps manager order, backlog and deferrals read-only'
   expect(reads.map(([id])=>id)).toContain(9);
   expect(calls.every(([action])=>['session','ideas'].includes(action))).toBe(true);
   expect(requests.every(path=>path==='/manager/manager3-read.php')).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 perspective explains a missing ID without clearing or opening cards',async({page},testInfo)=>{
+  const checked=[];
+  const {select,errors}=await openPerspective(page,()=>({conversations:[perspectiveRow(7,'Открытая заявка')]}),
+    ({view_manager_id,conversation_id})=>{
+      checked.push([view_manager_id,conversation_id]);
+      return conversation_id===52?'unavailable':'manual';
+    });
+  await expect(page.locator('.m3in-row')).toContainText('Открытая заявка');
+  const box=page.locator('.m3in-reason'),field=box.getByRole('textbox',{name:'Номер диалога'});
+  const check=box.getByRole('button',{name:'Проверить',exact:true});
+  await box.locator('summary').click();
+  await field.fill('12.3');
+  await field.press('Enter');
+  await expect(box.getByRole('status')).toContainText('Укажите');
+  expect(checked).toEqual([]);
+  await field.fill('№ 42');
+  await field.press('Enter');
+  await expect(box.getByRole('status')).toContainText('вручную');
+  for(const width of [1440,768,430,390,320]) {
+    await page.setViewportSize({width,height:width===320?480:844});
+    await expect(select).toHaveValue('8');
+    await expect(check).toBeInViewport();
+    await expect(field).toBeInViewport();
+    await bounded(page);
+    await testInfo.attach('ideas-reason-'+width,{body:await page.screenshot(),contentType:'image/png'});
+  }
+  await field.fill('52');
+  await expect(box.getByRole('status')).toBeEmpty();
+  await check.click();
+  await expect(box.getByRole('status')).toContainText('недоступен');
+  expect(checked).toEqual([[8,42],[8,52]]);
+  await expect(page.locator('.m3in-row')).toContainText('Открытая заявка');
+  await expect(page.locator('.m3in-reply,.m3in-ghost,.m3in-decide,.m3in-compose,.m3in-undo,.m3in-enter,textarea')).toHaveCount(0);
+  await box.locator('summary').click();
+  await box.locator('summary').click();
+  await expect(field).toHaveValue('');
+  await expect(box.getByRole('status')).toBeEmpty();
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 perspective drops an obsolete reason and clears all data on current refusal',async({page})=>{
+  let start,release;
+  const waiting=new Promise(resolve=>{start=resolve});
+  const response=new Promise(resolve=>{release=resolve});
+  const {select,errors}=await openPerspective(page,({view_manager_id:id})=>({conversations:[perspectiveRow(7,id===8?'Первая':'Вторая')]}),
+    async({view_manager_id:id,conversation_id:cid})=>{
+      if(id===8) {start();return response}
+      return cid===42?'active':null;
+    });
+  const box=page.locator('.m3in-reason'),field=box.locator('input');
+  await box.locator('summary').click();
+  await field.fill('41');
+  await field.press('Enter');
+  await waiting;
+  try {
+    await select.selectOption('9');
+    await expect(page.locator('.m3in-row')).toContainText('Вторая');
+    await box.locator('summary').click();
+    await expect(field).toHaveValue('');
+    await field.fill('42');
+    await field.press('Enter');
+    await expect(box.getByRole('status')).toContainText('активной');
+  } finally {release('manual')}
+  await page.clock.fastForward(5100);
+  await expect(box.getByRole('status')).not.toContainText('вручную');
+  await field.fill('43');
+  await field.press('Enter');
+  await expect(page.locator('.m3in-view,.m3in-row,.m3in-reason')).toHaveCount(0);
+  await expect(page.locator('main')).not.toContainText(/Первая|Вторая|вручную|активной/);
   expect(errors).toEqual([]);
 });
 
@@ -3955,6 +4037,11 @@ base('Manager3 Ideas sales checks explain what to verify without offering a repl
     ['checkout','check_booking','Порядок оформления отправила.'],
     ['origin','check_offer','Отправила варианты вылета.'],
     ['party','check_offer','Пересчитала стоимость тура.'],
+    ['decision','check_booking','В среду планируем забронировать.'],
+    ['changes','check_offer','Теперь хотим вылететь позже.'],
+    ['opportunity','check_offer','Отправила расчёт.'],
+    ['first_check','check_offer','Заявка передана менеджеру.'],
+    ['terms','check_offer','Обсудили предоплату.'],
     ['date','check_offer','Подборка на другую дату.']
   ].map(([sales_check,action,last_preview_text],i)=>({id:7+i,display_name:'Гость '+i,channel:'telegram',
     project_key:'anytour',priority_reason:'recent',next_action:'review',last_preview_text,
@@ -3968,9 +4055,13 @@ base('Manager3 Ideas sales checks explain what to verify without offering a repl
   for (const width of [1440,768,430,390]) {
     await page.setViewportSize({width,height:680});
     await expect(entries.locator('.m3in-action')).toHaveText([
-      'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы','Сверить дату вылета']);
+      'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы',
+      'Проверить дату бронирования','Сверить новые условия','Проверить интерес к подборке',
+      'Проверить первый ответ','Проверить интерес к бронированию','Сверить дату вылета']);
     await expect(entries.locator('.m3in-date')).toHaveText([
-      'Турист спрашивал о покупке','Варианты не подходят по городу вылета','В расчёте меньше взрослых','В подборке другие даты']);
+      'Турист спрашивал о покупке','Варианты не подходят по городу вылета','В расчёте меньше взрослых',
+      'Турист назвал день бронирования','Подборка может не совпадать с запросом','До вылета три недели или меньше',
+      'С момента заявки прошли сутки или больше','Обсудили оплату или порядок оформления','В подборке другие даты']);
     await expect(entries.locator('.m3in-reply,.m3in-ready,.m3in-decide')).toHaveCount(0);
     await bounded(page);
   }

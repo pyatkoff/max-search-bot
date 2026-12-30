@@ -1,0 +1,284 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__.'/Manager3OfferComparison.php';
+require_once __DIR__.'/Manager3IdeaSignals.php';
+
+/** Bounded, read-only follow-through. A private check does not reopen a reply,
+ * authorize contact, set a CRM stage or supply a price to a forecast. */
+final class Manager3SalesChecks
+{
+    private const DAY=86400;
+
+    public static function reason(array $row,array $work,array $input,bool $settled,int $now,?string $detail): string
+    {
+        $at=$work['evidence']['at']??null;
+        $interest=$work['evidence']['interest']??null;
+        return match (true) {
+            $work['restricted']=>'restricted',
+            ($input['next_action']??null)==='no_contact'=>'no_contact',
+            !in_array($row['lead_outcome'],[null,'open'],true),
+            in_array($row['lead_stage_key'],['booking','lost','won'],true)=>'closed_stage',
+            $settled=>'settled',
+            $work['promise'] && $work['due']!==null && $work['due']<=gmdate('Y-m-d H:i:s',$now-Manager3IdeaObligations::PROMISE_AGE)=>'stale_promise',
+            !$row['latest_message_id']=>'no_message',
+            $interest==='decline'=>'declined',
+            $detail!==null=>$detail,
+            !$row['manager_id']=>'unassigned',
+            !empty($work['unknown_clock'])=>'no_clock',
+            $at!==null && $at<=$now-7*self::DAY=>'quiet',
+            default=>'no_action'
+        };
+    }
+
+    /** Source records and exact clocks are discarded within the batch. */
+    public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons): array
+    {
+        $allowed=[];
+        foreach ($rows as $row) {
+            $w=$work[$row['id']];
+            if ($w['needed'] || $w['restricted'] || $w['task_id']!==null || !$row['manager_id']
+                || !$row['customer_channel_id'] || $row['status']!=='manager'
+                || !in_array($row['channel'],['max','telegram'],true)
+                || !in_array($row['lead_outcome'],[null,'open'],true)
+                || in_array($row['lead_stage_key'],['booking','won','lost'],true)
+                || ($w['evidence']['at']??0)<=$now-30*self::DAY || $w['evidence']['at']>$now
+                || in_array($w['evidence']['interest'],['decline','pause'],true)) continue;
+            $allowed[$row['id']]=$row;
+        }
+        if (!$allowed) return [];
+        $out=[];
+        foreach (array_chunk($allowed,50,true) as $page) {
+            $ids=array_keys($page);
+            $marks=implode(',',array_fill(0,count($ids),'?'));
+            $open=Manager3ReadAccess::openPredicate($pdo);
+            try {
+                $q=$pdo->prepare("SELECT page.*,
+                    m.id mid,m.sender_type,m.direction,m.sender_id,m.external_message_id,m.channel message_channel,
+                    CASE WHEN LENGTH(m.text)<=16384 THEN m.text END body,
+                    CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END meta
+                    FROM (
+                    SELECT c.id,c.manager_id,c.customer_id,c.customer_channel_id,c.channel,
+                    (SELECT t.id FROM messages t WHERE t.conversation_id=c.id ORDER BY t.id DESC LIMIT 1 OFFSET 15) oldest,
+                    EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record') has_sale,
+                    EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id AND (a.state IS NULL OR a.state NOT IN ('confirmed','cancelled','rejected') OR (a.state='confirmed' AND a.updated_at IS NULL))) uncertain,
+                    (SELECT SUBSTR(e.payload_json,1,4096) FROM conversation_events e WHERE e.conversation_id=c.id
+                     AND e.event_type='manager_reply_queue' ORDER BY e.id DESC LIMIT 1) resolution,
+                    EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='waiting_manager') handoff
+                    FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id
+                        AND cc.customer_id=c.customer_id AND cc.channel=c.channel AND cc.project_key=c.project_key AND cc.external_user_id<>''
+                    WHERE c.id IN ($marks) AND $open LIMIT 50
+                    ) page JOIN messages m ON m.conversation_id=page.id AND m.id>=COALESCE(page.oldest,0)
+                    ORDER BY page.id,m.id DESC");
+                $q->execute($ids);
+                $batches=$q->fetchAll(PDO::FETCH_GROUP|PDO::FETCH_ASSOC);
+            } catch (PDOException $error) {
+                if (($error->getCode()==='42S02' && str_contains($error->getMessage(),'manager_send_attempts')) || str_contains($error->getMessage(),'no such table: manager_send_attempts')) return [];
+                throw $error;
+            }
+            foreach ($batches as $id=>$list) {
+                $row=$page[$id];
+                $tail=$list[0];
+                if ($tail['mid']!==$row['latest_message_id'] || $tail['manager_id']!==$row['manager_id']
+                    || $tail['customer_id']!==$row['customer_id'] || $tail['customer_channel_id']!==$row['customer_channel_id']
+                    || $tail['channel']!==$row['channel']) throw new Manager3IdeaChanged();
+                if ($tail['has_sale'] || $tail['uncertain']) {
+                    if ($reasons!==null) $reasons[$id]=$tail['has_sale']?'booking_record':'pending_send';
+                    continue;
+                }
+                $resolution=json_decode($tail['resolution']??'',true,32)['current']??[];
+                $evidence=$work[$id]['evidence'];
+                $manual=is_int($resolution['through_message_id']??null) && $resolution['through_message_id']>=$evidence['id'];
+                $reason=$manual?'manual':null;
+                $signal=self::review($row,$list,$evidence,$manual,$now,$reason);
+                if ($signal!==null) $out[$id]=$signal;
+                if ($reasons!==null && $reason!==null) $reasons[$id]=$reason;
+            }
+        }
+        return $out;
+    }
+
+    private static function clean(array $m, int $now): ?array
+    {
+        $meta=json_decode($m['meta']??'',true,32);
+        $at=ConversationRecordClock::read($m['meta']);
+        if (!$at || $at>$now || !is_array($meta) || $m['channel']!==$m['message_channel']
+            || !empty($meta['is_deleted']) || !empty($meta['is_spam']) || !empty($meta['is_hidden'])
+            || isset($meta['edited_at']) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
+            || !empty($meta['forward_origin']) || !empty($meta['linked_message'])) return null;
+        return [$at,$meta,trim(preg_replace('~\s+~u',' ',(string)$m['body'])??'')];
+    }
+
+    private static function stopped(string $text): bool
+    {
+        return Manager3TurnSignals::resolved($text) || preg_match('~\b(?:отмен\pL*|не ?актуальн\pL*|отказ\pL*|передумал\pL*'
+            .'|забронировал\pL*|забронирован\pL*|оформили|оформлен[аоы]?|купил[аи]?|оплатил[аи]?|оплачено|оплата (?:получена|прошла|поступила)'
+            .'|бронь подтверждена|бронирование подтверждено|мест нет|нет мест|распродан\pL*|не (?:поедем|пишите|надо|беспокойте))\b~iu',$text)===1;
+    }
+
+    /** A question about purchasing must follow a delivered selection and be
+     * answered by the same manager. An acknowledgement cannot reset the clock. */
+    private static function terms(array $list, int $now, int $manager): ?array
+    {
+        if (count($list)<3) return null;
+        $i=0;
+        if ($list[0]['sender_type']==='customer') {
+            $ack=self::clean($list[0],$now);
+            if (!$ack || !empty($ack[1]['attachments']) || ($ack[1]['type']??'message')!=='message'
+                || !preg_match('~^(?:👌|👍|спасибо[!.]?)$~iuD',$ack[2])) return null;
+            ++$i;
+        }
+        if (!isset($list[$i+2])) return null;
+        [$answer,$question,$offer]=array_slice($list,$i,3);
+        foreach ([$answer,$offer] as $m) {
+            if ($m['sender_type']!=='manager' || $m['direction']!=='outbound' || (string)$m['sender_id']!==(string)$manager
+                || !trim((string)$m['external_message_id'])) return null;
+        }
+        if ($question['sender_type']!=='customer' || $question['direction']!=='inbound'
+            || !($q=self::clean($question,$now)) || $now-$q[0]>14*self::DAY
+            || !preg_match('~\b(?:как (?:происходит |вс[её] происходит.{0,30})?(?:оплат\pL*|бронирова\pL*)|бронирую.{0,34}как (?:вс[её] )?происходит|(?:какая|сколько) предоплат\pL*)\b~iu',$q[2])
+            || preg_match('~[«»">]|https?:|\b(?:не|нет|если|возможно|позже|доплат\pL*|возврат\pL*|отмен\pL*)\b~iu',$q[2])
+            || !($a=self::clean($answer,$now)) || $now-$a[0]<2*self::DAY || $a[0]<$q[0] || ($i && $ack[0]<$a[0])
+            || !preg_match('~\b(?:предоплат\pL*|договор\pL*|оформления|аванс\pL*)\b~iu',$a[2])
+            || !($o=self::clean($offer,$now)) || $o[0]>$q[0] || $q[0]-$o[0]>7*self::DAY
+            || !Manager3OfferComparison::candidate($offer['body'])) return null;
+        foreach ([$o,$q,$a] as $item) {
+            if (!empty($item[1]['attachments']) || ($item[1]['type']??'message')!=='message' || self::stopped($item[2])) return null;
+        }
+        return ['kind'=>'terms','at'=>$q[0],'priority'=>2];
+    }
+
+    private static function review(array $row,array $list,array $evidence,bool $manual,int $now,?string &$reason): ?array
+    {
+        $last=$list[0];
+        $sent=$last['sender_type']==='manager';
+        $at=$evidence['at'];
+        $pos=null;
+        foreach ($list as $i=>$m) if ((int)$m['mid']===$evidence['id']) { $pos=$i;break; }
+        if ($pos===null || !($input=self::clean($list[$pos],$now)) || $input[0]!==$at
+            || ($input[1]['type']??'message')!=='message') return null;
+        if ($sent) {
+            $reason='no_receipt';
+            if (!$pos || $last['direction']!=='outbound' || (string)$last['sender_id']!==(string)$row['manager_id']
+                || !trim((string)$last['external_message_id']) || !$last['body'] || !($reply=self::clean($last,$now))
+                || $reply[0]<$at || !empty($reply[1]['attachments']) || ($reply[1]['type']??'message')!=='message') return null;
+            if (self::stopped($reply[2])) { $reason='no_action';return null; }
+            $age=$now-$reply[0];
+            $reason=$age>=7*self::DAY?'quiet':'waiting_customer';
+        } elseif (!$manual || $pos>0 && !$row['first_reply']) return null;
+        // A single adjacent photo can illustrate the chosen hotel. Never infer
+        // text from it or skip over another statement, operator or new handoff.
+        $photo=$input[1]['attachments']??[];
+        if ($photo) {
+            if (!is_array($photo) || count($photo)!==1 || !in_array($photo[0]['type']??null,['image','photo'],true)
+                || !in_array($input[2],['','📎 Фото'],true) || !isset($list[$pos+1])
+                || $list[$pos+1]['sender_type']!=='customer' || $list[$pos+1]['direction']!=='inbound'
+                || !($previous=self::clean($list[$pos+1],$now)) || $at<$previous[0] || $at-$previous[0]>120
+                || !empty($previous[1]['attachments'])) return null;
+            $input=$previous;
+        }
+        [$stamp,$meta,$text]=$input;
+        if ($text==='' || self::stopped($text) || mb_strlen($text,'UTF-8')>512) return null;
+        $intent=Manager3IdeaSignals::timedIntent($text,$meta,$stamp);
+        if ($intent['support']) return null;
+        $day=$intent['booking_day']??null;
+        if ($day!==null && $now<$day+self::DAY && $pos<=1) {
+            return ['kind'=>'decision','at'=>$stamp,'priority'=>$now>=$day?0:1];
+        }
+        if ($photo) return null;
+        if (($sent && $pos===1 || !$sent && $pos===0) && ($terms=self::terms($list,$now,(int)$row['manager_id']))) return $terms;
+        if (!$sent && $row['first_reply']) {
+            if (!$last['handoff'] || !$pos || $now-$at<self::DAY) return null;
+            $answers=0;$date=false;
+            foreach ($list as $m) {
+                if ($m['sender_type']!=='customer' || $m['direction']!=='inbound' || !($v=self::clean($m,$now))
+                    || $v[0]>$at || $at-$v[0]>3600 || ($v[1]['type']??'message')!=='message'
+                    || !empty($v[1]['attachments']) || !$v[2] || $v[2][0]==='/') continue;
+                ++$answers;
+                if (self::future($v[2],$v[0],$now)!==null || preg_match('~\b(?:январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь) 20\d\d\b~iu',$v[2])) $date=true;
+            }
+            return $answers>=4 && $date ? ['kind'=>'first_check','at'=>$at,'priority'=>1] : null;
+        }
+        if (!$sent) {
+            $prior=$list[$pos+1]??null;
+            if (!$prior || $prior['sender_type']!=='manager' || (string)$prior['sender_id']!==(string)$row['manager_id']
+                || $prior['direction']!=='outbound' || !($delivery=self::clean($prior,$now)) || $delivery[0]>$at
+                || !trim((string)$prior['external_message_id']) || !Manager3OfferComparison::candidate((string)$prior['body'])) return null;
+            if (self::changed($text,$at,$now)) return ['kind'=>'changes','at'=>$at,'priority'=>-1];
+            return null;
+        }
+        if ($age<self::DAY && Manager3OfferComparison::candidate($last['body'])) $reason='recent_offer';
+        if ($age>14*self::DAY) return null;
+        // A substitution explicitly stated by the manager belongs to this
+        // delivery even when a bot acknowledgement separates it from the form.
+        // Never tie a customer's older budget or dates across that gap.
+        if ($age>=1800 && Manager3OfferComparison::declaredChange($last['body'])) {
+            return ['kind'=>'changes','at'=>$at,'priority'=>0];
+        }
+        if ($pos!==1 || $age<self::DAY || !Manager3OfferComparison::candidate($last['body'])) return null;
+        $departure=self::future($text,$at,$now);
+        $budget=self::budget($text);
+        if ($budget===null && preg_match('~\b(?:ещ[её]|друг\pL*|вместо|лучше|поменя\pL*)\b~iu',$text)) {
+            foreach (array_slice($list,2) as $m) {
+                if (!($older=self::clean($m,$now)) || $older[0]>$at || $at-$older[0]>self::DAY) break;
+                if ($m['sender_type']!=='customer') continue;
+                if (($older[1]['type']??'message')!=='message' || !empty($older[1]['attachments']) || self::stopped($older[2])) break;
+                if (preg_match('~\bбюджет~iu',$older[2])) { $budget=self::budget($older[2]);break; }
+            }
+        }
+        if ($budget!==null) {
+            // The sender explicitly proposed expanding the stated total.
+            // No amount is inferred from free-form hotel descriptions.
+            if (preg_match('~\b(?:рассмотреть увеличени[ея] бюджета|увеличить бюджет|выше вашего бюджета)\b~iu',$reply[2])
+                && preg_match('~\d\s*(?:₽|RUB|руб)~iu',$reply[2])) return ['kind'=>'changes','at'=>$at,'priority'=>0];
+            $prices=[];
+            foreach (ManagerSelectionPackagePrice::parse($last['body']) as $o) {
+                if (!$o['amount']) { $prices=[];break; }
+                $prices[]=$o['amount'];
+            }
+            if ($prices && min($prices)>$budget*1.05) return ['kind'=>'changes','at'=>$at,'priority'=>0];
+            if ($prices && $departure!==null && $departure<=21 && min($prices)<=$budget*1.05)
+                return ['kind'=>'opportunity','at'=>$at,'priority'=>-1];
+        }
+        // Priced, structured trips already have a stricter route, fit and date check.
+        if ($departure!==null && $departure<=3 && $age<7*self::DAY
+            && !ManagerSelectionPackagePrice::parse($last['body'])
+            && preg_match('~\b(?:стоимость|стоит|стоить|цен[ау]|вылет|подберите)\b~iu',$text))
+            return ['kind'=>'opportunity','at'=>$at,'priority'=>-2];
+        return null;
+    }
+
+    private static function future(string $text,int $at,int $now): ?int
+    {
+        if (!preg_match('~\b(?:с|со|вылет|на|после) +(\d{1,2}(?:-?(?:ого|го))? (?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?: 20\d\d)?|\d{1,2}[./]\d\d(?:[./]20\d\d)?)(?![\d./]\d)~iu',$text,$m)) return null;
+        $date=Manager3TripFit::request('с '.preg_replace('~-?(?:ого|го) ~iu',' ',$m[1]),$at)['from']??null;
+        if (!$date || $date+self::DAY<=$now) return null;
+        return (int)ceil(($date-$now)/self::DAY);
+    }
+
+    private static function changed(string $text,int $at,int $now): bool
+    {
+        if (preg_match('~[«»"“”>]|https?:|\b(?:если|может|возможно|позже|подума\pL*)\b~iu',$text)) return false;
+        if (!preg_match('~\b(?:теперь|поменя\pL*|измен\pL*|вместо|перен\pL*|новы[йе]|нужен|нужна|нужно|только)\b~iu',$text)) return false;
+        return self::future($text,$at,$now)!==null || self::budget($text)!==null
+            || preg_match('~\b(?:прямой (?:рейс|перел[её]т)|без пересад\pL*|перв\pL* лини\pL*|собственн\pL* пляж|вс[её] включено|[1-5] зв[её]зд\pL*|без детей|[1-9] взросл\pL*)\b~iu',$text)===1;
+    }
+
+    private static function budget(string $text): ?int
+    {
+        if (preg_match('~\b(?:на (?:одного|человека)|за (?:день|ночь)|доллар\pL*|евро|USD|EUR)\b|[$€]~iu',$text)) return null;
+        if (!preg_match('~\bбюджет\w* *[:–—-]? *(?:до|[+±]-?)? *(\d{2,4})(?: *[-–—] *(\d{2,4}))? *(тыс\pL*|000|т\.?р\.?)?(?!\d)~iu',$text,$m)) return null;
+        $max=(int)(($m[2]??'')!==''?$m[2]:$m[1]);
+        if (empty($m[3]) && empty($m[2])) return null;
+        return $max>=20 && $max<=3000 ? $max*1000 : null;
+    }
+
+    public static function card(array $check,int $id,int $value): array
+    {
+        $kind=$check['kind'];
+        $decision=$kind==='decision';
+        return ['idea'=>['action'=>$decision?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$kind],
+            'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null,'sales_review'=>true,
+            'sort'=>[$decision?1:5,$check['priority'],-$value,-$check['at'],1,PHP_INT_MAX,1,1,1,$id]];
+    }
+}

@@ -76,7 +76,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const nav=doc.querySelector('.m3-nav');
   let ideas=doc.body.dataset.view==='ideas';
-  let perspective=null, readPerspectives;
+  let perspective=null, readPerspectives, readPerspectiveReason;
   const bar=el('header','m3in-bar'), title=el('h2','m3in-queue','Диалоги');
   title.hidden=ideas;
   const reload=button('m3in-refresh','Обновить',event=>{
@@ -229,6 +229,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   // Keep the administrator's personal choices and drafts in their original
   // admission. No local text, filter, button or order survives a scope change.
   function resetPerspectivePage() {
+    perspective?.clearReason?.();
     stopFeed();
     cancelHold();
     clearChat();
@@ -249,6 +250,69 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     perspective=null;
     viewButton.hidden=!ideas;
     search.disabled=reload.disabled=false;
+  }
+  // The number lookup is independent of page search. It must not change
+  // list filters, open a chat or keep an answer after the subject changes.
+  function addReasonLookup(view) {
+    const box=el('details','m3in-reason'), input=el('input','m3in-reason-id');
+    input.type='text';
+    input.inputMode='numeric';
+    input.enterKeyHint='search';
+    input.placeholder='Номер диалога';
+    input.autocomplete='off';
+    input.setAttribute('aria-label',input.placeholder);
+    const status=el('p','m3in-reason-result');
+    status.setAttribute('role','status');
+    const check=button('m3in-reason-check','Проверить',event=>{if (event.detail<=1) lookup()});
+    const line=el('div','m3in-reason-line');
+    line.append(input,check);
+    box.append(el('summary','','Проверить диалог по номеру'),line,status);
+    view.panel.append(box);
+    let request=null;
+    function clear() {
+      request?.abort();
+      request=null;
+      check.disabled=false;
+      status.textContent='';
+    }
+    function reset() {
+      clear();
+      input.value='';
+      box.open=false;
+    }
+    view.clearReason=reset;
+    box.addEventListener('toggle',()=>{if (!box.open) reset()});
+    input.addEventListener('input',clear);
+    input.addEventListener('keydown',event=>{
+      if (event.key==='Enter' && !event.repeat && !event.isComposing && event.keyCode!==229) {
+        event.preventDefault();
+        lookup();
+      }
+    });
+    async function lookup() {
+      if (request || perspective!==view || !view.id || !box.open || !activeFeed() || sheet) return;
+      const number=input.value.trim().replace(/^[№#]\s*/,'');
+      const id=Number(number);
+      if (!/^[1-9]\d*$/.test(number) || !Number.isSafeInteger(id)) {
+        status.textContent='Укажите номер диалога цифрами.';
+        return;
+      }
+      const manager=view.id;
+      const controller=request=new AbortController();
+      check.disabled=true;
+      status.textContent='Проверяем диалог…';
+      let result;
+      try {
+        const label=await boundedManagerRead(controller,signal=>readPerspectiveReason(manager,id,signal));
+        const stamp=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+        result='№'+id+' · '+stamp+' МСК · '+label;
+      } catch {
+        result='Не удалось проверить диалог. Попробуйте ещё раз.';
+      }
+      if (request!==controller) return;
+      clear();
+      if (perspective===view && view.id===manager && activeFeed() && box.open) status.textContent=result;
+    }
   }
   async function openPerspective(event) {
     if (event.detail>1 || !ideas || perspective || !activeFeed() || !canUseList() ||
@@ -297,6 +361,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         if (manager.id===view.id) return;
         resetPerspectivePage();
         view.id=manager.id;
+        if (readPerspectiveReason && !view.clearReason) addReasonLookup(view);
         choose.title=choose.selectedOptions[0].textContent;
         notice.textContent='Загружаем идеи…';
         reload.disabled=search.disabled=false;
@@ -362,7 +427,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const duplicates=new Set();
   function labelKey(row) { return row.channel+'/'+normalize(row.name || 'Без имени') }
   function channelLabel(row) {
-    return channel[row.channel]+(duplicates.has(row.id)?' · №'+row.id:'');
+    const showNumber=(perspective && readPerspectiveReason) || duplicates.has(row.id);
+    return channel[row.channel]+(showNumber?' · №'+row.id:'');
   }
   function previewLabel(row) {
     return 'Быстрый просмотр — '+(row.name||'Без имени')+(duplicates.has(row.id)?' · '+channelLabel(row):'');
@@ -2390,6 +2456,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   };
   const salesChecks={
     checkout:['Проверить, оформлена ли бронь','Турист спрашивал о покупке'],
+    decision:['Проверить дату бронирования','Турист назвал день бронирования'],
+    changes:['Сверить новые условия','Подборка может не совпадать с запросом'],
+    opportunity:['Проверить интерес к подборке','До вылета три недели или меньше'],
+    terms:['Проверить интерес к бронированию','Обсудили оплату или порядок оформления'],
+    first_check:['Проверить первый ответ','С момента заявки прошли сутки или больше'],
     origin:['Сверить город вылета','Варианты не подходят по городу вылета'],
     party:['Сверить состав группы','В расчёте меньше взрослых'],
     date:['Сверить дату вылета','В подборке другие даты']
@@ -4157,6 +4228,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       !root.hidden && !doc.hidden && doc.hasFocus() && selected===row});
     if (reader.supportsIdeas() && typeof source.readPerspectives==='function' && typeof source.readPerspective==='function') {
       readPerspectives=source.readPerspectives;
+      if (typeof source.readPerspectiveReason==='function') readPerspectiveReason=source.readPerspectiveReason;
       side.insertBefore(viewButton,searchBox);
     }
     unbind=bindManager3Lifetime(reader,sessionEvents,page);

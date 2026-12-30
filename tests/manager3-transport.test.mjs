@@ -238,7 +238,7 @@ test('only an explicit and current deferral can be written, even if cancellation
   assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
 });
 
-async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null) {
+async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null,reasonVersion=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
@@ -248,6 +248,7 @@ async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null
       if(diagnostics!==null)admission.headers.set('X-Manager3-Ghost-Diagnostics',diagnostics);
       if(ideasVersion!==null)admission.headers.set('X-Manager3-Ideas',ideasVersion);
       if(perspective!==null)admission.headers.set('X-Manager3-Perspective',perspective);
+      if(reasonVersion!==null)admission.headers.set('X-Manager3-Perspective-Reason',reasonVersion);
       return admission;
     }
     calls.push([url,options]);
@@ -279,6 +280,8 @@ test('only an admitted perspective reads a manager list and binds every page to 
     {action:'perspectives',csrf},{action:'ideas',view_manager_id:12,page:3,csrf}
   ]);
   assert.ok(calls.every(([url,r])=>url==='/manager/manager3-read.php' && r.headers['X-Manager3-Binding']===binding));
+  assert.equal(calls[0][1].headers['X-Manager3-Sales-Checks'],undefined);
+  assert.equal(calls[1][1].headers['X-Manager3-Sales-Checks'],'1');
   await denied(source.readIdeas(inbox,signal));
   await denied(source.readPerspective(13,inbox,signal));
   result=page;
@@ -291,6 +294,46 @@ test('only an admitted perspective reads a manager list and binds every page to 
     result={...roster,managers:bad};
     await denied(source.readPerspectives(signal));
   }
+});
+
+test('perspective reason is explicitly admitted and bound to the manager, dialogue and session',async()=>{
+  for (const flags of [['1','1',null],['1','1','01'],['1',null,'1'],[null,'1','1']]) {
+    const {source}=await watchSession(assert.fail,null,null,...flags);
+    assert.equal(source.readPerspectiveReason,undefined);
+  }
+  const ok={ok:true,viewer_id:7,view_manager_id:12,conversation_id:41,reason:'manual'};
+  let result=ok;
+  const {source,calls,denials,lifetime}=await watchSession(()=>response(result),null,null,'1','1','1');
+  const signal=new AbortController().signal;
+  for (const id of [null,0,-1,'41',1.25,2**53]) {
+    await denied(source.readPerspectiveReason(12,id,signal));
+    await denied(source.readPerspectiveReason(id,41,signal));
+  }
+  assert.equal(calls.length,0);
+  const read=()=>source.readPerspectiveReason(12,41,signal);
+  assert.match(await read(),/вручную/);
+  const {csrf,binding}=session();
+  assert.equal(calls[0][0],'/manager/manager3-read.php');
+  assert.equal(calls[0][1].headers['X-Manager3-Binding'],binding);
+  assert.deepEqual(JSON.parse(calls[0][1].body),{action:'perspective_reason',view_manager_id:12,conversation_id:41,csrf});
+  for (const reason of ['active','backlog','deferred','restricted','settled','declined','waiting_customer',
+    'no_action','unassigned','stale_promise','manual','no_message','no_contact','closed_stage','recent_offer',
+    'quiet','unavailable','booking_record','no_clock','no_receipt','pending_send']) {
+    result={...ok,reason};
+    assert.match(await read(),/^[А-ЯЁ]/u);
+  }
+  for (const patch of [{extra:'PRIVATE'},{reason:'PRIVATE'},{reason:['manual']},{reason:'constructor'}]) {
+    result={...ok,...patch};
+    await denied(read());
+  }
+  assert.equal(denials(),0);
+  for (const patch of [{viewer_id:8},{view_manager_id:13},{conversation_id:42}]) {
+    result={...ok,...patch};
+    await denied(read());
+  }
+  assert.equal(denials(),3);
+  lifetime.abort();
+  await denied(read());
 });
 
 test('Ideas requires its own admission version and sends only the bound read, never a rank or viewer',async()=>{
@@ -311,7 +354,7 @@ test('Ideas requires its own admission version and sends only the bound read, ne
   assert.deepEqual(await source.readIdeas(inbox,signal),page);
   assert.deepEqual(calls,[['/manager/manager3-read.php',{
     method:'POST',mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
-    headers:{'Content-Type':'application/json','X-Manager3-Read':'1','X-Manager3-Binding':binding},
+    headers:{'Content-Type':'application/json','X-Manager3-Read':'1','X-Manager3-Binding':binding,'X-Manager3-Sales-Checks':'1'},
     body:JSON.stringify({action:'ideas',csrf}),signal
   }]]);
 });

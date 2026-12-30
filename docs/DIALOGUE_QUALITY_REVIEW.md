@@ -169,12 +169,21 @@ Resolve ambiguous names before selecting. Use each cursor with
 * `ideas_cursor` follows the manager’s live Ideas pages. Pair rows by index with
   `coverage.sections` and `coverage.positions`. Each section has its own one-based
   positions. Use only `active` positions 1 through 10 for the first ten. Report
-  `backlog` and personal `deferred` rows separately.
+  `backlog` and personal `deferred` rows separately. Pair `coverage.sales_checks`
+  by the same index. A check calls for manual review only. A dated intention
+  can stay visible through the end of the named Moscow day despite an answer
+  or a manual queue resolution. A check for changed conditions can rely on a
+  manager's stated substitution without assuming the linked price or a sale.
 * `scope_cursor` independently traverses open native dialogues eligible for
   the manager by assignment and routing, including visible unassigned rows.
   Descending dialogue ID does not imply recent activity. Compare the sets by
   dialogue ID and check the latest customer and manager messages before
-  judging whether an omission matters.
+  judging whether an omission matters. Each visible row has `idea_reason`
+  from the same ranking and deferral logic. Cross-check active, backlog and
+  deferred labels against the corresponding pages. Other codes explain the
+  exclusion at the instant of reading. A missing receipt is not evidence that
+  nobody replied through another channel. Neither the reason nor the check
+  exposes the source text. These fields are specific to this admin view.
 
 Follow each `next_cursor` while `has_more` is true, including empty pages.
 Website conversations stay outside this inventory and gaps keep their original

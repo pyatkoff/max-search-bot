@@ -202,4 +202,22 @@ foreach (['от 243 000 RUB','243 000 RUB за человека','243 000 RUB/н
     $x=ManagerSentSelectionSnapshot::textPackages(str_replace('243 000 RUB',$replacement,$pkg));
     $check(!array_filter(array_column($x,'amount')), 'no partial manager amount '.$i);
 }
+// A concise, explicitly dated range can span the New Year. The return
+// labels in the page do not establish the flight's actual time.
+foreach (['20.10 — 27.10.2026'=>'2026-10-20','20.10.26 — 27.10.26'=>'2026-10-20',
+    '27.12 – 03.01.2027'=>'2026-12-27','20.10.2026 (вт) — 27.10.2026 (вт)'=>'2026-10-20',
+    '20 октября 2026 — 27 октября 2026'=>'2026-10-20'] as $dates=>$expected) {
+    $s=$read(str_replace('20.10.2026 — 27.10.2026',$dates,$html));
+    $check($s['offers'][0]['date_from']===$expected,'supported date range '.$dates);
+}
+foreach (['31.02 — 07.03.2027','20.10 — 27.10','20.10 — 17.10.2026','5.11.2026 — 04.11.2026',
+    '20.10.2026 (ср) — 27.10.2026 (вт)','20.10.26 — 27.10.26 или 28.10.26','вылет 20.10.2026'] as $i=>$dates) {
+    $s=$read(str_replace('20.10.2026 — 27.10.2026',$dates,$html));
+    $check($s['offers'][0]['date_from']===null,'unproven date range '.$i);
+}
+$s=$read(str_replace(['7 ночей','Synthetic Hotel 5*'],['7+1 ночей','Synthetic Hotel (ex. Other Hotel) 5*'],$html));
+$check(($s['offers'][0]['nights']??null)===7,'flight nights excluded and previous hotel label normalized');
+$s=$read(str_replace('PRIVATE_FLIGHT',str_repeat('synthetic ',32),$html));
+$check(($s['offers'][0]['date_from']??null)==='2026-10-20' && !str_contains(json_encode($s),'synthetic'),
+    'long unused flight label cannot discard a complete observation');
 echo 'Sent selection page regression: '.$checks." passed\n";

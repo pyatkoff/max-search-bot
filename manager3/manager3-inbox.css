@@ -34,7 +34,7 @@
 .m3in .m3in-perspective:not([hidden]),.m3in-view{flex:none;margin:0 16px 10px;border-radius:12px;
   background:var(--pane);color:var(--green);font-size:14px;font-weight:600}
 .m3in .m3in-perspective:not([hidden]){display:flex;align-items:center;gap:8px;min-height:44px;padding:6px 12px}
-.m3in .m3in-perspective::after{content:"";margin:0 2px 3px auto;width:7px;height:7px;flex:none;
+.m3in .m3in-perspective::after,.m3in-reason summary::after{content:"";margin:0 2px 3px auto;width:7px;height:7px;flex:none;
   border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg)}
 .m3in .m3in-perspective:enabled:hover,.m3in .m3in-view{background:var(--mint)}
 .m3in-view{display:grid;grid-template-columns:1fr auto;align-items:center;padding:0 8px 8px}
@@ -42,6 +42,19 @@
 .m3in .m3in-view-exit{min-height:44px;padding:0 6px;font-size:13px;color:var(--green);border-radius:8px}
 .m3in-view-manager{grid-column:1/-1;width:100%;min-height:44px;border:1px solid var(--rule);border-radius:8px;
   background:var(--paper);color:var(--ink);font:500 16px system-ui,sans-serif;padding:0 8px;text-overflow:ellipsis}
+.m3in-reason{grid-column:1/-1;margin-bottom:-6px}
+.m3in-reason summary{display:flex;align-items:center;gap:8px;min-height:44px;padding:12px 6px;cursor:pointer;font-size:13px}
+.m3in-reason summary::-webkit-details-marker{display:none}
+.m3in-reason[open] summary::after{transform:rotate(225deg);margin-block:3px 0}
+.m3in-reason-line{display:flex;align-items:center;gap:6px;padding-bottom:6px}
+.m3in .m3in-reason-id{flex:1;min-height:44px;padding:0 10px;font-size:16px;font-weight:400;
+  background:var(--paper);color:var(--ink);border:1px solid var(--rule);border-radius:8px}
+.m3in-reason-id::placeholder{color:var(--gray);font-size:14px}
+.m3in .m3in-reason-check{flex:none;min-height:44px;padding:0 10px;font-size:14px;border-radius:8px;
+  background:var(--green);color:var(--paper)}
+.m3in .m3in-reason-check:focus-visible{outline-color:var(--paper)}
+.m3in .m3in-reason-check:disabled{opacity:.65;cursor:wait}
+.m3in-reason-result:not(:empty){padding:3px 6px 10px;font-size:14px;font-weight:500;overflow-wrap:anywhere;color:var(--ink)}
 .m3in-bar:has(~.m3in-view) .m3in-refresh:disabled,.m3in .m3in-perspective:disabled{opacity:.55;cursor:default}
 .m3in-query{position:relative;flex:none;padding:0 16px 10px}
 .m3in-query svg{position:absolute;left:29px;top:14px;color:var(--gray)}
@@ -408,3 +421,8 @@
 .m3in-person .m3in-portrait+strong{flex:1}
 .m3in-person:has(.m3in-portrait){gap:8px}
 .m3in-person:has(.m3in-portrait) small{flex:none}
+/* In the admin lookup, the full dialogue number must not displace the name. */
+.m3in-side:has(.m3in-reason) .m3in-row[data-action] .m3in-person{
+  display:grid;grid-template-columns:auto 1fr;height:auto;row-gap:0;overflow-wrap:anywhere}
+.m3in-side:has(.m3in-reason) .m3in-person .m3in-portrait{grid-row:span 2}
+.m3in-side:has(.m3in-reason) .m3in-held .m3in-person{display:grid;gap:0;overflow-wrap:anywhere}

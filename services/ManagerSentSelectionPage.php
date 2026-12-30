@@ -48,6 +48,9 @@ final class ManagerSentSelectionPage
             $offers = [];
             foreach ($pages[0]['offers'] as $variant) {
                 $hotel = trim(preg_replace('~\h*([1-5])\h*[*★⭐]\x{fe0f}?\z~u', ' $1★', $variant['hotel']));
+                // Keep the previous hotel label while normalizing its abbreviation.
+                // All other punctuation and identity checks still apply.
+                $hotel = preg_replace('~\((ex|быв)\. +(?=\pL)~iu', '($1 ', $hotel);
                 [$adults, $children, $room] = self::roomParty($variant['room_and_travellers']);
                 $amount = $adults === null ? null : self::total($variant['price_text'], $adults, $children);
                 // A bare numeral with currency is useful for coverage diagnostics.
@@ -159,22 +162,42 @@ final class ManagerSentSelectionPage
             && checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
     }
 
+    /** The right-hand year can label a whole range. Do not extrapolate
+     * an undated stay from the worker clock or a weekday from another year. */
     private static function startDate(string $text): ?string
     {
-        $dates = preg_split('~ *[-–—] *~u', $text);
-        if (count($dates) > 2) return null;
-        foreach ($dates as $date) {
-            if (!preg_match('~\A([0-9]{1,2})\.([0-9]{1,2})\.(20[0-9]{2})\z~', $date, $m)) return null;
-            $iso = sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]);
-            if (!self::date($iso) || (isset($first) && $iso <= $first)) return null;
-            $first ??= $iso;
+        $parts=preg_split('~ *[-–—] *~u',mb_strtolower($text,'UTF-8'));
+        if (count($parts)>2) return null;
+        $months=explode(' ','января февраля марта апреля мая июня июля августа сентября октября ноября декабря');
+        $week=explode(' ','пн вт ср чт пт сб вс');
+        $end=null;
+        $day='([0-9]{1,2})';
+        $yearPart='((?:20)?[0-9]{2})';
+        $weekday='(?: \(('.implode('|',$week).')\))?';
+        foreach (array_reverse($parts) as $part) {
+            if (preg_match('~\A'.$day.'\.([0-9]{1,2})(?:\.'.$yearPart.')?'.$weekday.'\z~uD',$part,$m)) {
+                $month=(int)$m[2];
+            } elseif (preg_match('~\A'.$day.' ('.implode('|',$months).')(?: '.$yearPart.')?'.$weekday.'\z~uD',$part,$m)) {
+                $month=array_search($m[2],$months,true)+1;
+            } else return null;
+            if (isset($m[3]) && $m[3]!=='') {
+                $year=(int)$m[3]+(strlen($m[3])===2 ? 2000 : 0);
+            } elseif ($end!==null) {
+                $year=(int)$end->format('Y')-(int)($month===12 && $end->format('n')==='1');
+            } else return null;
+            $iso=sprintf('%04d-%02d-%02d',$year,$month,(int)$m[1]);
+            if (!self::date($iso)) return null;
+            $date=new DateTimeImmutable($iso,new DateTimeZone('UTC'));
+            if (isset($m[4]) && $m[4]!==$week[(int)$date->format('N')-1]) return null;
+            if ($end!==null && ($date>=$end || $date->diff($end)->days>64)) return null;
+            $end=$date;
         }
-        return $first ?? null;
+        return $iso;
     }
 
     private static function nights(string $text): ?int
     {
-        return preg_match('~\A([1-9][0-9]?) *(?:ночь|ночи|ночей|н\.?|nights?)\z~iu', $text, $m)
+        return preg_match('~\A([1-9][0-9]?)(?: *\+ *[1-3])? *(?:ночь|ночи|ночей|н\.?|nights?)\z~iu', $text, $m)
             && (int)$m[1] <= 60 ? (int)$m[1] : null;
     }
 

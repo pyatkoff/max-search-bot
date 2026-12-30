@@ -23,6 +23,56 @@ final class Manager3OfferComparison
             && preg_match('~🔥|₽|руб|\bRUB\b|\d\h*ноч(?:ь|и|ей)\b~iu',$text)===1;
     }
 
+    /** The sender proposed a specific alternative. This is a review signal only.
+     * It never establishes the customer's dates, consent or a quoted amount. */
+    public static function declaredChange(string $text): bool
+    {
+        return self::substitution($text)!==null;
+    }
+
+    private static function substitution(string $text): ?array
+    {
+        if (!ManagerSentSelectionPage::eligible($text)) return null;
+        $text=preg_replace('~https?://\S+\h*(?=\R)~iu','.',$text);
+        $text=mb_strtolower(trim(preg_replace('~\s+~u',' ',$text) ?? ''),'UTF-8');
+        if (preg_match('~[?？«»"“”>]|\b(?:ранее|вчера|возможно|наверное|прошл\pL*|забронировал\pL*|отмен\pL*|цитирую|писал\pL*|распродан\pL*)\b|(?:^|[.!] )если\b~u',$text)) return null;
+        $day='([1-9]|[12]\d|3[01])';
+        $nights='([1-9]|1\d|2[0-8]) ноч(?:ь|и|ей)';
+        $months=explode(' ','января февраля марта апреля мая июня июля августа сентября октября ноября декабря');
+        $shift='(?:предлагаю вылет |ближайший (?:доступный )?вариант [-–—] )'.$day.' \2';
+        $duration=', но туров на '.$nights.' (?:также )?нет, доступны варианты на '.$nights;
+        if (preg_match('~(?:^|[.!] |: |, )(?:на )?'.$day.' ('.implode('|',$months).') вылетов нет[.!] '
+            .$shift.'(?:'.$duration.'| на '.$nights.')?(?:[.!]|$)~u',$text,$m,PREG_UNMATCHED_AS_NULL)) {
+            $month=array_search($m[2],$months,true)+1;
+            if ($m[1]===$m[3] || !checkdate($month,(int)$m[1],2000) || !checkdate($month,(int)$m[3],2000)
+                || ($m[4]!==null && $m[4]===$m[5])) return null;
+            return ['day'=>(int)$m[1],'month'=>$month,'alternative'=>(int)$m[3],'nights'=>$m[4]===null ? null : (int)$m[4]];
+        }
+        if (preg_match('~(?:^|[.!] |: |, )вариантов с возвращением '.$day.'-го числа нет[.!] '
+            .'(?:на данный момент )?доступны только туры продолжительностью '.$nights
+            .' с возвращением '.$day.'-го числа(?:[.!]|$)~u',$text,$m) && $m[1]!==$m[3]) {
+            return ['return_day'=>(int)$m[1]];
+        }
+        return null;
+    }
+
+    /** Compare only the constraint named by both parties. No date inference
+     * from a previous trip or the mutable contents of a linked page. */
+    private static function contradicts(array $change,array $wanted,int $now): bool
+    {
+        if (!isset($wanted['from']) || $wanted['from']<=$now || !empty($wanted['unresolved'])) return false;
+        $start=(new DateTimeImmutable('@'.$wanted['from']))->setTimezone(new DateTimeZone('Europe/Moscow'));
+        if (isset($change['return_day'])) {
+            if (!isset($wanted['return_by'])) return false;
+            $end=$start->setTimestamp($wanted['return_by']);
+            return (int)$end->format('j')===$change['return_day'];
+        }
+        return $wanted['from']===$wanted['until'] && $change['month']===(int)$start->format('n')
+            && $change['day']===(int)$start->format('j')
+            && (!isset($change['nights']) || (($wanted['min_nights'] ?? null)===$change['nights'] && $wanted['max_nights']===$change['nights']))
+            && checkdate($change['month'],$change['alternative'],(int)$start->format('Y'));
+    }
+
     /** A locally bound page is a distinct source from a delivered native
      * card. Strip unknown-basis display amounts before any comparison. */
     public static function snapshotOptions(array $snapshot): array
@@ -64,7 +114,8 @@ final class Manager3OfferComparison
         if (isset($invalid[$offer]) || !empty($message['questionnaire_only'])) return $result('unverified');
         $sent=$message['at'];
         $page=null;
-        $calendar=false;
+        $calendar=$undated=false;
+        $change=null;
         if (array_key_exists('options',$message)) {
             // Only the history adapter can assert a verified publication.
             if (($message['offer'] ?? false)!==true || ($message['verified'] ?? false)!==true) return $result('unverified');
@@ -81,8 +132,12 @@ final class Manager3OfferComparison
                 }
                 $options=[];
                 foreach ($page['offers'] as $entry) {
-                    if ($entry['date_from']===null) return $result('no_options');
-                    $options[]=['departure'=>(new DateTimeImmutable($entry['date_from'],new DateTimeZone('Europe/Moscow')))->getTimestamp(),
+                    if ($entry['date_from']===null) {
+                        if ($legacy) return $result('no_options');
+                        $undated=true;
+                    }
+                    $options[]=['departure'=>$entry['date_from']===null ? null :
+                        (new DateTimeImmutable($entry['date_from'],new DateTimeZone('Europe/Moscow')))->getTimestamp(),
                         'city_key'=>Manager3OfferGap::cityKey($entry['departure'] ?? ''),'destination'=>null]+$entry;
                 }
             } else $options=self::cards($message['options'],$sent);
@@ -95,13 +150,14 @@ final class Manager3OfferComparison
             if (!$legacy && !$options) {
                 $options=self::calendar($body,$sent);
                 $calendar=true;
+                if (!$options) $change=self::substitution($message['text']);
             }
         }
-        if (!$options) return $result('no_options');
-        if (max(array_column($options,'departure'))<=$now) return $result('expired');
+        if (!$options && !$change) return $result('no_options');
+        if ($options && !$undated && max(array_column($options,'departure'))<=$now) return $result('expired');
         $fresh=$now-$sent<Manager3IdeaValue::ACTIVITY_WINDOW;
         $reason='request_context';
-        $wanted=self::request($turns,$offer,$invalid,$now,$fresh,$legacy,$reason);
+        $wanted=self::request($turns,$offer,$invalid,$now,$fresh,$legacy,$reason,$change!==null);
         if ($wanted===null) return $result('unverified');
         $reason='reply_context';
         $known=(bool)$wanted;
@@ -154,6 +210,8 @@ final class Manager3OfferComparison
         if (!$known) return $result('no_request');
         if ($calendar) {
             $reason='calendar';
+            if ($change) return self::contradicts($change,$wanted,$now)
+                ? ['fit'=>'mismatch']+$result('compared') : $result('no_options');
             if (!isset($wanted['from'],$wanted['min_nights'])) return $result('no_request');
             foreach ($options as $o) {
                 if ($o['departure']<=$now || $o['departure']<$wanted['from'] || $o['departure']>$wanted['until']
@@ -166,6 +224,8 @@ final class Manager3OfferComparison
         if (isset($wanted['destination'],$wanted['resort'])) self::regions($wanted,$options,$body);
         if ($pick!==null) $options=[$options[$pick]];
         if ($page!==null) {
+            if ($undated) return self::undatedFit($wanted,$options,$now)
+                ? ['fit'=>'partial']+$result('compared') : $result('no_options');
             $fit=self::pageFit($wanted,$options,$now);
             if (!$fit) return $result('no_options');
             if ($fit==='expired') return $result('expired');
@@ -239,7 +299,31 @@ final class Manager3OfferComparison
             foreach (['city_key','destination','adults'] as $name) {
                 if (isset($request[$name]) && $request[$name]===($option[$name] ?? null)) ++$confirmed;
             }
+            if (isset($request['party_size'])) {
+                if (!isset($option['adults']) || $option['adults']+($option['children'] ?? 0)!==$request['party_size']) continue;
+                if (!isset($request['adults'])) ++$confirmed;
+            }
             if ($confirmed>=2) return true;
+        }
+        return false;
+    }
+
+    /** A missing calendar field blocks pricing and the full comparison.
+     * Report partial coverage only if one variant independently agrees with
+     * all of the known origin, composition and duration. */
+    private static function undatedFit(array $request,array $options,int $now): bool
+    {
+        if (!isset($request['city_key'],$request['adults'],$request['min_nights'],$request['max_nights'])) return false;
+        foreach ($options as $o) {
+            if ($o['nights']===null || ($o['departure']!==null && ($o['departure']<=$now
+                    || (isset($request['from']) && ($o['departure']<$request['from'] || $o['departure']>$request['until']))
+                    || (isset($request['return_by']) && $o['departure']+$o['nights']*86400>$request['return_by'])))
+                || $o['city_key']!==$request['city_key'] || $o['adults']!==$request['adults']
+                || (isset($request['party_size']) && $o['adults']+$o['children']!==$request['party_size'])
+                || (isset($request['children']) && $o['children']!==$request['children'])
+                || $o['nights']<$request['min_nights'] || $o['nights']>$request['max_nights']
+                || (isset($request['budget'],$o['amount']) && $o['amount']>$request['budget'])) continue;
+            return true;
         }
         return false;
     }
@@ -254,6 +338,13 @@ final class Manager3OfferComparison
             $live=true;
             $good=$bad=0;
             $unknown=isset($request['destination']);
+            if (isset($request['party_size'])) {
+                $unknown=true;
+                if (isset($o['adults'],$o['children']) && $o['adults']+$o['children']!==$request['party_size']) {
+                    $conflict=true;
+                    continue;
+                }
+            }
             foreach (['city_key','adults','children'] as $key) {
                 if (!isset($request[$key])) continue;
                 if (!isset($o[$key])) $unknown=true;
@@ -385,11 +476,18 @@ final class Manager3OfferComparison
         $text=self::normalize($text);
         if (!$legacy) {
             $text=self::tripLiteral($text);
+            $text=preg_replace('~\bсо? (\d{1,2})-(?:го|ого) (?=января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)~iu','с $1 ',$text);
             if (preg_match('~\A(?:вылет(?:еть)?\h+)?с\h+(\d{1,2})[.,](\d\d)\h+в любой день (до|по) (\d{1,2}\.\d\d)[.!]?\z~iu',trim($text),$m)) {
                 return Manager3TripFit::request("с $m[1].$m[2] $m[3] $m[4]",$at);
             }
         }
         $ask=Manager3TripFit::request($text,$at);
+        // A group size is useful for a date check, but cannot establish
+        // adults/children, a tariff, or an actionable price.
+        if (!$legacy && isset($ask['from']) && preg_match('~\bтур на (двоих|троих|четверых) с \d{1,2} \pL+(?: 20\d\d)?[.!?]?\z~iu',$text,$party)) {
+            $ask['party_size']=['двоих'=>2,'троих'=>3,'четверых'=>4][mb_strtolower($party[1],'UTF-8')];
+            $ask['unresolved']=true;
+        }
         $place=Manager3TripFit::destination($text);
         if (!$legacy && !$place && preg_match('~\A(?:в |на )?(нячанг|фукуок|хайнань)(?: (?:с )?\d{1,2}\.\d\d(?:\.(?:20)?\d\d)?(?: на (?:одного|двоих|троих))?)?[.!]?\z~iu',$text,$m)) {
             $ask+=Manager3TripFit::islandOrResort($m[1]);
@@ -424,7 +522,7 @@ final class Manager3OfferComparison
     }
 
     /** null means evidence was blocked, [] means verified but insufficient. */
-    private static function request(array $turns,int $offer,array $invalid,int $now,bool &$fresh,bool $legacy,string &$reason): ?array
+    private static function request(array $turns,int $offer,array $invalid,int $now,bool &$fresh,bool $legacy,string &$reason,bool $calendarOnly): ?array
     {
         $request=[];
         $first=$last=null;
@@ -439,7 +537,7 @@ final class Manager3OfferComparison
                 continue;
             }
             if ($row['role']==='ai' && self::prompt($row['text'],$legacy)) {
-                $form=self::form($turns,$i,$offer,$invalid,$legacy);
+                $form=self::form($turns,$i,$offer,$invalid,$legacy,$calendarOnly);
                 $reason='form';
                 $restricted=$form===null;
                 $request=$form ?? [];
@@ -485,6 +583,8 @@ final class Manager3OfferComparison
     private static function prompt(string $text,bool $legacy): ?string
     {
         if (!$legacy && preg_match(self::EARLY_PERIOD,trim($text))) return 'period';
+        if (!$legacy && trim($text)==='Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».') return 'hotel_nights';
+        if (!$legacy && trim($text)==='Вы указали два города вылета. Какой из них взять для первого подбора?') return 'first_city';
         return preg_match(self::PERIOD,trim($text)) ? 'period' : Manager3TripAnswers::prompt($text);
     }
 
@@ -506,6 +606,7 @@ final class Manager3OfferComparison
         $place=[];
         $period=str_contains($text,' по ');
         if (!$legacy) {
+            $text=preg_replace('~\A(\d{1,2}\.\d{2}\.20\d\d *[-–—] *\d{1,2}\.\d{2}\.20\d\d) вылет\z~iu','$1',$text);
             if (preg_match('~\A(\pL+) (20\d\d)[.]?\z~u',$text,$month)) {
                 $names=explode(' ',self::MONTHS);
                 $index=array_search(mb_strtolower($month[1],'UTF-8'),$names,true);
@@ -591,8 +692,8 @@ final class Manager3OfferComparison
     }
 
     /** One uninterrupted questionnaire within two hours. A profile with
-     * only a source journal must establish the entire request in this run. */
-    private static function form(array $turns,int &$i,int $end,array $invalid,bool $legacy): ?array
+     * only a source journal must establish all terms used in this run. */
+    private static function form(array $turns,int &$i,int $end,array $invalid,bool $legacy,bool $calendarOnly): ?array
     {
         $start=$turns[$i]['at'];
         $cursor=$i;
@@ -624,6 +725,14 @@ final class Manager3OfferComparison
             }
             if (isset($invalid[$cursor]) || isset($invalid[$cursor+1]) || $a['at']-$start>7200) return null;
             $only=$only || !empty($a['questionnaire_only']);
+            if ($field==='hotel_nights') {
+                if (!isset($seen['days_only'])) return null;
+                $field='nights';
+            }
+            if ($field==='first_city') {
+                if (!isset($seen['cities']) || !in_array(Manager3OfferGap::cityKey(trim($a['text'])),$seen['cities'],true)) return null;
+                $field='city';
+            }
             if (isset($seen[$field])) {
                 // An older questionnaire repeated the same departure window
                 // after asking about nights. Only an exact confirmation can
@@ -641,6 +750,24 @@ final class Manager3OfferComparison
                 && $cursor+2<$i && self::prompt($turns[$cursor+2]['text'],$legacy)==='city' && !isset($seen['flex'])) {
                 $seen['flex']=true;
                 continue;
+            }
+            // Both clarification prompts are owned messages. Only accept
+            // the next literal answer after the corresponding ambiguous input.
+            if (!$legacy && $cursor+2<$i) {
+                $next=self::prompt($turns[$cursor+2]['text'],false);
+                if ($field==='nights' && $next==='hotel_nights' && !isset($seen['days_only'])
+                    && preg_match('~\A(?:на )?(?:[1-9]|1\d|2[0-9]) (?:день|дня|дней)[.!]?\z~iu',$text)) {
+                    $seen['days_only']=true;
+                    continue;
+                }
+                if ($field==='city' && $next==='first_city' && !isset($seen['cities'])) {
+                    $parts=preg_split('~\h+или\h+~iu',$text,3);
+                    if (count($parts)!==2) return null;
+                    $cities=array_map([Manager3OfferGap::class,'cityKey'],$parts);
+                    if (!$cities[0] || !$cities[1] || $cities[0]===$cities[1]) return null;
+                    $seen['cities']=$cities;
+                    continue;
+                }
             }
             $seen[$field]=true;
             if ($field==='date') {
@@ -683,6 +810,7 @@ final class Manager3OfferComparison
                 continue;
             }
             if ($field==='adults') {
+                if (!$legacy) $text=preg_replace('~\A([1-6])\h*взр\.?\z~iu','$1',$text);
                 // Two age literals are evidence of two children, never two
                 // further travellers. Do not infer the tour operator's tariff.
                 if (!$legacy && preg_match('~\A(двое|[1-6]) взрослых(?:,? и)? (?:2 (?:реб[её]нок|реб[её]нка|детей)|дети) '
@@ -736,6 +864,7 @@ final class Manager3OfferComparison
                     || !preg_match('~\A(?:[0-9]|1[0-7])(?:\s*(?:,|и)\s*(?:[0-9]|1[0-7])){0,2}(?:\s+(?:год|года|лет))?[.]?\z~iu',$text) || ($legacy && preg_match('~год~iu',$text))) return null;
             } elseif (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) return null;
             if ($field==='country') {
+                if (!$legacy && mb_strtolower($text,'UTF-8')==='тай') $text='Таиланд';
                 $country=Manager3TripFit::destination($text);
                 $place=$country ? self::place($text,$country) : ($legacy ? [] : Manager3TripFit::islandOrResort($text));
                 if (!$place || (isset($out['destination']) && $out['destination']!==$place['destination'])) return null;
@@ -756,6 +885,10 @@ final class Manager3OfferComparison
         }
         if (in_array(null,$out,true)) return null;
         if ($only && (!isset($out['city_key']) || !Manager3TripAnswers::confirmedDates($out))) {
+            // A manager explicitly ruled out these dates. Confirm only
+            // that calendar conflict, never invent a missing child count.
+            if ($calendarOnly && isset($out['city_key'],$out['from'],$out['until'],
+                $out['adults'],$out['destination'],$out['min_nights'])) return $out;
             if ($legacy || !isset($out['city_key'],$out['from'],$out['until'],$out['adults'],$out['children'])) return null;
             $out['unresolved']=true;
         }

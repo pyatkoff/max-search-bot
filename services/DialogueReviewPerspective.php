@@ -60,6 +60,10 @@ trait DialogueReviewPerspective
         $view['selected']=$selected;
         if ($state['l']==='scope') {
             [$cards,$next]=$this->viewScope($manager,$after,$limit);
+            $asOf=$clock(false);
+            // Score the whole control batch together, never the entire feed per ID.
+            $view['reasons']=$cards ? Manager3IdeaFeed::explain($this->pdo,$manager,array_column($cards,'id'),$asOf) : [];
+            if (count($view['reasons'])!==count($cards)) self::fail('source_changed');
             if ($next) $view['next']=$this->viewCursor($admin,$connection,$key,'scope',$subject,$next);
             return $view+['boundary'=>$next];
         }
@@ -79,6 +83,10 @@ trait DialogueReviewPerspective
             $section=$slot>=$regular?'deferred':($offset+$slot>=$active?'backlog':'active');
             if (($section==='deferred')!==!empty($card['deferral']['defer_until'])
                 || ($section!=='deferred' && ($section==='backlog')!==!empty($card['idea']['backlog']))) self::fail('source_changed');
+            $check=$card['idea']['sales_check']??'';
+            if (!in_array($check,['','checkout','party','origin','date','decision','changes','opportunity','first_check','terms'],true))
+                self::fail('source_changed');
+            $view['checks'][$i]=$check;
             $view['sections'][$i]=$section;
             $view['positions'][$i]=1+$offset+$slot - match($section){'deferred'=>$regular,'backlog'=>$active,default=>0};
         }
@@ -98,6 +106,7 @@ trait DialogueReviewPerspective
         if (!in_array($selected,$current,true) || !Manager3Perspective::allowed($this->pdo,$admin,$manager)) return false;
         $same=$view['lane']==='scope'
             ? $this->viewScope($manager,$state['a'],$view['limit'])===[$cards,$view['boundary']]
+                && (!$cards || Manager3IdeaFeed::explain($this->pdo,$manager,array_column($cards,'id'),$asOf)===$view['reasons'])
             : Manager3IdeaFeed::stillOpen($this->pdo,$cards,$manager,'manager',gmdate('Y-m-d H:i:s',$asOf));
         return $same && Manager3Perspective::allowed($this->pdo,$admin,$manager);
     }

@@ -191,7 +191,7 @@ if (isset($_SERVER['HTTP_X_TEST_MEDIA'])) {
 }
 if (isset($_SERVER['HTTP_X_TEST_OTHER_OWNER'])) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=101");
 if (isset($_SERVER['HTTP_X_TEST_DEMOTED'])) $pdo->mutate("UPDATE managers SET role='manager' WHERE id IN (2,3)");
-if ((json_decode(file_get_contents('php://input'),true)['action']??null)==='ideas') {
+if (in_array(json_decode(file_get_contents('php://input'),true)['action']??null,['ideas','perspective_reason'],true)) {
     $ideasSchema();
     if (!isset($_SERVER['HTTP_X_TEST_RACE'])) $pdo->mutate('PRAGMA query_only=ON');
 }
@@ -874,6 +874,7 @@ test('session admission discloses only the existing credentials to an active sam
     assert.equal(r.headers.get('vary'),'Cookie');
     const data=await r.json();
     assert.equal(r.headers.get('X-Manager3-Perspective'),r.ok&&data.actorId===2?'1':null);
+    assert.equal(r.headers.get('X-Manager3-Perspective-Reason'),r.ok&&data.actorId===2?'1':null);
     if(status!==200)assert.deepEqual(Object.keys(data).sort(),['error','ok']);
     return data;
   }
@@ -928,7 +929,21 @@ test('Manager3 perspective keeps admin identity, manager order and holds without
   assert.equal(next.ideas_previous_revision,before.ideas_revision);
   assert.equal(next.view_manager_id,1);
   assert.equal(next.conversations.length,2);
+  const reason={action:'perspective_reason',view_manager_id:1,conversation_id:101};
+  const expected={ok:true,viewer_id:2,view_manager_id:1,conversation_id:101,reason:'active'};
+  assert.deepEqual(await read(admin,reason),expected);
+  assert.deepEqual(await read(admin,reason,200,'smart-owner'),{...expected,reason:'unavailable'});
+  assert.deepEqual(await read(admin,{...reason,conversation_id:999}),{...expected,conversation_id:999,reason:'unavailable'});
+  await read(manager,reason,403);
+  await read(admin,{...reason,view_manager_id:2},403);
+  await read(admin,{...reason,csrf:'invalid'},403);
+  await read(admin,{...reason,page:1},400);
+  for (const field of ['conversation_id','view_manager_id']) {
+    for (const invalid of [undefined,null,0,-1,'1',Number.MAX_SAFE_INTEGER+1])
+      await read(admin,{...reason,[field]:invalid},400);
+  }
   const saved=await post(manager,ownerPage.conversations[0].defer_version,{scenario:'smart'});
+  assert.deepEqual(await read(admin,reason),{...expected,reason:'deferred'});
   const deferred=await read(admin,view);
   assert.equal(deferred.deferred_total,1);
   const last=deferred.conversations.at(-1);
@@ -947,10 +962,11 @@ test('Manager3 perspective rejects changed session, membership, target or assign
   const login=await fetch(base+'/manager/test-login',{method:'POST',body:JSON.stringify({id:2})});
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const {csrf,binding}=await login.json();
-  for (const action of ['ideas','perspectives']) {
-    const body=JSON.stringify({action,csrf,...(action==='ideas'?{view_manager_id:1}:{})});
+  for (const action of ['ideas','perspectives','perspective_reason']) {
+    const body=JSON.stringify({action,csrf,...(action!=='perspectives'?{view_manager_id:1}:{}),
+      ...(action==='perspective_reason'?{conversation_id:101}:{})});
     for (const race of ['logout','demote','revoke','viewer-promoted','viewer-removed','viewer-disabled',
-        ...(action==='ideas'?['reassigned']:[])]) {
+        ...(action!=='perspectives'?['reassigned']:[])]) {
       const r=await fetch(base+'/manager/manager3-read.php',{method:'POST',body,headers:{
         Cookie:cookie,'Content-Type':'application/json','X-Manager3-Read':'1','Sec-Fetch-Site':'same-origin',
         'X-Manager3-Binding':binding,'X-Test-Race':race}});
@@ -1287,7 +1303,7 @@ test('Manager3 HTTP v1 runs with only the versioned port, projection and HTTP fi
 if (PHP_SAPI !== 'cli-server' || $_SERVER['REMOTE_ADDR'] !== '127.0.0.1') exit;
 require __DIR__.'/Manager3ReadHttp.php';
 $_SERVER['SCRIPT_NAME']=$_SERVER['REQUEST_URI'];
-final class TestHost implements Manager3ReadHostV1, Manager3ReadPortV1 {
+class TestHost implements Manager3ReadHostV1, Manager3ReadPortV1 {
     private string $stage='new';
     public function connect(): Manager3ReadPortV1 {
         if ($this->stage!=='new') throw new LogicException();
@@ -1333,7 +1349,16 @@ final class TestHost implements Manager3ReadHostV1, Manager3ReadPortV1 {
         return ['mime'=>'application/octet-stream','stream'=>$stream,'size'=>4];
     }
 }
-Manager3ReadHttp::serve(new TestHost());
+final class TestSalesHost extends TestHost {
+    public function ideas(string $csrf,string $binding,int $page=1): array {
+        $base=$this->inbox($csrf,$binding);
+        $base['conversations'][]=['id'=>9,'project_key'=>'anytour','channel'=>'max','display_name'=>'Synthetic',
+            'last_preview_text'=>'','priority_reason'=>'recent','next_action'=>'review','fresh_question'=>true,
+            'latest_message_id'=>17,'idea'=>['action'=>'check_booking','reason'=>'review','ghost'=>false,'sales_check'=>'decision']];
+        return $base;
+    }
+}
+Manager3ReadHttp::serve(isset($_SERVER['HTTP_X_TEST_SALES']) ? new TestSalesHost() : new TestHost());
 `});
   const request=async (body,status,stage,extra={})=>{
     const response=await fetch(base+'/manager/manager3-read.php',{method:'POST',
@@ -1350,11 +1375,21 @@ Manager3ReadHttp::serve(new TestHost());
   const response=await request({action:'session'},200,'connected');
   assert.equal(response.headers.get('X-Manager3-Ideas'),null);
   assert.equal(response.headers.get('X-Manager3-Perspective'),null);
+  assert.equal(response.headers.get('X-Manager3-Perspective-Reason'),null);
   const session=await response.json();
   assert.equal(session.actorId,7);
   await request({action:'ideas',csrf:session.csrf},400,'connected');
   await request({action:'ideas',csrf:session.csrf,view_manager_id:1},400,'connected');
   await request({action:'perspectives',csrf:session.csrf},400,'connected');
+  await request({action:'perspective_reason',view_manager_id:1,conversation_id:101,csrf:session.csrf},400,'connected');
+  for (const optIn of [null,'0','1']) {
+    const headers={'X-Test-Sales':'1',...(optIn?{'X-Manager3-Sales-Checks':optIn}:{})};
+    const result=await request({action:'ideas',csrf:session.csrf},200,'read',headers);
+    const [item]=(await result.json()).conversations;
+    assert.deepEqual(item.idea,{action:'check_booking',reason:'review',ghost:false,...(optIn==='1'?{sales_check:'decision'}:{})});
+    assert.equal(item.fresh_question,undefined);
+    assert.equal(item.latest_message_id,undefined);
+  }
   const inbox={action:'inbox',csrf:session.csrf};
   assert.deepEqual(await (await request(inbox,200,'read')).json(),{ok:true,viewer_id:7,has_more:false,conversations:[]});
   const conversation={...inbox,action:'conversation',conversation_id:9};

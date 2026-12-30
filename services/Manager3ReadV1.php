@@ -5,6 +5,7 @@ declare(strict_types=1);
 final class Manager3ReadV1
 {
     public const VERSION = '1';
+    private const NEW_CHECKS = ['decision','changes','opportunity','first_check','terms'];
 
     /** The v1 port can be older than this independently loaded HTTP handler. */
     public static function supportsIdeas(Manager3ReadPortV1 $app): bool
@@ -19,9 +20,34 @@ final class Manager3ReadV1
             && method_exists($app, 'canSelectManager') && is_callable([$app, 'canSelectManager']);
     }
 
+    public static function supportsReason(Manager3ReadPortV1 $app): bool
+    {
+        return self::supportsPerspective($app) && method_exists($app, 'perspectiveReason')
+            && is_callable([$app, 'perspectiveReason']);
+    }
+
+    /** The optional v1 reason response never includes messages, tasks or forecasts. */
+    public static function perspectiveReason(Manager3ReadPortV1 $app, string $csrf, string $binding,
+        int $manager, int $id): array
+    {
+        if (!self::supportsReason($app) || $manager<1 || $manager>9007199254740991
+            || $id<1 || $id>9007199254740991) throw new Manager3ReadDenied('unavailable', 400);
+        $data = self::fields($app->perspectiveReason($csrf, $binding, $manager, $id),
+            ['ok','viewer_id','view_manager_id','conversation_id','reason']);
+        $viewer = $data['viewer_id'];
+        if ($data['ok']!==true || !is_int($viewer) || $viewer<1 || $viewer>9007199254740991
+            || $viewer===$manager || $data['view_manager_id']!==$manager || $data['conversation_id']!==$id
+            || !in_array($data['reason'], ['active','backlog','deferred','restricted','settled','declined',
+                'waiting_customer','no_action','unassigned','stale_promise','manual','no_message','no_contact',
+                'closed_stage','recent_offer','quiet','unavailable','booking_record','no_clock','no_receipt','pending_send'], true)) {
+            throw new UnexpectedValueException('invalid_manager3_reason');
+        }
+        return $data;
+    }
+
     /** A directory or a read-only projection of an independently authorized Ideas page. */
     public static function perspective(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $manager, int $page): array
+        ?int $manager, int $page, bool $salesChecks=false): array
     {
         if (!self::supportsPerspective($app) || $page<1 || $page>9007199254740991
             || ($manager === null ? $page!==1 : ($manager<1 || $manager>9007199254740991))) {
@@ -44,7 +70,7 @@ final class Manager3ReadV1
             });
             return ['ok'=>true, 'viewer_id'=>$viewer, 'managers'=>$managers];
         }
-        [$data] = self::project('ideas', $snapshot, $binding, '');
+        [$data] = self::project('ideas', $snapshot, $binding, '', $salesChecks);
         foreach ($data['conversations'] as &$row) {
             unset($row['fresh_question'], $row['fresh_deadline']);
             if (!empty($row['defer_until'])) {
@@ -59,7 +85,8 @@ final class Manager3ReadV1
 
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false, int $page=1): array
+        ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false, int $page=1,
+        bool $salesChecks=false): array
     {
         $ghostOwner=false;
         if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
@@ -68,7 +95,7 @@ final class Manager3ReadV1
                 || $page < 1 || $page > 9007199254740991) {
                 throw new Manager3ReadDenied('unavailable', 400);
             }
-            return self::project('ideas', $app->ideas($csrf, $binding, $page), $binding, '');
+            return self::project('ideas', $app->ideas($csrf, $binding, $page), $binding, '', $salesChecks);
         }
         if ($conversation === null && $profile === null) {
             return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
@@ -105,8 +132,8 @@ final class Manager3ReadV1
                 'unanswered','departure_soon']);
         if (array_key_exists('sales_check',$idea)) {
             $check=$idea['sales_check'];
-            if (!in_array($check,['checkout','party','origin','date'],true) || $idea['reason']!=='review'
-                || $idea['action']!==($check==='checkout'?'check_booking':'check_offer')
+            if (!in_array($check,['checkout','party','origin','date',...self::NEW_CHECKS],true) || $idea['reason']!=='review'
+                || $idea['action']!==(in_array($check,['checkout','decision'],true)?'check_booking':'check_offer')
                 || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_sales_check');
         }
         foreach (['profit','baseline','long_wait','backlog','contextual','unanswered','departure_soon'] as $flag) {
@@ -252,7 +279,8 @@ final class Manager3ReadV1
     }
 
     /** @return array{array, ?string} JSON body and optional transcript digest */
-    public static function project(string $action, array $snapshot, string $binding, string $previous): array
+    public static function project(string $action, array $snapshot, string $binding, string $previous,
+        bool $salesChecks=false): array
     {
         $fields = match ($action) {
             'inbox', 'ideas' => ['ok', 'viewer_id', 'has_more', 'conversations'],
@@ -271,7 +299,7 @@ final class Manager3ReadV1
             if (!is_bool($data['has_more']) || count($data['conversations']) > ($action === 'ideas' ? 200 : 100)) {
                 throw new UnexpectedValueException('invalid_manager3_page');
             }
-            $data['conversations'] = self::rows($data['conversations'], static function(array $row) use ($action) {
+            $data['conversations'] = self::rows($data['conversations'], static function(array $row) use ($action, $salesChecks) {
                 $entry = self::inboxEntry($row);
                 if ($action === 'ideas') {
                     $idea = self::idea($row['idea'] ?? null);
@@ -280,10 +308,12 @@ final class Manager3ReadV1
                     }
                     // Older v1 readers reject unknown sales_check values. They
                     // can safely show an ordinary review with no reply shortcut.
-                    if (($idea['sales_check'] ?? null)==='date') {
-                        unset($idea['sales_check']);
-                        $idea['date_conflict']=true;
-                        unset($entry['fresh_question'],$entry['latest_message_id']);
+                    $check=$idea['sales_check'] ?? null;
+                    if ($check==='date' || in_array($check,self::NEW_CHECKS,true)) {
+                        if ($check==='date' || !$salesChecks) unset($idea['sales_check']);
+                        if ($check==='date') $idea['date_conflict']=true;
+                        unset($entry['fresh_question'],$entry['latest_message_id'],$entry['fresh_deadline'],
+                            $entry['defer_version'],$entry['defer_now'],$entry['defer_until']);
                     }
                     // Legacy readers require exactly five idea keys for an unanswered review.
                     // Keep the independent delivery marker on the row, without provider details.

@@ -1,4 +1,4 @@
-import {manager3DecisionLabel, latestQuestion, parseIdeaDeferral} from './manager3-reader.mjs';
+import {manager3DecisionLabel, manager3PerspectiveLabel, latestQuestion, parseIdeaDeferral} from './manager3-reader.mjs';
 
 // The watch and ordinary read adapter share receipts only inside one admitted
 // connection. Never look up a transcript by conversation ID alone.
@@ -17,6 +17,11 @@ function requireFields(input, keys) {
 
 function request(action, input) {
   if (action === 'perspectives') return {action};
+  if (action === 'perspective_reason') {
+    const {view_manager_id,conversation_id}=input;
+    if (![view_manager_id,conversation_id].every(id=>Number.isSafeInteger(id) && id>0)) unavailable();
+    return {action,view_manager_id,conversation_id};
+  }
   if (action === 'perspective') {
     if (!Number.isSafeInteger(input.id) || input.id<1) unavailable();
     return {...request('ideas',input.page),view_manager_id:input.id};
@@ -70,7 +75,7 @@ export function createManager3Transport(options) {
   return manager3ReadAdapter(options, false);
 }
 
-function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied, ownerReads}, live, ideas = false, perspective = false) {
+function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDenied, ownerReads}, live, ideas = false, perspective = false, reason = false) {
   if (typeof currentSession !== 'function' || typeof fetchImpl !== 'function') unavailable();
 
   // One AbortSignal per open conversation, shared only by its bounded follow-ups.
@@ -85,7 +90,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       const {actorId, generation, csrf, binding} = admission(currentSession());
       // A late refusal from a cancelled background list must not close a newer view.
       const liveRead = (live && action === 'conversation') || (ideas && (action === 'inbox' || action === 'ideas'
-        || action === 'perspectives' || action === 'perspective'));
+        || action === 'perspectives' || action === 'perspective' || action === 'perspective_reason'));
       if (liveRead) signal.throwIfAborted();
       function revalidate() {
         if (liveRead) signal.throwIfAborted();
@@ -96,6 +101,7 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       const detail = action === 'conversation' && signal && !signal.aborted;
       const previous = detail && followUp && receipts.get(signal);
       const headers = {'Content-Type':'application/json', 'X-Manager3-Read':'1', 'X-Manager3-Binding':binding};
+      if (fields.action==='ideas') headers['X-Manager3-Sales-Checks']='1';
       if (previous && previous.id === fields.conversation_id && previous.binding === binding
           && previous.actorId === actorId && previous.generation === generation) headers[header] = previous.digest;
       const response = await fetchImpl('/manager/manager3-read.php', {
@@ -147,9 +153,15 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
       const result = await response.json();
       revalidate();
       if (result?.ok !== true || result.viewer_id !== actorId ||
-          (action==='perspective' ? result.view_manager_id!==fields.view_manager_id : Object.hasOwn(result,'view_manager_id'))) {
+          (Object.hasOwn(fields,'view_manager_id') ? result.view_manager_id!==fields.view_manager_id :
+            Object.hasOwn(result,'view_manager_id')) ||
+          (action==='perspective_reason' && result.conversation_id!==fields.conversation_id)) {
         if (liveRead && result?.ok === true) onDenied?.();
         unavailable();
+      }
+      if (action==='perspective_reason') {
+        requireFields(result,['ok','viewer_id','view_manager_id','conversation_id','reason']);
+        return manager3PerspectiveLabel(result.reason);
       }
       if (action==='perspectives') {
         requireFields(result,['ok','viewer_id','managers']);
@@ -193,6 +205,8 @@ function manager3ReadAdapter({currentSession, fetchImpl = globalThis.fetch, onDe
   return Object.freeze({
     readInbox: (input, signal) => read('inbox', input, signal),
     ...(ideas && perspective ? {
+      ...(reason ? {readPerspectiveReason: (id,cid,signal) =>
+        read('perspective_reason',{view_manager_id:id,conversation_id:cid},signal)} : {}),
       readPerspectives: signal => read('perspectives',null,signal),
       readPerspective: (id,page,signal) => read('perspective',{id,page},signal)
     } : {}),
@@ -471,13 +485,14 @@ export async function connectManager3({signal,fetchImpl=globalThis.fetch,onDenie
     const live=response.headers.get('X-Manager3-Ghost-Watch')==='1';
     const ideas=response.headers.get('X-Manager3-Ideas')==='1';
     const perspective=response.headers.get('X-Manager3-Perspective')==='1';
+    const reason=response.headers.get('X-Manager3-Perspective-Reason')==='1';
     const diagnostics=response.headers.get('X-Manager3-Ghost-Diagnostics')==='1';
     if (diagnostics) {
       options.ownerReads=new WeakMap();
       options.observations=new WeakMap();
     }
     const recordGhost=manager3GhostEvents(options);
-    const source={currentSession,recordGhost,changeDeferral:manager3Deferrals(options),...manager3ReadAdapter(options,live,ideas,perspective)};
+    const source={currentSession,recordGhost,changeDeferral:manager3Deferrals(options),...manager3ReadAdapter(options,live,ideas,perspective,reason)};
     if (diagnostics) source.ghostObservation=(result,messageId)=>{
       const read=options.ownerReads.get(result);
       if (!read || read.messageId!==messageId || read.signal.aborted || signal.aborted || !Number.isSafeInteger(messageId) || messageId<1) return;

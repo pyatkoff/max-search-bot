@@ -74,8 +74,8 @@ function ideaSummary(raw) {
   if (Object.hasOwn(raw,'sales_check')) {
     const salesCheck=raw.sales_check;
     requireValid(Object.keys(raw).length===4 && reason==='review' && ghost===false &&
-      ['checkout','origin','party'].includes(salesCheck) &&
-      action===(salesCheck==='checkout'?'check_booking':'check_offer'));
+      (action==='check_booking' ? ['checkout','decision'].includes(salesCheck) :
+        action==='check_offer' && ['origin','party','changes','opportunity','first_check','terms'].includes(salesCheck)));
     return Object.freeze({...idea,salesCheck});
   }
   // Only the fact that the estimate contributed. Keep amounts and inputs private.
@@ -247,6 +247,36 @@ const managerAdviceLabels = new Map([
 ]);
 export function manager3DecisionLabel(code) {
   return managerAdviceLabels.get(code);
+}
+
+// Explanations stay in the administrator's read-only panel. Never display
+// arbitrary server text, a customer message or an internal identifier as a reason.
+const managerPerspectiveLabels = new Map([
+  ['active','В активной ленте. Проверьте страницу и фильтры.'],
+  ['backlog','В разделе «На разбор».'],
+  ['deferred','В отложенных у менеджера.'],
+  ['restricted','Доставка приостановлена или связь ограничена.'],
+  ['settled','Уже зафиксирован результат сделки или оплата.'],
+  ['declined','Турист отказался от предложения.'],
+  ['waiting_customer','Менеджер ждёт ответа туриста.'],
+  ['no_action','Сейчас нет повода для карточки.'],
+  ['unassigned','Менеджер не назначен. Нет открытого ожидания ответа.'],
+  ['stale_promise','Срок обещания истёк семь дней назад или раньше.'],
+  ['manual','Ожидание ответа снято вручную.'],
+  ['no_message','Нет сообщения для карточки.'],
+  ['no_contact','Сейчас нет основания для контакта.'],
+  ['closed_stage','В CRM отмечено бронирование, закрытие или отказ.'],
+  ['booking_record','В CRM есть запись о бронировании. Проверьте её статус.'],
+  ['no_clock','Не удалось подтвердить время сообщения.'],
+  ['no_receipt','Для проверки подборки нет подтверждения отправки.'],
+  ['pending_send','Не удалось подтвердить результат отправки.'],
+  ['recent_offer','С отправки подборки прошло меньше суток.'],
+  ['quiet','Уже неделю или дольше нет нового повода для карточки.'],
+  ['unavailable','Диалог недоступен в этом просмотре. Проверьте номер.']
+]);
+export function manager3PerspectiveLabel(code) {
+  requireValid(managerPerspectiveLabels.has(code));
+  return managerPerspectiveLabels.get(code);
 }
 
 // The server must authorize the audit and bind the projection to this read.

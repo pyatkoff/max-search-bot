@@ -36,7 +36,7 @@ final class Manager3ReadHttp
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
             $viewManager = null;
-            if ($action === 'ideas' && array_key_exists('view_manager_id', $body)) {
+            if (($action === 'ideas' || $action === 'perspective_reason') && array_key_exists('view_manager_id', $body)) {
                 $viewManager = $body['view_manager_id'];
                 if (!is_int($viewManager) || $viewManager < 1 || $viewManager > 9007199254740991) self::deny(400);
                 unset($body['view_manager_id']);
@@ -60,8 +60,9 @@ final class Manager3ReadHttp
                     || !is_int($mid) || $mid < 1 || $mid > 9007199254740991
                     || !is_int($index) || $index < 0 || $index > 20
                     || !is_string($revision) || !preg_match('/^[a-f0-9]{64}$/D',$revision)) self::deny(400);
-            } elseif ($action === 'conversation') {
-                if (count($body) !== 3 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991) self::deny(400);
+            } elseif ($action === 'conversation' || $action === 'perspective_reason') {
+                if (count($body) !== 3 || !is_int($cid) || $cid < 1 || $cid > 9007199254740991
+                    || ($action === 'perspective_reason' && $viewManager === null)) self::deny(400);
             } else {
                 self::deny(400);
             }
@@ -78,11 +79,17 @@ final class Manager3ReadHttp
                 header('X-Manager3-Ghost-Watch: 1');
                 header('X-Manager3-Ghost-Diagnostics: 1');
                 if (Manager3ReadV1::supportsIdeas($app)) header('X-Manager3-Ideas: 1');
-                if (Manager3ReadV1::supportsPerspective($app) && $app->canSelectManager()) header('X-Manager3-Perspective: 1');
+                if (Manager3ReadV1::supportsPerspective($app) && $app->canSelectManager()) {
+                    header('X-Manager3-Perspective: 1');
+                    if (Manager3ReadV1::supportsReason($app)) header('X-Manager3-Perspective-Reason: 1');
+                }
                 $host->respond($session, 200);
             }
+            $salesChecks = ($_SERVER['HTTP_X_MANAGER3_SALES_CHECKS'] ?? '') === '1';
             if ($action === 'perspectives' || $viewManager !== null) {
-                $data = Manager3ReadV1::perspective($app, $csrf, $binding, $viewManager, $page);
+                $data = $action === 'perspective_reason'
+                    ? Manager3ReadV1::perspectiveReason($app, $csrf, $binding, $viewManager, $cid)
+                    : Manager3ReadV1::perspective($app, $csrf, $binding, $viewManager, $page, $salesChecks);
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
                 $host->respond($data, 200);
             }
@@ -108,7 +115,7 @@ final class Manager3ReadHttp
             }
             [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
                 $action === 'conversation' ? $cid : null, $profile,
-                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner, $action === 'ideas', $page);
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner, $action === 'ideas', $page, $salesChecks);
             if ($ghostOwner) header('X-Manager3-Ghost-Owner: 1');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);

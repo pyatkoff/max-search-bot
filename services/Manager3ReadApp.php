@@ -123,6 +123,31 @@ final class Manager3ReadApp implements Manager3ReadPortV1
         return ['ok'=>true, 'viewer_id'=>$actor, 'managers'=>$list];
     }
 
+    /** A single read against the manager's real queue, including rows outside
+     * the first page. Hidden and absent dialogue IDs have the same response. */
+    public function perspectiveReason(string $csrf, string $binding, int $manager, int $id): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        if ($role !== 'admin' || $id<1 || $id>9007199254740991) self::deny(403);
+        require_once __DIR__.'/Manager3Perspective.php';
+        require_once __DIR__.'/Manager3IdeaFeed.php';
+        $current = Manager3ReadAccess::sessionActor($csrf);
+        if (!$current || $current() !== $actor) self::deny(403);
+        ProjectAccessService::initializeReadOnly();
+        $pdo = ConversationDb::connection();
+        if ($current() !== $actor || !Manager3Perspective::allowed($pdo,$actor,$manager)) self::deny(403);
+        $now = time();
+        $before = Manager3IdeaFeed::explain($pdo,$manager,[$id],$now);
+        // Recalculate after the unlocked wait. A reassignment, a new turn
+        // or a changed personal hold cannot release the old reason.
+        if ($current() !== $actor || !Manager3Perspective::allowed($pdo,$actor,$manager)) self::deny(403);
+        $after = Manager3IdeaFeed::explain($pdo,$manager,[$id],$now);
+        if (!Manager3Perspective::allowed($pdo,$actor,$manager) || (isset($before[$id]) && !isset($after[$id]))) self::deny(403);
+        if ($after !== $before) throw new Manager3IdeaChanged();
+        return ['ok'=>true,'viewer_id'=>$actor,'view_manager_id'=>$manager,'conversation_id'=>$id,
+            'reason'=>$after[$id] ?? 'unavailable'];
+    }
+
     public function conversation(string $csrf, string $binding, int $id): array
     {
         [$actor, $role] = $this->admit($csrf, $binding);

@@ -313,7 +313,7 @@ final class Manager3IdeaSignals
     }
 
     /** A restored customer turn keeps the same calendar as a direct one. */
-    private static function timedIntent(string $text,array $meta,?int $at): array
+    public static function timedIntent(string $text,array $meta,?int $at): array
     {
         $intent=self::intent($text,$meta)+['input_at'=>$at];
         if ($at && $intent['ready_to_book'] && self::datedDecision($text,$when)) {
