@@ -1,6 +1,6 @@
 {
     "ok": true,
-    "generated_at": "2026-12-30T10:47:18+00:00",
+    "generated_at": "2026-12-30T11:14:33+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
@@ -39,7 +39,7 @@
         "flags": []
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-30T10:47:18Z",
+        "sampled_at": "2026-12-30T11:14:33Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -58,6 +58,6 @@
         },
         "queue_total": 256
     },
-    "since_utc": "2026-12-30 09:47:18",
+    "since_utc": "2026-12-30 10:14:33",
     "public_redacted": true
 }
