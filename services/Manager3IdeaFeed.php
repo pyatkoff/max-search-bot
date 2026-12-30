@@ -589,8 +589,8 @@ final class Manager3IdeaFeed
         // a customer fact. Real opt-outs and service incidents remain blocked.
         $facts=$inputs;
         foreach ($facts as $id=>$input) unset($facts[$id]['next_action'],$facts[$id]['ghost_ready']);
-        $gaps=$audit ? [] : null;
-        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$facts,$now,$settled,$packages,$gaps,$pair);
+        $unsupported=$gaps=$audit ? [] : null;
+        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$facts,$now,$settled,$packages,$gaps,$pair,$unsupported);
         if ($pair && $audit) {
             $audit($rows,$work,$inputs,$values,$settled);
             return [];
@@ -688,7 +688,7 @@ final class Manager3IdeaFeed
                     (!empty($entry['idea']['backlog'])?'backlog':'active');
             }
         }
-        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps);
+        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps,$unsupported);
         return $entries;
     }
 
@@ -735,7 +735,7 @@ final class Manager3IdeaFeed
         if (count($rows)!==count($ids) || ManagerConversationAccessPolicy::visibleRows($admin,$rows)!==$rows
             || array_diff(array_column($rows,'channel'),['max','telegram'])) throw new Manager3IdeaChanged();
         $out=[];
-        $collect=static function($batch,$work,$inputs,$values,$settled,$entries,$gaps) use (&$out): void {
+        $collect=static function($batch,$work,$inputs,$values,$settled,$entries,$gaps,$unsupported) use (&$out): void {
             $cards=array_column($entries,null,'id');
             foreach ($batch as $row) {
                 $id=(int)$row['id'];
@@ -752,9 +752,9 @@ final class Manager3IdeaFeed
                     'legacy_exchange','exchange'=>'exchange',
                     'legacy_customer','customer'=>'customer',
                     'delivery','outbound'=>'outbound',
-                    'inquiry'=>'inquiry','entry'=>'entry','attempt'=>'attempt',
+                    'inquiry'=>'inquiry','entry'=>'entry','attempt'=>'attempt','recency'=>'recency',
                     'history'=>'history','contact'=>'contact','assigned'=>'assigned','stage'=>'stage','handoff'=>'handoff','request'=>'request',
-                    default=>!$individual?'general':($before==='individual'?'individual':'activity'),
+                    default=>!$individual?($unsupported[$id]??'general'):($before==='individual'?'individual':'activity'),
                 };
                 $priority=match(true) {
                     !$card=>'quiet',

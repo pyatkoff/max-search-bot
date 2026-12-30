@@ -356,7 +356,36 @@ final class Manager3DialogueActivity
         if ($at===null && ($r['observed_at_unix'] ?? null)>0 && $r['observed_at_unix']<$now) {
             $recency=min($recency,self::decay($now-$r['observed_at_unix']));
         }
-        return ['input_id'=>$mid,'at'=>$at,'weight'=>0.10*self::interestWeight($interest)*$recency];
+        $check=['input_id'=>$mid,'at'=>$at,'weight'=>0.10*self::interestWeight($interest)*$recency];
+        if ($at===null && !$omitted && ($day=self::crmDay($item,$r,$tail,$now))!==null) $check['local_date']=$day;
+        return $check;
+    }
+
+    /** The caller has already authenticated the exact customer turn.
+     * Permit ordering by calendar day only when the tail, conversation
+     * and any immutable source timestamps independently agree. */
+    private static function crmDay(array $item,array $r,array $tail,int $now): ?string
+    {
+        $day=self::matchingDay($r['local_date'],$tail);
+        if (!$day || !$tail['recipient']) return null;
+        $tailAt=ConversationRecordClock::read($tail['meta']);
+        $meta=json_decode($tail['meta'] ?? '',true,32);
+        if (!self::intact($item,$tail,$meta,$now,$tailAt,$omitted) || $omitted) return null;
+        if ($tail['id']!==$r['id'] && ($tail['direction']!=='outbound'
+            || ($tail['sender_type']==='manager' ? !$tail['owned']
+                : (!$tail['automated'] || !in_array($tail['sender_type'],['system','ai','bot'],true))))) return null;
+        $zone=new DateTimeZone('Europe/Moscow');
+        $local=static fn(int $at)=>(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d');
+        if ($day>$local($now) || ($tailAt!==null && $local($tailAt)!==$day)) return null;
+        if ($item['profile_id']!==null) {
+            foreach ([$r,$tail] as $source) {
+                $snapshot=json_decode($source['snapshot'] ?? '',true,8);
+                $wall=$snapshot['source_created_at_unix'] ?? null;
+                if (!is_int($wall) || $wall<946684800 || $wall>$source['observed_at_unix']
+                    || $source['observed_at_unix']>$now || $local($wall)!==$day) return null;
+            }
+        }
+        return $day;
     }
 
     private static function interestWeight(?string $interest): float
@@ -416,17 +445,33 @@ final class Manager3DialogueActivity
                     continue;
                 }
                 if ($r['restart'] || in_array($type,['start','bot_started'],true)) {
-                    if ($turns || $handoff) break;
-                    // A native command starts a new session. Its token and
-                    // every older turn are irrelevant to this estimate.
-                    if ($mid!==(int)$item['input_id'] || $linked || !empty($meta['is_bot'])
+                    $newer=$turns || $handoff || ($menu && $sends);
+                    if ($newer && $boundary!==$mid) break;
+                    // An older launch need only be authenticated if an
+                    // owner response explicitly references it. Do not
+                    // discard genuine turns that followed that response.
+                    if ((!$newer && $mid!==(int)$item['input_id']) || $linked || !empty($meta['is_bot'])
                         || $item['channel']==='website' || !in_array($boundary,[null,0,$mid],true)
                         || !is_string($meta['source_key'] ?? null) || trim($meta['source_key'])===''
                         || !preg_match('/\A\/start(?:\s+[a-z0-9_-]{1,512})?\z/iD',trim($r['body'] ?? ''))
                         || ($item['profile_id']!==null && !isset($item['evidence']['message:journal:'.$r['journal_id']])
                             && empty($item['omissions']['action_or_unknown_message_type']))) return null;
-                    $entry=true;
                     $boundary=null;
+                    if ($newer) break;
+                    // A standalone evidence hint can belong to the trip
+                    // that ended at this launch. It supplies no current
+                    // input, timing or demand. Never detach pending work.
+                    if (isset($item['anchor']) && !isset($item['pending_activity'])
+                        && $item['anchor']['id']<$mid && $item['anchor']['at']<=($at ?? $now)) {
+                        unset($item['anchor']);
+                    }
+                    // Stop at the launch. A later owner receipt belongs
+                    // to the current session and keeps its own clock.
+                    if ($sends && ($at===null || $activity!==null) && !$clockOmitted) {
+                        $menu=true;
+                        break;
+                    }
+                    $entry=true;
                     $activity=$at;
                     $activityDay=$r['local_date'];
                     $observed=$r['observed_at_unix'] ?? null;
@@ -534,15 +579,22 @@ final class Manager3DialogueActivity
         return in_array($wrapped['payload'] ?? $action,['manager_request','manager_after_tours'],true);
     }
 
+    private static function matchingDay(?string $date,array $tail): ?string
+    {
+        require_once __DIR__.'/Manager3IdeaObligations.php';
+        $day=Manager3IdeaObligations::calendarDay($date);
+        if (!$day || $day<'2000-01-01' || $day!==Manager3IdeaObligations::calendarDay($tail['local_date'])
+            || $day!==Manager3IdeaObligations::calendarDay($tail['last_day'])) return null;
+        return $day;
+    }
+
     /** Discount the undated prior per 30 days of inactivity. Require
      * agreement of the last verified action, tail and conversation day,
      * with two whole days of slack. Never synthesize a Unix timestamp. */
     private static function oldDayDiscount(?string $date,array $tail,int $now): float
     {
-        require_once __DIR__.'/Manager3IdeaObligations.php';
-        $day=Manager3IdeaObligations::calendarDay($date);
-        if (!$day || $day<'2000-01-01' || $day!==Manager3IdeaObligations::calendarDay($tail['local_date'])
-            || $day!==Manager3IdeaObligations::calendarDay($tail['last_day'])) return 1.0;
+        $day=self::matchingDay($date,$tail);
+        if (!$day) return 1.0;
         $zone=new DateTimeZone('Europe/Moscow');
         $today=(new DateTimeImmutable('@'.$now))->setTimezone($zone)->setTime(0,0);
         if ($day>=$today->format('Y-m-d')) return 1.0;
@@ -609,7 +661,9 @@ final class Manager3DialogueActivity
                 // Pass a recorded control only to find a separately proved
                 // human turn. Its clock cannot restart the decay interval.
                 if (in_array($type,['start','bot_started'],true) || ($type==='message' && $r['restart'])) {
-                    if (!$turns) return null;
+                    // A more recent verified control plus an independent
+                    // receipt must survive this older session boundary.
+                    if (!$turns && !$navigation) return null;
                     break;
                 }
                 if ($type==='callback') {

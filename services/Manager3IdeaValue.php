@@ -36,10 +36,11 @@ final class Manager3IdeaValue
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
      * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true,offer_date_changed?:true}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null,bool $pair=false): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null,bool $pair=false,
+        ?array &$unsupported=null): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps,$pair);
+        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps,$pair,$unsupported);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -90,8 +91,9 @@ final class Manager3IdeaValue
     }
 
     private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null,
-        array $packages=[],?array &$gaps=null,bool $pair=false): array
+        array $packages=[],?array &$gaps=null,bool $pair=false,?array &$unsupported=null): array
     {
+        if ($unsupported!==null) $unsupported=[];
         if ($gaps!==null) $gaps=[];
         if (!$rows || $pdo->inTransaction()) return [];
         $out = [];
@@ -196,7 +198,7 @@ final class Manager3IdeaValue
                 // Save the original reason for audit before the deeper pass.
                 if ($cover) {
                     $out=Manager3DialogueActivity::supplement($pdo,$current,$inputs,$out,$now,$crmChecks)+$out;
-                    $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now,$crmChecks)+$out;
+                    $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now,$crmChecks,$unsupported)+$out;
                 }
             } catch (PDOException $ignored) {
                 // Incomplete or unavailable analytical storage is not a zero or an invitation

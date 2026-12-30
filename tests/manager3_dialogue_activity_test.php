@@ -550,6 +550,43 @@ activityCheck(($entry['refinement']??null)==='entry' && $entry['probability']>0
     && $entry['probability']<$independent['probability'] && $entry['history_only']
     && !isset($entry['confirmed_request']) && !isset($entry['days']),
     'a verified restart is an entry only, never a continuation of an earlier request');
+activityCheck($alone($hint)===$entry,'a bare earlier evidence anchor cannot erase a verified newer restart');
+$stalePending=[11=>$hint[11]+['input_at'=>$peer]];
+$contradiction=[11=>['evidence'=>['id'=>4000,'at'=>$now-100]]];
+activityCheck($alone($stalePending)===$neutral && $alone($contradiction)===$neutral,
+    'an active pending signal and a contradictory clock must not be silently detached');
+$db->exec('SAVEPOINT after_start');
+$afterLaunch=['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>4002,'request_event_id'=>0]];
+$message->execute([4004,11,'outbound','manager','Отель 900 000 ₽',$record($afterLaunch,$now-300),'7','send4004']);
+$ownerAfterStart=$alone();
+activityCheck(($ownerAfterStart['refinement']??null)==='delivery' && $ownerAfterStart['probability']>$entry['probability']
+    && $ownerAfterStart['history_only'] && !isset($ownerAfterStart['priced']) && !isset($ownerAfterStart['confirmed_request']),
+    'a proved response after /start survives as one-sided delivery, not a new sale');
+activityCheck($alone($hint)===$ownerAfterStart,'older bare context does not hide a later proved response');
+$db->exec('SAVEPOINT after_response');
+$message->execute([4005,11,'inbound','customer','Можно подробнее об этом туре?',$record($inMeta,$now-200),'user11','msg']);
+$message->execute([4006,11,'outbound','bot','Кнопки',$stamp($now-100),null,null]);
+$afterExchange=$alone();
+activityCheck(($afterExchange['refinement']??null)==='exchange'
+    && $afterExchange['probability']>$ownerAfterStart['probability'] && !isset($afterExchange['priced']),
+    'a manager reply bound to the initial launch cannot overwrite a subsequent genuine customer turn');
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$._manager_reply_boundary.customer_message_id',4000) WHERE id=4004");
+activityCheck($alone()===$neutral,'a delivery bound to a previous trip still cannot establish this exchange');
+$db->exec('ROLLBACK TO after_response; RELEASE after_response');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=4002')->execute([$record($inMeta,$now-2000)]);
+activityCheck($alone()===$ownerAfterStart,'an earlier restart never dates or prices the later delivery');
+$db->exec("UPDATE messages SET external_message_id=NULL WHERE id=4004");
+activityCheck(($alone()['refinement']??null)==='entry','a missing receipt still proves the entry alone');
+$db->exec("UPDATE messages SET external_message_id='send4004',
+    metadata_json=json_set(metadata_json,'$._manager_reply_boundary.customer_message_id',4000) WHERE id=4004");
+activityCheck($alone()===$neutral,'a send targeting the previous trip cannot cross the restart');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=4004')->execute([$stamp($now-300)]);
+$message->execute([4003,11,'inbound','customer','show_tours',$record(json_decode($menuMeta,true),$now-400),'user11','tap']);
+$afterControl=$alone();
+$db->exec('DELETE FROM messages WHERE id IN (4000,4002)');
+activityCheck($afterControl===$alone() && !empty($afterControl['history_only']) && !isset($afterControl['confirmed_request']),
+    'an older /start cannot wipe out a later authenticated control and delivery');
+$db->exec('ROLLBACK TO after_start; RELEASE after_start');
 $db->exec('DELETE FROM messages WHERE id=4000');
 activityCheck($alone()===$entry && $alone([11=>[]])===$neutral,
     'an earlier trip and an unbound handoff cannot affect the entry');
@@ -649,6 +686,47 @@ $partial=$alone($hint);
 activityCheck(($partial['refinement']??null)==='inquiry' && $partial['probability']<$independent['probability']
     && $partial['probability']>$alone($hint,86400)['probability'] && !isset($partial['priced']),
     'a current independently verified customer can qualify with separate CRM provenance');
+$proofCheck=static function(?int $at)use($db,$load,$neutral,$now):array {
+    $item=$load(11,11)[0]+['profile_id'=>null,'input_id'=>4000,'inbound_id'=>4000,'input_at'=>$at,
+        'stage'=>'new','excluded'=>false,'manager_tail'=>true,'last_channel'=>'telegram'];
+    Manager3DialogueActivity::supplement($db,[11=>$item],[],[11=>$neutral],$now,$checks);
+    return $checks[11]??[];
+};
+$db->exec("SAVEPOINT partial_day; UPDATE conversations SET last_message_at='2020-01-01 09:00:00' WHERE id=11");
+activityCheck(!isset($proofCheck($peer)['local_date']),'a server timestamp cannot be replaced with a database day');
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id=4000")->execute([json_encode($inMeta)]);
+$dayOnly=$proofCheck(null);
+activityCheck(($dayOnly['local_date']??null)==='2020-01-01' && $dayOnly['at']===null && $dayOnly['input_id']===4000
+    && !isset($dayOnly['body']) && !isset($dayOnly['interest']),'a corroborated day permits only conservative CRM ordering');
+foreach (["UPDATE messages SET created_at='2020-01-02 00:01:00' WHERE id=4000",
+    "UPDATE messages SET created_at='2020-01-02 00:01:00' WHERE id=4001",
+    "UPDATE conversations SET last_message_at='2020-01-02 00:01:00' WHERE id=11",
+    "UPDATE messages SET created_at='2099-01-02 00:01:00'; UPDATE conversations SET last_message_at='2099-01-02 00:01:00'",
+    "UPDATE messages SET external_message_id=NULL WHERE id=4000",
+    "UPDATE messages SET sender_id='someone-else' WHERE id=4000",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=4000",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.version',1) WHERE id=4001",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',4000,'telegram','11','11',88,'scope_excluded')"] as $change) {
+    $db->exec('SAVEPOINT bad_day; '.$change);
+    activityCheck(!isset($proofCheck(null)['local_date']),'a conflicting day or broken proof cannot cross a restart');
+    $db->exec('ROLLBACK TO bad_day; RELEASE bad_day');
+}
+$db->exec("SAVEPOINT max_launch;
+    DELETE FROM conversation_events;
+    UPDATE conversations SET channel='max' WHERE id=11;
+    UPDATE customer_channels SET channel='max' WHERE id=11;
+    UPDATE messages SET channel='max' WHERE conversation_id=11;
+    UPDATE messages SET metadata_json=json_set(metadata_json,'$.source_key','max:default') WHERE id=4000");
+$event->execute([7,'bot_started','system',null,'{"source_key":"max:default"}','2019-12-29 12:00:00']);
+activityCheck(($alone()['refinement']??null)==='inquiry',
+    'an authenticated MAX customer days after the initial launch takes precedence');
+foreach (['2019-12-31','2020-01-01','2020-01-02'] as $date) {
+    $db->prepare('UPDATE conversation_events SET created_at=? WHERE id=7')->execute([$date.' 12:00:00']);
+    activityCheck(($alone()['refinement']??null)==='entry',
+        'an ambiguous or earlier day cannot carry a prior enquiry across a MAX launch');
+}
+$db->exec('ROLLBACK TO max_launch; RELEASE max_launch');
+$db->exec('ROLLBACK TO partial_day; RELEASE partial_day');
 $db->exec("UPDATE messages SET text='Спасибо!' WHERE id=4000");
 activityCheck($alone($hint)['probability']<$partial['probability'],'a courtesy message differs from a genuine question');
 $db->exec("UPDATE messages SET external_message_id=NULL WHERE id=4000");

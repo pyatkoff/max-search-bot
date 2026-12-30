@@ -240,6 +240,76 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('A recorded CRM contact after reassignment allows only a weak activity discount',
             ($contact['refinement']??null)==='contact' && $contact['history_only'] && $contact['value_rub']<$value['value_rub']
             && !isset($contact['priced']) && !isset($contact['confirmed_request']));
+        // A dated, independently rechecked inbound envelope survives an
+        // incomplete event import. Its body cannot establish a deal or price.
+        $pdo->mutate("DELETE FROM conversation_events;
+            UPDATE conversations SET started_at='2026-08-01 08:00:00',last_message_at='2026-10-19 10:03:00'");
+        $recent=$direct($item);
+        preparedReplyCheck('Only recorded customer recency is usable without a CRM transition or delivery',
+            ($recent['refinement']??null)==='recency' && !empty($recent['history_only'])
+            && !isset($recent['confirmed_request']) && !isset($recent['priced'])
+            && $recent['probability']>0 && $recent['probability']<$base['probability']
+            && $direct($item,$detail)==$detail+$recent);
+        $pdo->mutate("UPDATE messages SET created_at='2026-09-03 10:03:00';
+            UPDATE conversations SET last_message_at='2026-09-03 10:03:00'");
+        $old=$direct($item);
+        preparedReplyCheck('A less recent inbound envelope is worth less, even when the owner sends later',
+            ($old['refinement']??null)==='recency' && $old['probability']<$recent['probability']);
+        $pdo->mutate("INSERT INTO messages VALUES(18,101,'outbound','manager','Отель 900 000 ₽',
+            '2026-10-19 10:05:00','telegram','{}','1',NULL);
+            UPDATE conversations SET last_message_at='2026-10-19 10:05:00'");
+        $answered=array_replace($item,['latest_message_id'=>18]);
+        $after=$direct($answered);
+        preparedReplyCheck('A later reply cannot refresh demand or donate its terms to an older input',
+            ($after['refinement']??null)==='recency' && $after['probability']<=$old['probability']
+            && !isset($after['priced']) && !isset($after['sales_check']) && $direct($item)===null);
+        $checkEnvelope=static function(array $row,array $signals=[]) use ($pdo,$now,$base):array {
+            $notes=[];
+            $out=Manager3LeadActivity::refine($pdo,[101=>$row],$signals,[101=>$base],$now,[],$notes);
+            return [$out[101]??null,$notes[101]??null];
+        };
+        $staleHint=[101=>['evidence'=>['id'=>16,'at'=>$now-60*86400,'interest'=>'booking']]];
+        $newerHint=[101=>['evidence'=>['id'=>18,'at'=>$now-30]]];
+        preparedReplyCheck('An older standalone hint grants no urgency and no access to the prior trip',
+            $checkEnvelope($answered,$staleHint)[0]===$after && $checkEnvelope($answered,$newerHint)===[null,'general_signal']);
+        $pdo->mutate("UPDATE conversations SET channel='website';
+            UPDATE messages SET channel='website'; UPDATE customer_channels SET channel='website'");
+        $web=array_replace($answered,['channel'=>'website','last_channel'=>'website']);
+        preparedReplyCheck('Website recency uses the same recipient and inbound proof with no content access',
+            $checkEnvelope($web)[0]===$after);
+        $pdo->mutate("UPDATE messages SET sender_id='2' WHERE id=18");
+        preparedReplyCheck('A foreign manager cannot supply an owner response for the recency adjustment',
+            $checkEnvelope($web)===[null,'general_link']);
+        $pdo->mutate("UPDATE messages SET sender_id='1' WHERE id=18");
+        $pdo->mutate("UPDATE conversations SET channel='telegram';
+            UPDATE messages SET channel='telegram'; UPDATE customer_channels SET channel='telegram'");
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(15,101,'bot_started','system','{}','2026-09-03 20:00:00')");
+        preparedReplyCheck('A same-day start cannot authenticate an earlier customer action',
+            $checkEnvelope($answered)===[null,'general_boundary']);
+        $pdo->mutate("DELETE FROM conversation_events WHERE id=15");
+        foreach (['is_deleted','is_hidden','is_spam','is_bot'] as $flag) {
+            $pdo->mutate("UPDATE messages SET metadata_json='{\"$flag\":true}' WHERE id=17");
+            preparedReplyCheck("Recency ignores a marked $flag action",$direct($answered)===null);
+        }
+        $time=strtotime('2026-08-03 10:03:00 UTC');
+        $stamp=json_encode(ConversationRecordClock::stamp([],$time));
+        $pdo->mutate("UPDATE messages SET metadata_json='$stamp' WHERE id=17");
+        $imported=$direct(array_replace($answered,['input_at'=>$time]));
+        preparedReplyCheck('A new import cannot replace the original recency or change its pinned clock',
+            ($imported['refinement']??null)==='recency' && $imported['probability']<$after['probability']
+            && $checkEnvelope($answered)===[null,'general_date']);
+        $pdo->mutate("UPDATE messages SET metadata_json='{}' WHERE id=17");
+        $pdo->mutate("UPDATE messages SET sender_id='other' WHERE id=17");
+        preparedReplyCheck('A foreign customer cannot supply an inactivity clock',$checkEnvelope($answered)===[null,'general_link']);
+        $pdo->mutate("UPDATE messages SET sender_id='guest',created_at='2027-01-02 12:00:00' WHERE id=17");
+        preparedReplyCheck('An impossible input date fails closed',$checkEnvelope($answered)===[null,'general_date']);
+        $pdo->mutate("UPDATE messages SET created_at='2026-09-03 10:03:00' WHERE id=17");
+        preparedReplyCheck('A hold on the current turn blocks even a structurally valid recency estimate',
+            $direct($answered,[],[101=>['next_action'=>'no_contact']+$same[101]])===null);
+        $pdo->mutate("DELETE FROM messages WHERE id=18;
+            INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(1,101,'waiting_manager','customer','{}','2026-10-19 10:01:00')");
         $pdo->mutate("INSERT INTO modeled_conversion_profile_sources
             (project_key,source_kind,source_id,platform,customer_key,conversation_id,journal_id,source_status)
             VALUES('anytour','message',17,'telegram','10','101',1,'scope_excluded')");
