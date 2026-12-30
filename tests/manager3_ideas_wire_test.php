@@ -197,6 +197,23 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
 ]]+$app->page;
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
 $original=$app->page;
+$app->page['lane_offsets']=['active'=>40,'urgent'=>20,'service'=>40];
+foreach (['sale','urgent','both','service'] as $lane) {
+    $app->page['conversations'][0]+=['value_rub'=>90000,'priority_score'=>23];
+    $app->page['conversations'][0]['idea_lane']=$lane;
+    $extension->page=$app->page+['view_manager_id'=>8];
+    $expected=$original;
+    $expected['conversations'][0]['idea_lane']=$lane;
+    if ($read($app,true)[0]!=$expected || $perspective($extension,8)!=$expected+['view_manager_id'=>8]
+        || isset($read($app,false)[0]['conversations'][0]['idea_lane'])) throw new LogicException('unsafe idea lane');
+}
+foreach ([[0,null],[0,[]],[0,true],[0,'PRIVATE'],[0,''],[2,'sale']] as [$slot,$lane]) {
+    $app->page=$original;
+    $app->page['conversations'][$slot]['idea_lane']=$lane;
+    try { $read($app,true); throw new LogicException('invalid idea lane accepted'); }
+    catch (UnexpectedValueException $expected) {}
+}
+$app->page=$original;
 $unanswered=$old+['unanswered'=>true];
 foreach ([$old,$unanswered] as $pending) {
     $app->page['conversations'][2]=['id'=>10,'next_action'=>'review','idea'=>$pending,'delivery_check'=>true,

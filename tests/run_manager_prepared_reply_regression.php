@@ -673,6 +673,8 @@ function preparedReplyRun(): void
     preparedReplyManager3Inbox();
     preparedReplyManager3Scope();
     require __DIR__.'/support/manager3-smart-feed.php';
+    require __DIR__.'/support/manager3-role-forecast.php';
+    require __DIR__.'/support/manager3-view-lanes.php';
     require_once __DIR__.'/support/manager3-turn-signals.php';
     require_once __DIR__.'/support/manager3-inbox-priority.php';
     require_once __DIR__.'/support/manager3-sol-client.php';

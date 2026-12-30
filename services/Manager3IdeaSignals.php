@@ -17,10 +17,10 @@ final class Manager3IdeaSignals
     public static function read(PDO $pdo, int $actor, array $rows, string $role='manager'): array
     {
         if ($actor < 1 || !$rows || $pdo->inTransaction()) return [];
-        return self::load($pdo,$actor,$rows,$role);
+        return self::load($pdo,$actor,$rows,$role,time());
     }
 
-    private static function load(PDO $pdo,?int $actor,array $rows,string $role): array
+    private static function load(PDO $pdo,?int $actor,array $rows,string $role,int $now): array
     {
         $out = [];
         foreach (array_chunk($rows, 200) as $page) {
@@ -28,7 +28,7 @@ final class Manager3IdeaSignals
             $signals = self::inputs($pdo, $actor, $allowed, $role);
             if (!$signals) continue;
             try {
-                self::assessments($pdo, $signals);
+                self::assessments($pdo, $signals, $now);
             } catch (PDOException $ignored) {
                 // Optional shadow store, including installations before migration 121.
             }
@@ -42,24 +42,12 @@ final class Manager3IdeaSignals
         return $out;
     }
 
-    /** Identical observation for the offline evaluator, without access to owner drafts. */
-    public static function forForecast(PDO $pdo,array $rows): array
-    {
-        if (PHP_SAPI!=='cli' || $pdo->inTransaction()) throw new LogicException('cli_only');
-        $out=[];
-        foreach (array_chunk($rows,200) as $page) {
-            $work=Manager3IdeaObligations::forForecast($pdo,$page);
-            $out+=self::actionable($pdo,null,$page,'admin',$work);
-        }
-        return $out;
-    }
-
     /** Keep the genuine unanswered turn when the customer ends it with thanks. */
-    public static function actionable(PDO $pdo,?int $actor,array $rows,string $role,array &$work): array
+    public static function actionable(PDO $pdo,?int $actor,array $rows,string $role,array &$work,?int $now=null): array
     {
         if ($actor===null && PHP_SAPI!=='cli') throw new LogicException('cli_only');
         $pending=array_filter($rows,static fn(array $row)=>$work[$row['id']]['needed'] ?? false);
-        $inputs=self::load($pdo,$actor,array_values($pending),$role);
+        $inputs=self::load($pdo,$actor,array_values($pending),$role,$now ?? time());
         $photos=array_filter($inputs,static fn(array $i)=>!empty($i['plain_photo']) && isset($i['input_at']));
         if ($photos) self::beforePhoto($pdo,$photos,$inputs);
         $inputs+=self::interrupted($pdo,array_filter($pending,static fn(array $row)=>!isset($inputs[$row['id']])));
@@ -405,7 +393,7 @@ final class Manager3IdeaSignals
         $signals = array_diff_key($signals, $bursts);
     }
 
-    private static function assessments(PDO $pdo, array &$signals): void
+    private static function assessments(PDO $pdo, array &$signals, int $now): void
     {
         $ids = self::slots($signals);
         $q = $pdo->prepare("SELECT s.input_message_id,s.conversation_id,s.recorded_at_unix,s.version,s.purchase_30d_pct,
@@ -414,7 +402,6 @@ final class Manager3IdeaSignals
             JOIN messages m ON m.id=s.input_message_id AND m.conversation_id=s.conversation_id
             WHERE s.input_message_id IN ($ids)");
         $q->execute(array_column($signals, 'input_id'));
-        $now = time();
         while ($row = $q->fetch(PDO::FETCH_ASSOC)) {
             $cid = (int)$row['conversation_id'];
             $source = $signals[$cid] ?? null;

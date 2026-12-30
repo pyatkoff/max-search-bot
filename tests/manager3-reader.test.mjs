@@ -492,6 +492,30 @@ function ideasPage(...ids) {
     priority_reason:'recent',idea:{...idea,raw_score:99,draft:'PRIVATE'}}))});
 }
 
+test('Ideas lanes keep one row per dialogue, no score and no inherited urgency on refresh',async()=>{
+  const lanes=['sale','both','service','urgent'];
+  const data=ideasPage(11,12,13,14);
+  const page={...data,conversations:data.conversations.map((row,i)=>({...row,idea_lane:lanes[i],value_rub:1234}))};
+  const f=fixture({ideas:()=>page});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows.map(row=>row.ideaLane),lanes);
+  assert.ok(f.rows.every(row=>!Object.hasOwn(row,'value_rub')));
+  const old=f.rows;
+  page.conversations[1].idea_lane='sale';
+  delete page.conversations[3].idea_lane;
+  assert.equal(await f.reader.refreshIdeas(view=>{
+    assert.equal(view.rows[0],old[0]);
+    assert.notEqual(view.rows[1],old[1]);
+    assert.equal(view.rows[1].ideaLane,'sale');
+    assert.equal(view.rows[3].ideaLane,undefined);
+  }),true);
+  for (const patch of [{idea_lane:'other'},{idea_lane:['both']},{idea_lane:null},
+    {next_action:'review',idea:{action:'review',reason:'review',ghost:false,backlog:true}}]) {
+    page.conversations=[{...data.conversations[0],idea_lane:'sale',...patch}];
+    assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  }
+});
+
 test('active and deferred ideas have independent caps and a refresh keeps the absolute deadline',async()=>{
   const entry=(id,held)=>({...row(id),priority_reason:'recent',next_action:'reply',latest_message_id:id,
     defer_version:'a'.repeat(64),defer_now:1000,defer_until:held?1900:0,

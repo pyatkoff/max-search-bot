@@ -217,8 +217,7 @@ final class Manager3IdeaFeed
         // Protect a genuinely unanswered question, never a month-old transcript.
         $commercial = $imminent || in_array($band,[1,5,6,9],true);
         if ($commercial && $valueRub !== null) $idea[$baseline ? 'baseline' : 'profit'] = true;
-        // A task or model review changes what to do, never the underlying wait.
-        // Preserve deadline order within tasks, while reserving a place for a real question.
+        // The service clock is displayed independently from sales priority.
         $waiting = $pending && !$undated && $since !== null && $age<self::DAY && !$acknowledgement;
         $waitIntervals = $waiting ? intdiv(max(0,$now-$since),self::PROTECTED_WAIT) : 0;
         if ($waitIntervals > 0) $idea['long_wait'] = true;
@@ -502,6 +501,52 @@ final class Manager3IdeaFeed
         return true;
     }
 
+    /** A task, a recorded handoff and a private offer do not override a
+     * verified restriction. Keep this boundary identical in the index and UI. */
+    private static function commercial(array $row,array $work,array $input,bool $settled): bool
+    {
+        return !$settled && !$work['restricted'] && empty($input['support'])
+            && ($input['sol']['reason_code']??'')!=='support' && ($work['series_reason']??'')!=='support'
+            && in_array($row['lead_outcome'],[null,'open'],true)
+            && !in_array($row['lead_stage_key'],['won','lost'],true);
+    }
+
+    /** Identical four-part key for every sale, regardless of who opens
+     * the feed. A wait, a draft or a task never supplies commercial evidence. */
+    private static function salesKey(int $id,?array $pending,?array $sale,array $input,array $forecast,
+        int $value,?array $package,int $now): ?array
+    {
+        $kind=$sale['idea']['sales_check']??null;
+        $proof=$input['evidence']??[];
+        $at=$proof['at']??$input['input_at']??0;
+        if ($sale) {
+            $decision=$kind==='decision';
+            $imminent=isset($sale['idea']['offer_at']) && self::shortOfferWindow($forecast,$package,$now);
+            $priority=match(true) {
+                $decision=>1,
+                $kind==='first_check'=>8,
+                $imminent, $kind!==null=>5,
+                default=>8,
+            };
+        } else {
+            if (!in_array($pending['idea_next']??null,['reply','assign'],true)) return null;
+            $decision=$pending['idea']['reason']==='booking';
+            $interest=$proof['interest']??null;
+            // Pure navigation, acknowledgements and button-only handoffs
+            // remain visible in replies without becoming buying intent.
+            $concrete=!empty($forecast['confirmed_request']) || !empty($forecast['priced'])
+                || !empty($forecast['budgeted']) || isset($forecast['deadline_days'])
+                || in_array($interest,['request','offer','booking','price'],true)
+                || (isset($proof['trip']['destination']) && !empty($forecast['contextual']))
+                || ($forecast['source']!=='baseline' && isset($input['input_id']));
+            if (!$decision && (!$concrete || in_array($interest,['decline','pause','ping','courtesy'],true))) return null;
+            $priority=$decision ? 1 : 5;
+        }
+        // The forecast already accounts for fit, departure and decay. Use
+        // customer evidence and finally the dialogue ID to break exact ties.
+        return [$priority,-$value,-$at,$id];
+    }
+
     /** The caller admits the administrator separately. Never manufacture a reason for a hidden row. */
     public static function explain(PDO $pdo,int $actor,array $ids,int $now): array
     {
@@ -521,29 +566,23 @@ final class Manager3IdeaFeed
     {
         if (!$rows) return [];
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
-        $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work);
+        $inputs = Manager3IdeaSignals::actionable($pdo,$actor,$rows,$role,$work,$now);
         require_once __DIR__.'/Manager3IdeaValue.php';
-        $estimates=[];
-        $reminders = Manager3IdeaReminders::read($pdo,$actor,$rows,$work,$now,$estimates);
-        if ($role==='admin') $reminders+=Manager3IdeaReminders::team($pdo,$actor,$rows,$work,$now,$estimates);
-        // Full-inventory checks and the offline evaluator cover every dialogue.
-        // On interactive reads price all possible actions before pagination,
-        // without rereading profiles of chats with nothing to show.
-        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons,$reminders);
+        $packages=[];
+        $reminders=Manager3IdeaReminders::forFeed($pdo,$actor,$role,$rows,$work,$now,$packages,$deliveries);
+        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons,$deliveries);
+        // The worker and inventory audit price the entire population. Interactive
+        // reads reprice every possible action, including those outside page one.
         $candidates=$audit || $reasons!==null ? $rows : array_filter($rows,static fn(array $r)=>
-            isset($sales[$r['id']]) ||
+            isset($sales[$r['id']]) || isset($deliveries[$r['id']]) ||
             !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']])
-            || !empty($estimates[$r['id']]['potential']));
-        $packages=$estimates;
-        foreach ($reminders as $id=>&$reminder) {
-            if (isset($reminder['package'])) {
-                $packages[$id]=$reminder['package'];
-                unset($reminder['package']);
-            }
-        }
-        unset($reminder);
+            || !empty($packages[$r['id']]['potential']));
+        // A private draft can withhold an action for its owner. It is not
+        // a customer fact. Real opt-outs and service incidents remain blocked.
+        $facts=$inputs;
+        foreach ($facts as $id=>$input) unset($facts[$id]['next_action'],$facts[$id]['ghost_ready']);
         $gaps=$audit ? [] : null;
-        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$inputs,$now,$settled,$packages,$gaps,$pair);
+        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$facts,$now,$settled,$packages,$gaps,$pair);
         if ($pair && $audit) {
             $audit($rows,$work,$inputs,$values,$settled);
             return [];
@@ -555,9 +594,35 @@ final class Manager3IdeaFeed
             if (!isset($work[$id])) throw new Manager3IdeaChanged();
             $forecast = $values[$id] ?? null;
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
-            $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
-                ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
-                $forecast['deadline_days'] ?? null,!empty($forecast['offer_date_changed'])) ?? $reminders[$id] ?? null;
+            $w=$work[$id];
+            $input=$inputs[$id] ?? [];
+            $priceArgs=[$now,$value,($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
+                $forecast['deadline_days'] ?? null,!empty($forecast['offer_date_changed'])];
+            $entry=self::rank($row,$w,$input,...$priceArgs);
+            $pending=$entry;
+            if ($w['task_id']!==null) {
+                // A personal task can own the next step, but cannot supply a
+                // booking signal or priority to an otherwise unchanged sale.
+                $pending=$w['needed'] ? self::rank($row,array_replace($w,['task_id'=>null,'due'=>null,'promise'=>false]),$input,...$priceArgs) : null;
+            }
+            $commercial=$forecast && self::commercial($row,$w,$input,isset($settled[$id]))
+                && ($input['next_action']??'')!=='no_contact';
+            $delivery=$deliveries[$id]??null;
+            $kind=$delivery['idea']['sales_check']??null;
+            if ($kind!==null && ($forecast['sales_check']??null)!==$kind) $delivery=null;
+            if ($commercial && !$delivery && !empty($packages[$id]['potential'])) {
+                $delivery=Manager3IdeaReminders::potential($row,array_replace($w,['task_id'=>null]),$forecast,$packages[$id],false,$now);
+            }
+            $sale=$delivery;
+            if ($commercial && isset($sales[$id]) && (!$sale || isset($sale['idea']['offer_at']) || $sales[$id]['kind']==='decision')) {
+                $sale=Manager3SalesChecks::card($sales[$id],$id,$value);
+            }
+            $reminder=$reminders[$id]??null;
+            if (isset($reminder['idea']['sales_check']) && !$delivery) $reminder=null;
+            if (isset($reminder['idea']['offer_at']) && (!$forecast || isset($settled[$id]))) $reminder=null;
+            $entry??=$reminder;
+            if ($commercial && $sale && (!$entry || !empty($entry['idea']['backlog']) || isset($entry['idea']['offer_at'])
+                || ($w['task_id']===null && ($sale['idea']['sales_check']??null)==='decision'))) $entry=$sale;
             if (isset($checks[$id]) && ($entry===null || !empty($entry['idea']['backlog']))) {
                 $entry ??= ['idea'=>['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true],
                     'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null];
@@ -565,33 +630,19 @@ final class Manager3IdeaFeed
                 $entry['delivery_event']=$checks[$id]['id'];
                 $entry['sort']=[20,-$checks[$id]['at'],(int)$id];
             }
-            if ($entry===null && empty($inputs[$id]['support']) && ($inputs[$id]['next_action'] ?? '')!=='no_contact'
-                && ($inputs[$id]['sol']['reason_code'] ?? '')!=='support') {
-                $entry=Manager3IdeaReminders::potential($row,$work[$id],$forecast,$estimates[$id] ?? null,isset($settled[$id]),$now);
-            }
-            $checkSale=isset($sales[$id],$forecast) && !isset($settled[$id])
-                && empty($inputs[$id]['support']) && ($inputs[$id]['sol']['reason_code'] ?? '')!=='support'
-                && ($inputs[$id]['next_action'] ?? '')!=='no_contact' ? $sales[$id] : null;
-            if ($checkSale && ($entry===null || isset($entry['idea']['offer_at']) || $checkSale['kind']==='decision')) {
-                $entry=Manager3SalesChecks::card($checkSale,$id,$value);
-            }
             if ($entry !== null) {
-                if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
-                    $entry['idea']['unanswered']=true;
-                }
-                if (isset($entry['idea']['sales_check']) && !isset($entry['sales_review'])) {
-                    $check=$entry['idea']['sales_check'];
-                    if (isset($settled[$id]) || ($forecast['sales_check'] ?? null)!==$check) continue;
-                    // Same-length keys as a live question. Keep open booking
-                    // instructions, travel support and deadlines ahead of a review.
-                    $entry['sort']=[5,$check==='checkout' ? -1 : 0,-$value,
-                        -$entry['sort'][1],1,PHP_INT_MAX,1,1,1,(int)$id];
-                }
-                if (isset($entry['idea']['offer_at'])) {
-                    if (isset($settled[$id]) || !$forecast) continue;
-                    $entry['sort']=self::shortOfferWindow($forecast,$packages[$id] ?? null,$now)
-                        ? [5,0,-$value,-$entry['sort'][1],1,PHP_INT_MAX,1,1,1,(int)$id]
-                        : [8,-$value,$entry['sort'][1],(int)$id];
+                if (!empty($entry['idea']['backlog'])) {
+                    if ($w['needed'] && !$w['restricted']) $entry['idea']['unanswered']=true;
+                } else {
+                    $key=$commercial ? self::salesKey($id,$pending,$sale,$input,$forecast,$value,$packages[$id]??null,$now) : null;
+                    $reply=in_array($pending['idea_next']??null,['reply','assign'],true);
+                    $urgent=$reply && (!$key || !empty($row['first_reply']) || $pending['sort'][0]<=3
+                        || ($w['since']!==null && $w['since']<=$now-self::WAIT_RISK));
+                    $entry['idea_lane']=$key ? ($urgent?'both':'sale') : ($urgent?'urgent':'service');
+                    // A standalone service key never participates in the sales comparison.
+                    $dueSoon=in_array($entry['sort'][0],[2,4],true);
+                    $entry['sort']=$key ?? ($urgent ? [0,$pending['sort'][0]===0 ? 0 : ($dueSoon ? 1 : 2),
+                        $dueSoon ? $w['due'] : ($w['since']??PHP_INT_MAX),(int)$id] : [1,...$entry['sort']]);
                 }
                 if (!empty($entry['idea']['baseline']) && !empty($forecast['contextual'])) $entry['idea']['contextual']=true;
                 if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {
@@ -633,17 +684,53 @@ final class Manager3IdeaFeed
             $cards=array_column($entries,null,'id');
             foreach ($rows as $row) {
                 $id=(int)$row['id'];
-                $commercial=isset($values[$id]) && !isset($settled[$id]) && !$work[$id]['restricted']
-                    && empty($signals[$id]['support']) && ($signals[$id]['sol']['reason_code'] ?? '')!=='support'
-                    && ($signals[$id]['next_action'] ?? '')!=='no_contact'
-                    && in_array($row['lead_outcome'],[null,'open'],true)
-                    && !in_array($row['lead_stage_key'],['won','lost'],true);
-                $out[$id]=[$cards[$id]['sort'][0] ?? 255,
-                    $commercial ? Manager3ForecastCalibration::value($values[$id],$calibration) : null];
+                $commercial=isset($values[$id]) && self::commercial($row,$work[$id],$signals[$id]??[],isset($settled[$id]));
+                $card=$cards[$id]??null;
+                $band=match($card['idea_lane']??null) {
+                    'both','sale'=>$card['sort'][0],
+                    'urgent','service'=>19,
+                    default=>$card ? 20 : 255,
+                };
+                $out[$id]=[$band,$commercial ? Manager3ForecastCalibration::value($values[$id],$calibration) : null];
             }
         };
         self::ranked($pdo,$actor,'admin',$rows,$now,$calibration,$collect);
         if (Manager3ReadAccess::role($actor)!=='admin') throw new Manager3IdeaChanged();
+        return $out;
+    }
+
+    /** Closed review only. Compare the exact ranking including calibrated
+     * commission at the same instant, within the already selected intersection.
+     * Do not disclose a number, a sort key or a second set of contacts. */
+    public static function compareSales(PDO $pdo,int $admin,array $cards,int $asOf): array
+    {
+        if (!$cards) return [];
+        if ($pdo!==ConversationDb::connection() || $pdo->inTransaction() || $asOf<1 || count($cards)>50
+            || ProjectConfig::projectId()!=='anytour' || Manager3ReadAccess::role($admin)!=='admin') {
+            throw new Manager3IdeaChanged();
+        }
+        $ids=array_column($cards,'id');
+        if (count(array_unique($ids))!==count($cards)) throw new Manager3IdeaChanged();
+        $rows=self::candidates($pdo,$admin,'admin',0,$ids);
+        if (count($rows)!==count($ids) || ManagerConversationAccessPolicy::visibleRows($admin,$rows)!==$rows) {
+            throw new Manager3IdeaChanged();
+        }
+        $current=array_column($rows,null,'id');
+        $again=self::ranked($pdo,$admin,'admin',$rows,$asOf,Manager3ForecastCalibration::current($pdo,$asOf));
+        $team=array_column($again,null,'id');
+        $out=[];
+        foreach ($cards as $card) {
+            $id=$card['id'];
+            $r=$team[$id]??null;
+            $out[$id]=match(true) {
+                !isset($current[$id]) || array_intersect_key($card,$current[$id])!==$current[$id]=>'changed',
+                !in_array($r['idea_lane']??null,['sale','both'],true)=>'absent',
+                !empty($r['deferral']['defer_until'])=>'deferred',
+                $r['sort']===$card['sort']=>'same',
+                default=>'different',
+            };
+        }
+        if (Manager3ReadAccess::role($admin)!=='admin') throw new Manager3IdeaChanged();
         return $out;
     }
 

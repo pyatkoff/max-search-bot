@@ -232,10 +232,11 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $page = $read();
     $queryCount = count($pdo->executed)-$start;
     $ids = array_column($page['conversations'], 'id');
-    preparedReplyCheck('Ideas ranks support then booking above a late selection across the entire admitted cohort',
+    preparedReplyCheck('Ideas keeps bookings and commercial leads in sales with support and deadlines leading urgent replies',
         count($ordinary) === 100 && $page['has_more'] && count($ids) === 100
-        && array_slice($ids,0,5) === [410,409,414,415,411] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
-        && $page['conversations'][4]['idea']['reason'] === 'new_request');
+        && array_slice($ids,0,5) === [409,411,410,414,415] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
+        && array_slice(array_column($page['conversations'],'idea_lane'),0,5)===['both','both','urgent','urgent','urgent']
+        && $page['conversations'][1]['idea']['reason'] === 'new_request');
     preparedReplyCheck('Ideas stays batched and read-only and keeps ordinary inbox order and projection intact',
         $queryCount < 100 && $pdo->cacheWrites === $writes && $pdo->sourceWriteAttempts === 0
         && preparedReplySourceState($pdo) === $before && Manager3InboxSnapshot::read($viewer)['conversations'] === $ordinary);
@@ -244,8 +245,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         UPDATE messages SET text='Спасибо!' WHERE id BETWEEN 201 AND 300");
     $commercial = $read()['conversations'];
     preparedReplyCheck('Ideas compares current estimated commissions across batches before limiting the page',
-        array_slice(array_column($commercial,'id'),0,6)===[410,409,414,415,411,301]
-        && ($commercial[4]['idea']['profit'] ?? null)===true && ($commercial[5]['idea']['profit'] ?? null)===true
+        array_slice(array_column($commercial,'id'),0,6)===[409,411,301,410,414,415]
+        && ($commercial[1]['idea']['profit'] ?? null)===true && ($commercial[2]['idea']['profit'] ?? null)===true
         && !str_contains(json_encode($commercial), 'purchase_30d_pct'));
     $calls = 0;
     $denied = Manager3InboxSnapshot::read(static function() use (&$calls,$pdo):int {
@@ -430,6 +431,22 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && !array_intersect([621,622,623],array_keys(array_filter($again,static fn($r)=>($r['idea']['sales_check']??null)==='terms'))));
     preparedReplyCheck('A booking decision survives the attached photo and confirmed price until the named day ends',
         ($again[615]['idea']['sales_check']??null)==='decision' && !isset($testCards($now+12*3600)[615]['idea']['sales_check']));
+    $ackStamp=$pdo->quote($stamp($answerAt+60));
+    $pdo->mutate("INSERT INTO messages VALUES(61504,615,'inbound','customer','Спасибо!','".$utc($answerAt+60)."',
+        'telegram',$ackStamp,'guest615','thanks')");
+    $decision=$testCards($now)[615];
+    $other=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id')[615];
+    preparedReplyCheck('A thank-you after a verified quote keeps an explicit booking day as a sales check only',
+        ($decision['idea']['sales_check']??null)==='decision' && $decision['idea_lane']==='sale'
+        && $decision['idea_next']==='review' && $decision['turn']===null && !$decision['idea']['ghost']
+        && $decision['sort']===$other['sort'] && !isset($testCards($now+12*3600)[615]['idea']['sales_check']));
+    $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=61503");
+    preparedReplyCheck('No booking check through a missing receipt',!isset($testCards($now)[615]['idea']['sales_check']));
+    $pdo->mutate("UPDATE messages SET external_message_id='price' WHERE id=61503;
+        UPDATE messages SET text='Спасибо, подумаем' WHERE id=61504");
+    preparedReplyCheck('A pause after a dated quote cannot inherit the earlier decision',
+        !isset($testCards($now)[615]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
     preparedReplyCheck('A stated substitution needs review even without an archived price',
@@ -491,6 +508,40 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && !array_intersect([634,635,636],array_keys(array_filter($adjusted,static fn($r)=>isset($r['idea']['sales_check'])))));
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 633 AND 636");
 
+
+    // A confirmed offer, a short clarification and a buying question may
+    // outlive the 48-hour checkout window. Never reuse the previous amount.
+    $later=$now-3*$day;
+    $buy='Как мне забронировать?';
+    $terms='Отправлю договор и ссылку на оплату.';
+    $deposit='25 % для бронирования, остаток до поездки.';
+    foreach ([637,638,639,640,641,642] as $cid) {
+        $direct=$cid<=638;
+        $seed($cid,'offer_sent',3,$direct?'Вариант понравился. А как оплата, сколько нужно на бронь?':$buy,null,
+            $direct?($cid===638?'Скидка 25 % для путешествия.':$deposit):$terms);
+        $at=$later-1200;
+        $receipt=$cid===640?'':'verified';
+        $pdo->mutate("INSERT INTO messages VALUES(".($cid*100-3).",$cid,'outbound','manager',".$pdo->quote($selection).",
+            '".$utc($at)."','telegram',".$pdo->quote($stamp($at)).",'1','$receipt')");
+        if (!$direct) {
+            $question=$cid===641?'Нам не подходит.':'Это рядом с морем?';
+            $sender=$cid===642?2:1;
+            $pdo->mutate("INSERT INTO messages VALUES
+                (".($cid*100-2).",$cid,'inbound','customer','$question','".$utc($at+60)."','telegram',".$pdo->quote($stamp($at+60)).",'guest$cid','detail'),
+                (".($cid*100-1).",$cid,'outbound','manager','До пляжа 100 метров.','".$utc($at+120)."','telegram',".$pdo->quote($stamp($at+120)).",'$sender','answer')");
+        }
+    }
+    $laterCards=$testCards($now);
+    $teamCards=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
+    foreach ([637,639] as $cid) {
+        preparedReplyCheck('A verified deposit or a booking question after a short clarification remains reviewable '.$cid,
+            ($laterCards[$cid]['idea']['sales_check']??null)==='terms' && $laterCards[$cid]['idea_next']==='review'
+            && $laterCards[$cid]['idea_lane']==='sale' && $laterCards[$cid]['turn']===null
+            && $laterCards[$cid]['sort']===$teamCards[$cid]['sort']);
+    }
+    preparedReplyCheck('Do not cross a missing receipt, a refusal, a different manager or an unrelated percentage',
+        !array_intersect([638,640,641,642],array_keys(array_filter($laterCards,static fn($r)=>isset($r['idea']['sales_check'])))));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 637 AND 642");
 
     // A failed first response is a supervisor check only. A manual disposition
     // stays resolved, and a fresh question keeps its existing priority.
@@ -803,7 +854,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && array_values(array_intersect(array_keys($live),[405,401,406,440]))===[405,401,406,440]
         && $live[441]['idea']['action']==='task' && $live[442]['idea_next']==='reply'
         && $live[443]['idea']['reason']==='booking' && $live[443]['turn']===44303
-        && array_column($audit['dialogues'],'dialogue_id')===array_map('strval',array_keys($live)));
+        && array_column($audit['dialogues'],'dialogue_id')===array_map('strval',array_keys(array_filter($live,
+            static fn($r)=>in_array($r['idea_lane']??'', ['sale','both'],true)))));
     $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-118*$day+60))." WHERE id=44002;
         UPDATE messages SET metadata_json=".$pdo->quote($stamp($now-83*$day-120))." WHERE id=44200");
     $mixed=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$pageMeta),null,'id');
@@ -851,8 +903,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         VALUES(102,1,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
     $preceding=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id');
     $partial=$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>2]);
-    preparedReplyCheck('An excluded native dialogue leaves a gap instead of promoting a later row',
-        (int)$preceding[0]===1 && $partial['coverage']['positions']===[2] && $partial['dialogues']===[$byId[405]]);
+    preparedReplyCheck('An excluded subject cannot supply a forecast or take a sales position',
+        $preceding===[405,401,406,1] && $partial['coverage']['positions']===[1,2]
+        && $partial['dialogues']===[$byId[405],$byId[401]]);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id=1");
     foreach(range(421,431) as $cid) $seed($cid,'working',1,'Подберите тур на двоих',null,$package);
     // A lower ID would win an otherwise exact tie. Make its response slower.
@@ -1005,11 +1058,11 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $first=$read(1);
     $last=$read(2);
     $all=array_merge($first['conversations'],$last['conversations']);
-    preparedReplyCheck('Ideas puts high estimates first while protecting a two-hour wait at position five across two pages',
+    preparedReplyCheck('A two-hour wait stays reachable without displacing profitable sales across pages',
         $first['ideas_total']===101 && $first['ideas_pages']===2 && count($first['conversations'])===100
         && count($last['conversations'])===1 && $last['ideas_page']===2 && $last===$read(3)
-        && array_column($all,'id')===[...range(201,204),101,...range(205,300)] && $all[4]['idea']['long_wait']
-        && $all[4]['idea']['baseline'] && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
+        && array_column($all,'id')===[...range(201,300),101] && $all[100]['idea']['long_wait']
+        && $all[100]['idea']['baseline'] && $all[100]['idea_lane']==='both' && count(array_filter($all,static fn($r)=>!empty($r['idea']['profit'])))===100);
     require_once dirname(__DIR__,2).'/services/Manager3ForecastObservations.php';
     require_once dirname(__DIR__,2).'/services/Manager3FeedHealth.php';
     $health=Manager3FeedHealth::collect($pdo);
@@ -1063,9 +1116,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
         (301,101,'inbound','customer','Спасибо','telegram',".$stamp(50)."),
         (302,101,'inbound','customer','👍','telegram',".$stamp(20).")");
-    $urgent=$read(1)['conversations'][0];
+    $urgent=array_column($read(1)['conversations'],null,'id')[101];
     preparedReplyCheck('Repeated thanks keep a prior travel incident without enabling a stale shortcut',
-        $urgent['id']===101 && $urgent['idea']['reason']==='urgent' && $urgent['last_preview_text']==='В аэропорту нас не встретили'
+        $urgent['id']===101 && $urgent['idea_lane']==='urgent' && $urgent['idea']['reason']==='urgent' && $urgent['last_preview_text']==='В аэропорту нас не встретили'
         && !isset($urgent['fresh_question']) && !isset($urgent['defer_version']) && !isset($urgent['latest_message_id']));
     $pdo->mutate("UPDATE messages SET text='Больше не пишите' WHERE id=2");
     preparedReplyCheck('Thanks cannot override an earlier unanswered contact refusal', $read(1)['ideas_total']===100);
@@ -1260,6 +1313,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $values=$pdo->query('SELECT conversation_id,expected_rub FROM manager3_idea_index')->fetchAll(PDO::FETCH_KEY_PAIR);
         preparedReplyCheck('Every eligible sale has a forecast, including the 407 quiet conversations',
             count(array_filter($values,'is_int'))===409 && $values[101]>$values[102]);
+        $bands=$pdo->query('SELECT conversation_id,priority_band FROM manager3_idea_index')->fetchAll(PDO::FETCH_KEY_PAIR);
+        preparedReplyCheck('Only qualified sales get a commercial band, including when a reply is urgent',
+            (int)$bands[101]===1 && (int)$bands[509]===19 && (int)$bands[102]===255);
         $ids=$liveIds();
         if (!$mysql) {
             // Count actual historical send inspections rather than asserting

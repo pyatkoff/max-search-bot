@@ -49,20 +49,30 @@ foreach(range(351,475) as $id) $many[]=$make($id,900+$id,100);
 foreach(range(476,478) as $id) $many[]=$make($id,1,0,['support'=>true]);
 foreach(range(479,583) as $id) $many[]=$make($id,5000,10000)+['deferral'=>['defer_until'=>$now+600-$id]];
 [$first,$stats]=$select($many);
-fairCheck(array_slice($first,0,3)===[476,477,478] && $first[7]===475 && $first[12]===474,
-    'all travel emergencies lead and every fifth remaining place protects the oldest unanswered turn');
-// The oldest customer has already surfaced by value within this group. A
-// second, less urgent fragment should not displace a complete sales request.
+fairCheck(array_slice($first,0,100)===[476,477,478,...range(1,97)],
+    'without service lanes an old wait never replaces a higher-ranked dialogue');
 $mixed=[];
 foreach (range(1,11) as $id) $mixed[]=$make($id,$id===3 ? 5400 : 360,2000-$id);
 $mixed[]=$make(12,4200,100);
 $mixed[]=$make(13,4000,90);
-$expected=[1,2,3,4,5,6,7,8,9,12,10,11,13];
-fairCheck($select($mixed)[0]===$expected && $select(array_reverse($mixed),1,2)[0]===$expected,
-    'natural placement of the oldest wait protects the group once and the next group still admits the next oldest');
-$mixed[2]=$make(3,2400,1997);
-fairCheck($select($mixed)[0][4]===12,
-    'natural placement of a newer wait cannot replace the oldest');
+fairCheck($select($mixed)[0]===range(1,13) && $select(array_reverse($mixed),1,2)[0]===range(1,13),
+    'neither the fifth nor the tenth sale is displaced by the oldest wait');
+$lanes=[];
+foreach (range(1,125) as $id) {
+    $lanes[]=['idea_lane'=>$id%2?'sale':'both']+$make($id,360,2000-$id);
+    $lanes[]=['idea_lane'=>'urgent']+$make(1000+$id,1800,0,['support'=>true]);
+}
+$lanes[]=['idea_lane'=>'service']+$make(3000,120,0);
+[$start]=$select($lanes);
+[$middle,$counts]=$select(array_reverse($lanes),2);
+[$tail]=$select($lanes,3);
+$complete=[...$start,...$middle,...$tail];
+fairCheck(count($complete)===251 && count(array_unique($complete))===251 &&
+    array_values(array_filter($complete,fn($id)=>$id<=125))===range(1,125) &&
+    array_values(array_filter($complete,fn($id)=>$id>125))===[...range(1001,1125),3000] &&
+    array_slice($start,0,10)===range(1,10) && in_array(1001,$start,true) &&
+    $counts['lane_offsets']===['active'=>50,'urgent'=>50,'service'=>0],
+    'independent service and sales queues retain rank, both lanes, coverage and first-page access');
 fairCheck(count($first)===200 && $first[100]===583 && $stats===['ideas_page'=>1,'ideas_pages'=>5,'ideas_total'=>478,'deferred_total'=>105],
     'deferred work uses independent capacity and expiry order');
 $seen=[];
@@ -88,7 +98,7 @@ foreach (['task','review','thanks'] as $kind) {
         'next_action'=>$kind==='review' ? 'no_contact' : null],$now);
     $position=array_search(805,$select([...$onlyBookings,$entry])[0],true);
     fairCheck($kind==='thanks' ? $position===false :
-        ($position===4 && $entry['idea_next']===$kind),'protect real wait while respecting '.$kind);
+        ($position===false && $select([...$onlyBookings,$entry],2)[0]===[805] && $entry['idea_next']===$kind),'preserve later work while respecting '.$kind);
 }
 
 $stamp=static function(array $batch,int $page,string $key='test-session'): array {
@@ -103,7 +113,7 @@ $revision=$stamp($crossing,1)['ideas_revision'];
 fairCheck($stamp($crossing,2)['ideas_previous_revision']===$revision &&
     $stamp($crossing,2,'other')['ideas_previous_revision']!==$revision,'ordered prefixes agree across pages within a session');
 $crossing[0]=$make(101,900,500);
-fairCheck($stamp($crossing,2)['ideas_previous_revision']!==$revision,'a wait crossing the page boundary changes the previous revision');
+fairCheck($stamp($crossing,2)['ideas_previous_revision']===$revision,'a wait threshold alone keeps the same sales prefix');
 $held=array_slice($many,-105);
 fairCheck($stamp($held,1)['ideas_revision']===$stamp($held,2)['ideas_previous_revision'],'deferred-only continuation remembers prior IDs');
 for ($page=2;$page<=5;++$page) {

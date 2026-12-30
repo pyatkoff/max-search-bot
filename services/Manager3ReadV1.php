@@ -303,6 +303,14 @@ final class Manager3ReadV1
                 $entry = self::inboxEntry($row);
                 if ($action === 'ideas') {
                     $idea = self::idea($row['idea'] ?? null);
+                    // This optional row marker cannot change the legacy idea shape,
+                    // grant a reply shortcut or carry a private score.
+                    if (array_key_exists('idea_lane',$row)) {
+                        if (isset($idea['backlog']) || !in_array($row['idea_lane'],['sale','both','urgent','service'],true)) {
+                            throw new UnexpectedValueException('invalid_manager3_idea_lane');
+                        }
+                        $entry['idea_lane']=$row['idea_lane'];
+                    }
                     if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
                     }

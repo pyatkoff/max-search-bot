@@ -50,10 +50,10 @@ final class Manager3IdeaObligations
     }
 
     /** CLI observation of admitted work, with no manager identity or draft access. */
-    public static function forForecast(PDO $pdo,array $rows): array
+    public static function forForecast(PDO $pdo,array $rows,int $now): array
     {
         if (PHP_SAPI!=='cli') throw new LogicException('cli_only');
-        return self::collect($pdo,null,'admin',$rows,null);
+        return self::collect($pdo,null,'admin',$rows,$now);
     }
 
     private static function collect(PDO $pdo, ?int $actor, string $role, array $rows, ?int $now): array
@@ -124,7 +124,7 @@ final class Manager3IdeaObligations
             $declined = self::declined($row['input_text'], $row['input_meta']);
             $restricted = (bool)$row['suspended'] || $declined;
             $reply = !$restricted && (bool)$row['needed'];
-            if ($actor!==null && $now!==null && $reply) $pending[$row['id']]=$row;
+            if ($now!==null && $reply) $pending[$row['id']]=$row;
             $out[(int)$row['id']] = [
                 'needed'=>$reply, 'since'=>$reply ? $row['reply_wait_started_unix'] : null,
                 'restricted'=>$restricted, 'due'=>$row['due_at_utc'],

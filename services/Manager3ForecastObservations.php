@@ -39,8 +39,8 @@ final class Manager3ForecastObservations
         do {
             $q->execute([$cursor]);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-            $signals=Manager3IdeaSignals::forForecast($pdo,$rows);
-            $values=Manager3IdeaValue::forecasts($pdo,$rows,$signals,$now);
+            [$signals,$packages]=self::inputs($pdo,$rows,$now);
+            $values=Manager3IdeaValue::forecasts($pdo,$rows,$signals,$now,$settled,$packages);
             foreach ($rows as $row) {
                 $cursor=(int)$row['id'];
                 $signal=$signals[$cursor] ?? [];
@@ -60,8 +60,8 @@ final class Manager3ForecastObservations
     public static function inputs(PDO $pdo,array $rows,int $now): array
     {
         if (PHP_SAPI!=='cli' || $pdo->inTransaction()) throw new LogicException('cli_only');
-        $work=Manager3IdeaObligations::forForecast($pdo,$rows);
-        $signals=Manager3IdeaSignals::actionable($pdo,null,$rows,'admin',$work);
+        $work=Manager3IdeaObligations::forForecast($pdo,$rows,$now);
+        $signals=Manager3IdeaSignals::actionable($pdo,null,$rows,'admin',$work,$now);
         return [$signals,Manager3IdeaReminders::forecastPackages($pdo,$rows,$work,$now)];
     }
 

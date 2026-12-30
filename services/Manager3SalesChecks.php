@@ -37,7 +37,8 @@ final class Manager3SalesChecks
         $allowed=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
-            if ($w['needed'] || $w['restricted'] || $w['task_id']!==null || !$row['manager_id']
+            $ack=($w['evidence']['interest']??null)==='courtesy' && ($w['evidence']['at']??0)>$now-self::DAY;
+            if (($w['needed'] && !$ack) || $w['restricted'] || !$row['manager_id']
                 || !$row['customer_channel_id'] || $row['status']!=='manager'
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
@@ -102,6 +103,11 @@ final class Manager3SalesChecks
                 }
                 $evidence=$work[$id]['evidence']??null;
                 if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
+                if (($evidence['interest']??null)==='courtesy' && ($kept=self::acknowledgedDecision($row,$list,$evidence,$now))) {
+                    $out[$id]=$kept;
+                    continue;
+                }
+                if ($work[$id]['needed']) continue;
                 $manual=is_int($resolution['through_message_id']??null) && $resolution['through_message_id']>=$evidence['id'];
                 $reason=$manual?'manual':null;
                 $signal=self::review($row,$list,$evidence,$manual,$now,$reason);
@@ -110,6 +116,22 @@ final class Manager3SalesChecks
             }
         }
         return $out;
+    }
+
+    /** A single thank-you after a receipted quote cannot move a customer's
+     * chosen booking day. Recheck only the immediately preceding exchange. */
+    private static function acknowledgedDecision(array $row,array $list,array $evidence,int $now): ?array
+    {
+        if (count($list)<3 || (int)$list[0]['mid']!==$evidence['id'] || $list[0]['sender_type']!=='customer'
+            || $list[0]['direction']!=='inbound' || !($ack=self::clean($list[0],$now))
+            || ($ack[1]['type']??'message')!=='message' || !empty($ack[1]['attachments'])
+            || !preg_match('~^(?:спасибо(?: большое)?[! .]*|👍|👌)$~iuD',$ack[2])
+            || !($reply=self::clean($list[1],$now)) || $reply[0]>$ack[0]
+            || !preg_match('~\d[\d ]* *(?:RUB|₽|руб)~iu',$reply[2])
+            || $list[2]['sender_type']!=='customer' || $list[2]['direction']!=='inbound'
+            || !($prior=self::clean($list[2],$now))) return null;
+        $candidate=self::review($row,array_slice($list,1),['id'=>(int)$list[2]['mid'],'at'=>$prior[0]],false,$now,$reason);
+        return ($candidate['kind']??null)==='decision' ? $candidate : null;
     }
 
     private static function clean(array $m, int $now): ?array
@@ -144,19 +166,39 @@ final class Manager3SalesChecks
         }
         if (!isset($list[$i+2])) return null;
         [$answer,$question,$offer]=array_slice($list,$i,3);
-        foreach ([$answer,$offer] as $m) {
+        $bookingQuestion=Manager3IdeaInterest::evidence(['input_id'=>$question['mid'],'input_text'=>$question['body'],
+            'input_meta'=>$question['meta']])['booking_question']??false;
+        $direct=Manager3OfferComparison::candidate((string)$offer['body']);
+        $items=[];
+        // A single short clarification between a delivered selection and a
+        // direct question about booking can belong to the same conversation.
+        // Never skip an attachment, a new offer, a refusal or a sender change.
+        if (!$direct) {
+            if (!$bookingQuestion || !isset($list[$i+4])) return null;
+            [$detail,$ask,$offer]=array_slice($list,$i+2,3);
+            if ($ask['sender_type']!=='customer' || $ask['direction']!=='inbound'
+                || !($clarify=self::clean($ask,$now)) || !($explain=self::clean($detail,$now))) return null;
+            $items=[$clarify,$explain];
+            foreach ($items as $item) {
+                if (!$item[2] || mb_strlen($item[2],'UTF-8')>160
+                    || preg_match('~[«»">]|https?:|\b(?:не|нет|если|отказ|друго\pL*|передум\pL*|вместо|замен\pL*|оплат\pL*|брон\pL*)\b~iu',$item[2])
+                    || in_array(Manager3TurnSignals::classify($item[2],$item[1]),['support','declined'],true)) return null;
+            }
+        }
+        foreach ($direct?[$answer,$offer]:[$answer,$detail,$offer] as $m) {
             if ($m['sender_type']!=='manager' || $m['direction']!=='outbound' || (string)$m['sender_id']!==(string)$manager
                 || !trim((string)$m['external_message_id'])) return null;
         }
         if ($question['sender_type']!=='customer' || $question['direction']!=='inbound'
             || !($q=self::clean($question,$now)) || $now-$q[0]>14*self::DAY
-            || !preg_match('~\b(?:как (?:происходит |вс[её] происходит.{0,30})?(?:оплат\pL*|бронирова\pL*)|бронирую.{0,34}как (?:вс[её] )?происходит|(?:какая|сколько) предоплат\pL*)\b~iu',$q[2])
+            || (!$bookingQuestion && !preg_match('~\b(?:как (?:происходит |проходит |вс[её] происходит.{0,30})?(?:оплат\pL*|бронирова\pL*)|бронирую.{0,34}как (?:вс[её] )?происходит|(?:какая|сколько) предоплат\pL*)\b~iu',$q[2]))
             || preg_match('~[«»">]|https?:|\b(?:не|нет|если|возможно|позже|доплат\pL*|возврат\pL*|отмен\pL*)\b~iu',$q[2])
             || !($a=self::clean($answer,$now)) || $now-$a[0]<2*self::DAY || $a[0]<$q[0] || ($i && $ack[0]<$a[0])
-            || !preg_match('~\b(?:предоплат\pL*|договор\pL*|оформления|аванс\pL*)\b~iu',$a[2])
+            || !preg_match('~\b(?:предоплат\pL*|договор\pL*|оформления|аванс\pL*|^[1-9]\d? *% (?:для|при) бронировани[ия])\b~iu',$a[2])
             || !($o=self::clean($offer,$now)) || $o[0]>$q[0] || $q[0]-$o[0]>7*self::DAY
-            || !Manager3OfferComparison::candidate($offer['body'])) return null;
-        foreach ([$o,$q,$a] as $item) {
+            || (!$direct && ($q[0]-$o[0]>3600 || $o[0]>$clarify[0] || $clarify[0]>$explain[0] || $explain[0]>$q[0]))
+            || !Manager3OfferComparison::candidate((string)$offer['body'])) return null;
+        foreach ([$o,$q,$a,...$items] as $item) {
             if (!empty($item[1]['attachments']) || ($item[1]['type']??'message')!=='message' || self::stopped($item[2])) return null;
         }
         return ['kind'=>'terms','at'=>$q[0],'priority'=>2];

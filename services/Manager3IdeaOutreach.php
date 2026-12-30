@@ -65,7 +65,7 @@ final class Manager3IdeaOutreach
             if (($forecast && isset($item['checkout'])) || (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))
                 || ($forecast && !empty($item['estimate_only']))) {
                 $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,
-                    'estimate_only'=>true,'offer_gap'=>true,'form_city'=>true,'checkout'=>true]);
+                    'selection_sent'=>true,'estimate_only'=>true,'offer_gap'=>true,'form_city'=>true,'checkout'=>true]);
             }
         }
         return $offers;
