@@ -171,6 +171,10 @@ function inbox(result, ideas = false) {
     requireValid(!seen.has(item.id));
     seen.add(item.id);
     if (ideas) item.idea = ideaSummary(row.idea);
+    if (ideas && Object.hasOwn(row,'idea_lane')) {
+      requireValid(!item.idea.backlog && ['sale','urgent','both','service'].includes(row.idea_lane));
+      item.ideaLane=row.idea_lane;
+    }
     if (item.idea?.backlog || item.idea?.offerAt || item.idea?.salesCheck) requireValid(row.next_action === 'review');
     if (ideas && Object.hasOwn(row,'delivery_check')) {
       requireValid(row.delivery_check===true && item.idea.backlog &&

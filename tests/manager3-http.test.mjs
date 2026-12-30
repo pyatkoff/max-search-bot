@@ -322,6 +322,7 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   const page=(owner,scenario='smart',action='ideas')=>request(owner,{action},{read:true,scenario});
   const list=await page(session,'smart','inbox');
   assert.equal(list.conversations.length,100);
+  assert.ok(list.conversations.every(row=>!Object.hasOwn(row,'idea_lane')));
   assert.ok(!list.conversations.some(row=>row.id===101));
   const totals=data=>[data.ideas_page,data.ideas_pages,data.ideas_total,data.deferred_total];
   assert.deepEqual(totals(list),Array(4).fill(undefined));
@@ -343,6 +344,8 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   const booking=ideas.conversations[0];
   assert.equal(booking.id,101);
   assert.equal(booking.idea.reason,'booking');
+  assert.ok(['sale','both'].includes(booking.idea_lane));
+  assert.doesNotMatch(JSON.stringify(tail),/lane_offsets|value_rub|priority_score/);
   assert.equal(booking.fresh_question,true);
   assert.equal(booking.latest_message_id,2);
   assert.equal(booking.defer_until,0);
@@ -378,7 +381,10 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   for (const scenario of ['smart-support','smart-sos','smart-transfer','smart-promise','smart-undated','smart-urgent-booking']) {
     const [row]=(await page(next,scenario)).conversations;
     assert.equal(row.id,101);
-    if (['smart-support','smart-sos','smart-transfer'].includes(scenario)) assert.equal(row.idea.reason,'urgent');
+    if (['smart-support','smart-sos','smart-transfer'].includes(scenario)) {
+      assert.equal(row.idea.reason,'urgent');
+      assert.equal(row.idea_lane,'urgent');
+    }
     assert.equal(row.defer_version,undefined,scenario);
     assert.equal(row.defer_until,undefined,scenario);
     await post(next,held.defer_version,{scenario,action:'restore',status:409});
@@ -923,7 +929,8 @@ test('Manager3 perspective keeps admin identity, manager order and holds without
   assert.equal(before.viewer_id,2);
   assert.equal(before.view_manager_id,1);
   assert.notEqual(before.ideas_revision,ownerPage.ideas_revision);
-  assert.deepEqual(before.conversations.map(x=>[x.id,x.idea]),ownerPage.conversations.map(x=>[x.id,x.idea]));
+  const projection=x=>[x.id,x.idea,x.idea_lane];
+  assert.deepEqual(before.conversations.map(projection),ownerPage.conversations.map(projection));
   assert.doesNotMatch(JSON.stringify(before),/fresh_question|defer_version|latest_message_id|ghost_id|draft/);
   const next=await read(admin,{...view,page:2});
   assert.equal(next.ideas_previous_revision,before.ideas_revision);

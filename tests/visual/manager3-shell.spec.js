@@ -3798,6 +3798,83 @@ function perspectiveRow(id,display_name) {
     idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
 }
 
+base('Manager3 Ideas separates urgent shortcuts from the sales order through search and refresh',async({page},testInfo)=>{
+  // Keep the five viewport checks independent of the five-second feed timer.
+  const now=Date.now();
+  await page.clock.install({time:now-60000});
+  await page.clock.pauseAt(now);
+  const first={...perspectiveRow(7,'Гость'),idea_lane:'both'};
+  const second={...perspectiveRow(9,'Александра'),idea_lane:'sale',last_preview_text:'Можно на день позже?'};
+  const urgent={...perspectiveRow(11,'Гость'),idea_lane:'urgent',last_preview_text:'Трансфер не приехал',
+    idea:{action:'reply',reason:'urgent',ghost:false,since:'2026-12-25T10:00:00Z'}};
+  const task={...perspectiveRow(10,'Мария'),idea_lane:'service',next_action:'task',
+    idea:{action:'promise',reason:'soon',ghost:false,at:'2026-12-25T10:15:00Z'}};
+  const pending={...urgent,id:12,channel:'max',display_name:'Путешественник с очень длинным именем',
+    idea:{action:'reply',reason:'waiting',ghost:false,since:'2026-12-25T12:05:00Z',long_wait:true}};
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:5,deferred_total:0,
+    conversations:[urgent,first,task,pending,second]};
+  let gate;
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,size:7,messageAge:180000,
+    question:first.last_preview_text,onIdeas:()=>gate});
+  const rows=page.locator('.m3in-row'), jumps=page.locator('.m3in-urgent-jump');
+  await expect(page.getByRole('heading',{name:'Продажи',exact:true})).toBeVisible();
+  await expect(page.getByRole('heading',{name:/Срочные ответы/})).toBeVisible();
+  await expect(page.locator('.m3in-page-info')).toContainText('Идей 5');
+  await expect(rows.nth(0)).toContainText('Telegram · №7');
+  await expect(rows.nth(1)).toContainText('Александра');
+  await expect(rows.nth(2)).toContainText('Трансфер');
+  await expect(rows.nth(4)).toContainText('Мария');
+  await expect(page.locator('.m3in-first')).toContainText('Telegram · №7');
+  await expect(jumps.first()).toContainText('Telegram · №11');
+  await expect(jumps.nth(1)).toContainText('Ждёт ответа с');
+  for (const width of [320,390,430,768,1440]) {
+    await page.setViewportSize({width,height:width===320?480:830});
+    await page.emulateMedia({colorScheme:width===430?'dark':'light',reducedMotion:'reduce'});
+    await expect(jumps.first()).toBeVisible();
+    await bounded(page);
+    expect(await page.locator('.m3in-list').evaluate(list=>list.scrollWidth<=list.clientWidth)).toBe(true);
+    await testInfo.attach('ideas-lanes-'+width,{body:await page.screenshot(),contentType:'image/png'});
+  }
+  await page.locator('.m3in-urgent-more').click();
+  await expect(jumps).toHaveCount(3);
+  await jumps.last().press('ArrowDown');
+  await expect(rows.first()).toBeFocused();
+  await rows.first().press('ArrowUp');
+  await expect(jumps.last()).toBeFocused();
+  const query=page.locator('.m3in-search');
+  await query.fill('Александра');
+  await expect(rows).toHaveCount(1);
+  await expect(jumps).toHaveCount(0);
+  await query.fill('');
+  await expect(rows).toHaveCount(5);
+  let release;
+  gate=new Promise(done=>{release=done});
+  try {
+    await page.locator('.m3in-refresh').click();
+    await expect(page.locator('.m3in-refresh')).toHaveAttribute('aria-busy','true');
+    await expect(rows).toHaveCount(5);
+    await expect(jumps).toHaveCount(2);
+    await expect(page.locator('.m3in-notice')).toBeEmpty();
+    smartIdeas.conversations=[{...first,idea_lane:'sale'},urgent,{...second,idea_lane:'both'},task];
+    smartIdeas.ideas_total=4;
+  } finally {release()}
+  await expect(rows).toHaveCount(4);
+  await expect(jumps).toHaveCount(2);
+  await expect(jumps.filter({hasText:'Telegram · №7'})).toHaveCount(0);
+  await expect(jumps.filter({hasText:'Александра'})).toHaveCount(1);
+  await expect(rows.nth(0)).toContainText('Telegram · №7');
+  await expect(rows.nth(1)).toContainText('Александра');
+  await expect(page.locator('.m3in-notice')).toBeEmpty();
+  expect(calls.some(([action])=>action==='conversation')).toBe(false);
+  smartIdeas.conversations=[first,{...urgent,idea_lane:'service'},task,second];
+  await page.clock.fastForward(5100);
+  await expect(jumps).toHaveCount(1);
+  await jumps.first().click();
+  await expect(page.locator('.m3in-history')).toBeVisible();
+  expect(calls.filter(([action])=>action==='conversation').map(([,id])=>id)).toEqual([7]);
+  expect(errors).toEqual([]);
+});
+
 async function openPerspective(page,serve,viewReason) {
   await page.clock.install();
   const entry=perspectiveRow(7,'Общая очередь');
@@ -3851,8 +3928,9 @@ base('Manager3 perspective requires explicit capability even with Ideas enabled'
 });
 
 base('Manager3 perspective keeps manager order, backlog and deferrals read-only',async({page},testInfo)=>{
-  const deal=perspectiveRow(7,'Ирина');
+  const deal={...perspectiveRow(7,'Ирина'),idea_lane:'sale'};
   const question={...perspectiveRow(10,'Ирина'),last_preview_text:'Вылет из Казани на следующей неделе',
+    idea_lane:'both',
     idea:{action:'prepare_selection',reason:'new_request',ghost:false,profit:true}};
   const review={id:11,display_name:'Дмитрий',project_key:'anytour',channel:'max',priority_reason:'recent',
     next_action:'review',last_preview_text:'Подумаем',idea:{action:'review',reason:'review',ghost:false,backlog:true}};
@@ -3875,8 +3953,13 @@ base('Manager3 perspective keeps manager order, backlog and deferrals read-only'
     await bounded(page);
     await testInfo.attach('ideas-perspective-'+width,{body:await page.screenshot(),contentType:'image/png'});
   }
-  await rows.first().click();
   const sheet=page.locator('.m3in-sheet');
+  await page.locator('.m3in-urgent-jump').click();
+  await expect(sheet).toContainText(question.last_preview_text);
+  await expect(sheet.locator('button')).toHaveText(['Закрыть']);
+  await expect(forbidden).toHaveCount(0);
+  await sheet.locator('.m3in-close').click();
+  await rows.first().click();
   await expect(sheet.locator('button')).toHaveText(['Закрыть']);
   await expect(forbidden).toHaveCount(0);
   await sheet.locator('.m3in-close').click();

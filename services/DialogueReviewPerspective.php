@@ -35,10 +35,13 @@ trait DialogueReviewPerspective
     private function viewPage(array $state,int $admin,string $connection,string $key,int $limit,Closure $clock,
         ?int &$asOf,?array &$cards):array
     {
+        $after=$state['a'];$subject=$state['s'];
+        $view=['next'=>null,'limit'=>$limit,'lane'=>$state['l']];
+        if ($state['l']==='all') {
+            return $this->rankedView($view,$state,$admin,$connection,$key,$clock,$asOf,$cards);
+        }
         require_once __DIR__.'/Manager3Perspective.php';
         $directory=Manager3Perspective::managers($this->pdo,$admin);
-        $after=$state['a'];$page=$state['p'];$subject=$state['s'];
-        $view=['next'=>null,'limit'=>$limit,'lane'=>$state['l']];
         if ($state['l']==='directory') {
             $cards=[];$view['managers']=[];
             foreach (array_slice($directory,$after,$limit) as $manager) {
@@ -72,34 +75,86 @@ trait DialogueReviewPerspective
             if ($retry && !Manager3Perspective::allowed($this->pdo,$admin,$manager)) self::fail('permission_changed');
             return $time;
         };
-        $ranked=Manager3IdeaFeed::livePage($this->pdo,$manager,'manager',$page,$guard,$asOf,$meta);
-        if ($meta['ideas_page']!==$page || $after>count($ranked)) self::fail('source_changed');
-        $cards=array_slice($ranked,$after,$limit);
+        return $this->rankedView($view,$state,$admin,$connection,$key,$guard,$asOf,$cards);
+    }
+
+    /** Count each card in its primary section before applying either the
+     * smaller review window or native visibility. Dual cards count as sales. */
+    private function rankedView(array $view,array $state,int $admin,string $connection,string $key,Closure $clock,
+        ?int &$asOf,?array &$cards):array
+    {
+        $team=$view['lane']==='all';
+        $page=$state['p'];$after=$state['a'];
+        $ranked=Manager3IdeaFeed::livePage($this->pdo,$team?$admin:$view['selected']['id'],
+            $team?'admin':'manager',$page,$clock,$asOf,$meta);
         $offset=($page-1)*100;
         $regular=min(100,max(0,$meta['ideas_total']-$offset));
         $active=$meta['ideas_total']-($meta['backlog_total']??0);
-        foreach ($cards as $i=>$card) {
-            $slot=$after+$i;
-            $section=$slot>=$regular?'deferred':($offset+$slot>=$active?'backlog':'active');
-            if (($section==='deferred')!==!empty($card['deferral']['defer_until'])
-                || ($section!=='deferred' && ($section==='backlog')!==!empty($card['idea']['backlog']))) self::fail('source_changed');
+        if ($team) $ranked=array_slice($ranked,0,min(100,max(0,$active-$offset)));
+        if ($meta['ideas_page']!==$page || $after>count($ranked)) self::fail('source_changed');
+        $cards=array_slice($ranked,$after,$view['limit']);
+        $positions=$meta['lane_offsets']??['active'=>0,'urgent'=>0,'service'=>0];
+        if (array_sum($positions)!==min($offset,$active)) self::fail('source_changed');
+        $positions['backlog']=max(0,$offset-$active);
+        $positions['deferred']=$offset;
+        foreach ($ranked as $slot=>$card) {
+            $deferred=$slot>=$regular;
+            $backlog=!empty($card['idea']['backlog']);
+            $lane=$card['idea_lane']??'';
+            if ($deferred!==!empty($card['deferral']['defer_until']) || (!$deferred && $backlog!==($offset+$slot>=$active))
+                || ($backlog ? $lane!=='' : !in_array($lane,['sale','both','urgent','service'],true))) self::fail('source_changed');
+            $section=match(true) {
+                $deferred=>'deferred', $backlog=>'backlog',
+                $lane==='urgent', $lane==='service'=>$lane, default=>'active',
+            };
+            ++$positions[$section];
+            $i=$slot-$after;
+            if (!isset($cards[$i])) continue;
             $check=$card['idea']['sales_check']??'';
             if (!in_array($check,['','checkout','party','origin','date','decision','changes','opportunity','first_check','terms'],true))
                 self::fail('source_changed');
             $view['checks'][$i]=$check;
             $view['sections'][$i]=$section;
-            $view['positions'][$i]=1+$offset+$slot - match($section){'deferred'=>$regular,'backlog'=>$active,default=>0};
+            $view['positions'][$i]=$positions[$section];
+            $view['lanes'][$i]=$lane;
         }
         if ($after+count($cards)<count($ranked)) {
-            $view['next']=$this->viewCursor($admin,$connection,$key,'ideas',$subject,$after+count($cards),$page);
-        } elseif ($page<$meta['ideas_pages']) {
-            $view['next']=$this->viewCursor($admin,$connection,$key,'ideas',$subject,0,$page+1);
+            $view['next']=$this->viewCursor($admin,$connection,$key,$view['lane'],$state['s'],$after+count($cards),$page);
+        } elseif ($team ? $active>$offset+100 : $page<$meta['ideas_pages']) {
+            $view['next']=$this->viewCursor($admin,$connection,$key,$view['lane'],$state['s'],0,$page+1);
         }
         return $view;
     }
 
+    /** Compare only the native sales already in this private manager slice.
+     * The administrator projection runs once outside the read transaction. */
+    private function salesComparison(array $result,array $cards,int $admin,int $asOf):array
+    {
+        $byId=array_column($cards,null,'id');
+        $selected=[];
+        $comparison=array_fill(0,count($result['dialogues']),'');
+        foreach ($result['dialogues'] as $i=>$row) {
+            if ($result['coverage']['sections'][$i]!=='active') continue;
+            $card=$byId[$row['dialogue_id']]??null;
+            if (!in_array($card['idea_lane']??null,['sale','both'],true)
+                || !empty($card['deferral']['defer_until'])) self::fail('source_changed');
+            $selected[$i]=$card;
+        }
+        if (!$selected) return $comparison;
+        $matches=Manager3IdeaFeed::compareSales($this->pdo,$admin,array_values($selected),$asOf);
+        foreach ($selected as $i=>$card) {
+            $status=$matches[$card['id']]??null;
+            if (!in_array($status,['same','different','absent','deferred','changed'],true)) self::fail('source_changed');
+            $comparison[$i]=$status;
+        }
+        return $comparison;
+    }
+
     private function checkView(array $view,array $state,array $cards,int $admin,?int $asOf):bool
     {
+        if ($view['lane']==='all') {
+            return Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',gmdate('Y-m-d H:i:s',$asOf));
+        }
         $current=Manager3Perspective::managers($this->pdo,$admin);
         if ($view['lane']==='directory') return $current===$view['directory'];
         $selected=$view['selected'];$manager=$selected['id'];

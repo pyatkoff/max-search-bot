@@ -114,7 +114,7 @@ final class Manager3FeedHealth
                 $signal=$signals[$id] ?? [];
                 $w=$work[$id];
                 if ($w['restricted'] || !empty($signal['support']) || ($signal['sol']['reason_code'] ?? '')==='support'
-                    || ($signal['next_action'] ?? '')==='no_contact' || isset($settled[$id])) {
+                    || ($w['series_reason']??'')==='support' || isset($settled[$id])) {
                     unset($eligible[$id]);
                 }
                 if (isset($eligible[$id],$values[$id])) {
@@ -173,7 +173,8 @@ final class Manager3FeedHealth
                     if (!empty($values[$id]['priced'])) $priced[$id]=true;
                 } elseif (in_array($signals[$id]['evidence']['interest'] ?? null,['offer','request'],true)
                     && !isset($signals[$id]['idea_preview'])) $requests[$id]=true;
-                $keys[]=['id'=>$id,'sort'=>$entry['sort'],'idea'=>array_intersect_key($entry['idea'],['long_wait'=>1,'since'=>1,'backlog'=>1]),
+                $keys[]=['id'=>$id,'sort'=>$entry['sort'],'idea_lane'=>$entry['idea_lane']??null,
+                    'idea'=>array_intersect_key($entry['idea'],['backlog'=>1]),
                     'deferral'=>['defer_until'=>$entry['deferral']['defer_until'] ?? 0]];
             }
             $batches[]=$keys;
@@ -202,7 +203,9 @@ final class Manager3FeedHealth
         // counts. No text, identities, per-card sequence or amounts leave here.
         $focus['priced_reviews']=count($priced);
         $focus['departure_estimates']=count($departures);
-        foreach (array_slice($first,0,min(10,max(0,$active))) as $card) {
+        $selling=array_filter($first,static fn($r)=>empty($r['deferral']['defer_until'])
+            && in_array($r['idea_lane']??null,['sale','both'],true));
+        foreach (array_slice($selling,0,10) as $card) {
             $idea=$card['idea'];
             if (isset($idea['backlog']) || !empty($card['deferral']['defer_until'])) $consistent=false;
             $kind=match(true) {

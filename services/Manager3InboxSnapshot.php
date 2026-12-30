@@ -54,6 +54,7 @@ final class Manager3InboxSnapshot
                     return time();
                 };
                 $visible = Manager3IdeaFeed::livePage($pdo,$owner,$scope,$page,$start,$now,$pagination);
+                unset($pagination['lane_offsets']); // Private review cursors only.
                 $cutoff = gmdate('Y-m-d H:i:s', $now);
                 $more = $pagination['ideas_total'] > $pagination['ideas_page'] * 100;
             } else {
@@ -117,6 +118,7 @@ final class Manager3InboxSnapshot
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
                 if ($ideas) {
                     $entry['idea'] = $row['idea'];
+                    if (isset($row['idea_lane'])) $entry['idea_lane']=$row['idea_lane'];
                     if ($scope==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
                         $entry['delivery_check']=true;
                     }

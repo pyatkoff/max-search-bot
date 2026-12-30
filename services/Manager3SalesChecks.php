@@ -37,7 +37,8 @@ final class Manager3SalesChecks
         $allowed=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
-            if ($w['needed'] || $w['restricted'] || $w['task_id']!==null || !$row['manager_id']
+            $ack=($w['evidence']['interest']??null)==='courtesy' && ($w['evidence']['at']??0)>$now-self::DAY;
+            if (($w['needed'] && !$ack) || $w['restricted'] || !$row['manager_id']
                 || !$row['customer_channel_id'] || $row['status']!=='manager'
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
@@ -102,6 +103,11 @@ final class Manager3SalesChecks
                 }
                 $evidence=$work[$id]['evidence']??null;
                 if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
+                if (($evidence['interest']??null)==='courtesy' && ($kept=self::acknowledgedDecision($row,$list,$evidence,$now))) {
+                    $out[$id]=$kept;
+                    continue;
+                }
+                if ($work[$id]['needed']) continue;
                 $manual=is_int($resolution['through_message_id']??null) && $resolution['through_message_id']>=$evidence['id'];
                 $reason=$manual?'manual':null;
                 $signal=self::review($row,$list,$evidence,$manual,$now,$reason);
@@ -110,6 +116,22 @@ final class Manager3SalesChecks
             }
         }
         return $out;
+    }
+
+    /** A single thank-you after a receipted quote cannot move a customer's
+     * chosen booking day. Recheck only the immediately preceding exchange. */
+    private static function acknowledgedDecision(array $row,array $list,array $evidence,int $now): ?array
+    {
+        if (count($list)<3 || (int)$list[0]['mid']!==$evidence['id'] || $list[0]['sender_type']!=='customer'
+            || $list[0]['direction']!=='inbound' || !($ack=self::clean($list[0],$now))
+            || ($ack[1]['type']??'message')!=='message' || !empty($ack[1]['attachments'])
+            || !preg_match('~^(?:спасибо(?: большое)?[! .]*|👍|👌)$~iuD',$ack[2])
+            || !($reply=self::clean($list[1],$now)) || $reply[0]>$ack[0]
+            || !preg_match('~\d[\d ]* *(?:RUB|₽|руб)~iu',$reply[2])
+            || $list[2]['sender_type']!=='customer' || $list[2]['direction']!=='inbound'
+            || !($prior=self::clean($list[2],$now))) return null;
+        $candidate=self::review($row,array_slice($list,1),['id'=>(int)$list[2]['mid'],'at'=>$prior[0]],false,$now,$reason);
+        return ($candidate['kind']??null)==='decision' ? $candidate : null;
     }
 
     private static function clean(array $m, int $now): ?array

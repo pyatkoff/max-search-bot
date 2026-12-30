@@ -8,7 +8,7 @@ require_once __DIR__.'/Manager3IdeaValue.php';
 final class Manager3IdeaIndex
 {
     // Revisit even dormant rows when the scoring rules change.
-    private const VERSION=5;
+    private const VERSION=6;
     private const BATCH=200;
     private const QUIET=255;
 

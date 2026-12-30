@@ -145,8 +145,10 @@ For an explicit review of the current administrator's Ideas order, use
 `manager3_ideas.start_cursor` from a fresh ordinary `list_current_dialogues`
 response as `cursor` on that same tool. The server reads the current unfiltered
 first page for that administrator. The prefix ends at the earlier of the
-requested limit and ten active cards. The separate backlog and deferred cards
-are excluded. This order requires the existing current-dialogue grant and
+requested limit and ten sales. The sample excludes service-only, backlog and
+deferred cards. For the entire active administrator list, follow
+`manager3_ideas.all_cursor` until exhaustion. It reports `manager3_all` with
+the same active sales, urgent-only and service sections as the personal view. This order requires the existing current-dialogue grant and
 Manager3 admin admission. It is unavailable in retained and forecast inventories.
 
 Only the usual current inventory rows are returned. The corresponding
@@ -169,7 +171,14 @@ Resolve ambiguous names before selecting. Use each cursor with
 * `ideas_cursor` follows the manager’s live Ideas pages. Pair rows by index with
   `coverage.sections` and `coverage.positions`. Each section has its own one-based
   positions. Use only `active` positions 1 through 10 for the first ten. Report
-  `backlog` and personal `deferred` rows separately. Pair `coverage.sales_checks`
+  `urgent`, `service`, `backlog` and personal `deferred` rows separately. A sale
+  with an urgent shortcut occupies one sales position and reports `both` in
+  `coverage.idea_lanes`. On the personal view `coverage.sales_comparison`
+  compares each returned sale with an independent administrator projection
+  at the same cutoff, including the calibrated amount and tie breakers. Values
+  are `same`, `different`, `absent`, `deferred` or `changed`, and empty for
+  other sections. No financial values or sort keys are returned.
+  Pair `coverage.sales_checks`
   by the same index. A check calls for manual review only. A dated intention
   can stay visible through the end of the named Moscow day despite an answer
   or a manual queue resolution. A check for changed conditions can rely on a
@@ -179,7 +188,8 @@ Resolve ambiguous names before selecting. Use each cursor with
   Descending dialogue ID does not imply recent activity. Compare the sets by
   dialogue ID and check the latest customer and manager messages before
   judging whether an omission matters. Each visible row has `idea_reason`
-  from the same ranking and deferral logic. Cross-check active, backlog and
+  from the same ranking and deferral logic. The active label includes sales,
+  urgent-only and other live service work. Cross-check active, backlog and
   deferred labels against the corresponding pages. Other codes explain the
   exclusion at the instant of reading. A missing receipt is not evidence that
   nobody replied through another channel. Neither the reason nor the check

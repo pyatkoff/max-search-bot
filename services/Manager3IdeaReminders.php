@@ -10,7 +10,19 @@ final class Manager3IdeaReminders
 {
     private const DAY = 86400;
 
-    public static function read(PDO $pdo, int $actor, array $rows, array $work, int $now, ?array &$estimates=null): array
+    /** Reuse one verified delivery read per conversation. A task or calendar
+     * can change the owner's action, never the evidence used to price it. */
+    public static function forFeed(PDO $pdo,int $actor,string $role,array $rows,array $work,int $now,
+        array &$estimates,?array &$commercialChecks=null): array
+    {
+        $estimates=$commercialChecks=[];
+        $out=self::read($pdo,$actor,$rows,$work,$now,$estimates,$commercialChecks);
+        if ($role==='admin') $out+=self::teamInputs($pdo,$actor,$rows,$work,$now,$estimates,$commercialChecks);
+        return $out;
+    }
+
+    public static function read(PDO $pdo, int $actor, array $rows, array $work, int $now,
+        ?array &$estimates=null, ?array &$commercialChecks=null): array
     {
         $quiet = [];
         foreach ($rows as $row) {
@@ -40,17 +52,18 @@ final class Manager3IdeaReminders
         $today = (new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
         $out = [];
         foreach ($eligible as $id=>$row) {
-            if ($forecast && $work[$id]['task_id']===null && !isset($bookings[$id])
-                && ($row['lead_outcome'] ?? null)!=='won' && $row['lead_stage_key']!=='won'
-                && ($check=self::salesCheck($row,$contacts[$id]))!==null) {
-                $out[$id]=$check;
-                continue;
-            }
-            if ($forecast && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
-                && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
-                $candidate=$work[$id]['task_id']===null && !isset($bookings[$id]) && !isset($offers[$id])
-                    && !empty($contacts[$id]['selection_sent']) && empty($contacts[$id]['contact_blocked']);
-                $estimates[$id]=self::package($row,$contacts[$id],$candidate);
+            // The common projection cannot price a delivery with any attached
+            // booking record. Its status and dates belong to the owner calendar.
+            if ($forecast && !isset($bookings[$id]) && ($row['lead_outcome'] ?? null)!=='won'
+                && ($row['lead_stage_key'] ?? null)!=='won') {
+                $check=self::delivery($row,$contacts[$id],$now,$estimates);
+                if ($check) {
+                    $commercialChecks[$id]=$check;
+                    if ($work[$id]['task_id']===null && isset($check['idea']['sales_check'])) {
+                        $out[$id]=$check;
+                        continue;
+                    }
+                }
             }
             if (!empty($contacts[$id]['contact_blocked']) || $work[$id]['task_id']!==null || $contacts[$id]['last_touch']>$now-self::DAY) continue;
             $entry = self::choose($row, $contacts[$id], $bookings[$id] ?? [], $offers[$id] ?? null, $today, $now);
@@ -187,56 +200,56 @@ final class Manager3IdeaReminders
         $last=$contact['last_touch'];
         $entry=self::entry($row,'check_offer','review',8,-$last);
         $entry['idea']['offer_at']=gmdate('Y-m-d\TH:i:s\Z',$last);
-        if (isset($contact['package_rub'])) {
-            $entry['package']=self::package($row,$contact);
-        }
         return $entry;
+    }
+
+    /** The owner, authorized supervisor and observer must agree even if only
+     * one sees an open task. Never fall through to a price for a proven mismatch. */
+    private static function delivery(array $row,array $contact,int $now,array &$estimates): ?array
+    {
+        $id=(int)$row['id'];
+        $check=self::salesCheck($row,$contact);
+        if ($check) {
+            $estimates[$id]=$check['package'];
+            unset($check['package']);
+            return $check;
+        }
+        $candidate=!empty($contact['selection_sent']) && empty($contact['estimate_only']);
+        if (isset($contact['package_rub'])) $estimates[$id]=self::package($row,$contact,$candidate);
+        if (!$candidate || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) return null;
+        return self::review($row,$contact);
+    }
+
+    /** Same verified price and checkout evidence as the feed, no reminders. */
+    public static function forecastPackages(PDO $pdo,array $rows,array $work,int $now): array
+    {
+        $packages=$checks=[];
+        self::teamInputs($pdo,null,$rows,$work,$now,$packages,$checks);
+        return $packages;
     }
 
     /** A supervisor can review a delivered team offer, never another owner's
      * personal seasonal reminders, draft or contact shortcuts. */
-    public static function team(PDO $pdo,int $actor,array $rows,array $work,int $now,?array &$estimates=null): array
-    {
-        return self::teamInputs($pdo,$actor,$rows,$work,$now,$estimates);
-    }
-
-    /** Same verified price and checkout evidence as the supervisor projection.
-     * Only return private inputs, never a list of reminders to the worker. */
-    public static function forecastPackages(PDO $pdo,array $rows,array $work,int $now): array
-    {
-        $packages=[];
-        $checks=self::teamInputs($pdo,null,$rows,$work,$now,$packages);
-        foreach ($checks as $id=>$row) {
-            if (isset($row['package'])) $packages[$id]=$row['package'];
-        }
-        return $packages;
-    }
-
-    private static function teamInputs(PDO $pdo,?int $actor,array $rows,array $work,int $now,?array &$estimates): array
+    private static function teamInputs(PDO $pdo,?int $actor,array $rows,array $work,int $now,
+        array &$estimates,array &$commercialChecks): array
     {
         $eligible=[];
         foreach ($rows as $row) {
             $id=(int)$row['id'];
             $w=$work[$id] ?? null;
-            if ($w && !$w['needed'] && !$w['restricted'] && ($w['task_id']===null || $estimates!==null) && $row['status']==='manager'
+            if ($w && !$w['needed'] && !$w['restricted'] && $row['status']==='manager'
                 && (int)$row['manager_id']!==$actor && (int)$row['manager_id']>0
                 && in_array($row['lead_outcome'],[null,'open'],true)
                 && !in_array($row['lead_stage_key'],['won','lost','booking'],true)) $eligible[$id]=$row;
         }
         $out=[];
         $offers=$actor===null ? Manager3IdeaOutreach::forecastOffers($pdo,$eligible,$now)
-            : Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,$estimates!==null);
+            : Manager3IdeaOutreach::teamOffers($pdo,$actor,$eligible,$now,true);
         foreach ($offers as $id=>$contact) {
-            if ($estimates!==null && $work[$id]['task_id']===null
-                && ($check=self::salesCheck($eligible[$id],$contact))!==null) {
-                $out[$id]=$check;
-                continue;
-            }
-            if ($estimates!==null && isset($contact['package_rub'])) {
-                $estimates[$id]=self::package($eligible[$id],$contact,$actor!==null && $work[$id]['task_id']===null);
-            }
-            if (!empty($contact['estimate_only']) || $work[$id]['task_id']!==null || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
-            $out[$id]=self::review($eligible[$id],$contact);
+            $check=self::delivery($eligible[$id],$contact,$now,$estimates);
+            if (!$check) continue;
+            $commercialChecks[$id]=$check;
+            if ($actor!==null && $work[$id]['task_id']===null) $out[$id]=$check;
         }
         return $out;
     }

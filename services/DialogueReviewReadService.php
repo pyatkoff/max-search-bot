@@ -58,7 +58,7 @@ final class DialogueReviewReadService
                 $ids=array_column($cards,'id');
                 $native=$ids?array_column($this->nativeRows(' AND c.id IN ('.implode(',',array_fill(0,count($ids),'?')).')',
                     $ids,count($ids)),null,'id'):[];
-                $rows=$positions=$tails=$reviews=$sections=$checks=[];
+                $rows=$positions=$tails=$reviews=$sections=$checks=$lanes=[];
                 foreach($cards as$i=>$card){
                     $row=$native[$card['id']]??null;
                     if(!$row){
@@ -76,6 +76,7 @@ final class DialogueReviewReadService
                     if($view!==null){
                         $sections[]=$view['sections'][$i];
                         $checks[]=$view['checks'][$i];
+                        $lanes[]=$view['lanes'][$i];
                     }
                     $tails[$row['id']]=(string)($card['latest_message_id']??'0');
                     if($offers!==null)$reviews[$row['id']]=self::offerReview($card['offer_review']??null);
@@ -133,6 +134,12 @@ final class DialogueReviewReadService
             }
             if($newest)$result['coverage']+=['order'=>'conversation_id_desc',
                 'latest_activity_inventory'=>false,'all_today_coverage'=>false];
+            // Ranking can consult stored text even when the native intersection
+            // is empty. The inventory never returns the source text.
+            if($cards!==null&&($view['lane']??null)!=='directory'){
+                $result['coverage']['transcripts_read']=($view['lane']??null)!=='scope'||!empty($cards);
+                $result['coverage']['transcripts_returned']=false;
+            }
             if($view!==null){
                 $result['next_cursor']=$view['next'];
                 $result['has_more']=$view['next']!==null;
@@ -140,19 +147,19 @@ final class DialogueReviewReadService
                     $result['coverage']['order']='manager3_directory';
                     $result['manager3_views']=['managers'=>$view['managers']];
                 }elseif($view['lane']==='scope'){
-                    $result['coverage']+=['order'=>'manager3_scope','transcripts_returned'=>false];
-                    $result['coverage']['transcripts_read']=!empty($cards);
+                    $result['coverage']['order']='manager3_scope';
                 }else{
-                    $result['coverage']+=['order'=>'manager3_view','positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks];
+                    $result['coverage']+=['order'=>$view['lane']==='all'?'manager3_all':'manager3_view',
+                        'positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks,'idea_lanes'=>$lanes];
                 }
             }elseif($offers!==null){
-                $result['coverage']+=['order'=>'manager3_offers','window_days'=>14,'transcripts_returned'=>false];
-                $result['coverage']['transcripts_read']=true;
+                $result['coverage']+=['order'=>'manager3_offers','window_days'=>14];
             }elseif($cards!==null)$result['coverage']+=['order'=>'manager3_ideas','positions'=>$positions];
             if(!isset($args['cursor'])&&!$this->historyAudit&&!$this->forecastReview){
                 $result['manager3_views']=['start_cursor'=>$this->viewCursor($admin,$connection,$key)];
                 $result['manager3_ideas']=['start_cursor'=>'m3.'.$this->encode(
-                    ['v'=>1,'k'=>'manager3_ideas','e'=>$now+self::CURSOR_TTL],$key,$admin,$connection)];
+                    ['v'=>1,'k'=>'manager3_ideas','e'=>$now+self::CURSOR_TTL],$key,$admin,$connection),
+                    'all_cursor'=>$this->viewCursor($admin,$connection,$key,'all')];
                 $result['manager3_offers']=['start_cursor'=>'mo.'.$this->encode(
                     ['v'=>1,'k'=>'manager3_offers','f'=>$fence,'a'=>'0','t'=>$now,'e'=>$now+self::CURSOR_TTL],$key,$admin,$connection)];
             }
@@ -323,11 +330,15 @@ final class DialogueReviewReadService
                 }else{
                     $page=Manager3IdeaFeed::livePage($this->pdo,$admin,'admin',1,$clock,$asOf,$meta);
                     $cutoff=gmdate('Y-m-d H:i:s',$asOf);
-                    $active=$meta['ideas_total']-($meta['backlog_total']??0);
-                    $cards=array_slice($page,0,min(10,$ideaRequest['limit']??10,$active));
+                    // The commercial prefix excludes pure service and urgent-only
+                    // work. Intersect with the native scope only after the cut.
+                    $active=min(100,$meta['ideas_total']-($meta['backlog_total']??0));
+                    $sales=array_filter(array_slice($page,0,$active),
+                        static fn($card)=>in_array($card['idea_lane']??null,['sale','both'],true));
+                    $cards=array_slice($sales,0,min(10,$ideaRequest['limit']??10));
                     foreach($cards as$card)if(!empty($card['idea']['backlog'])||!empty($card['deferral']['defer_until']))self::fail('source_changed');
                 }
-                unset($page);
+                unset($page,$sales);
                 $this->budget();
             }
             if($this->mysql){
@@ -350,6 +361,10 @@ final class DialogueReviewReadService
             if($permission!==$this->permission($admin))self::fail('permission_changed');
             if($cards!==null){
                 if(Manager3ReadAccess::role($admin)!=='admin')self::fail('permission_changed');
+                if(($view['lane']??null)==='ideas'){
+                    $this->budget();
+                    $result['coverage']['sales_comparison']=$this->salesComparison($result,$cards,$admin,$asOf);
+                }
                 $current=match(true){
                     $view!==null=>$this->checkView($view,$start,$cards,$admin,$asOf),
                     $offers!==null=>Manager3IdeaFeed::stillOfferReview($this->pdo,$cards,$admin,$asOf),
@@ -677,10 +692,10 @@ final class DialogueReviewReadService
             ||!is_int($v['e'])||$v['e']<$now||$v['e']>$now+self::CURSOR_TTL)self::fail('stale_cursor');
         if($kind==='manager3_ideas')return$v;
         if($kind==='manager3_view'){
-            if(!in_array($v['l'],['directory','ideas','scope'],true)||!is_int($v['a'])||$v['a']<0
-                ||!is_int($v['p'])||$v['p']<1||($v['l']!=='ideas'&&$v['p']!==1)
-                ||($v['l']==='ideas'&&$v['a']>=200)||!is_string($v['s'])
-                ||($v['l']==='directory'?$v['s']!=='':!preg_match('/\A[a-f0-9]{64}\z/D',$v['s'])))self::fail('stale_cursor');
+            if(!in_array($v['l'],['directory','ideas','scope','all'],true)||!is_int($v['a'])||$v['a']<0
+                ||!is_int($v['p'])||$v['p']<1||(!in_array($v['l'],['ideas','all'],true)&&$v['p']!==1)
+                ||($v['l']==='ideas'&&$v['a']>=200)||($v['l']==='all'&&$v['a']>=100)||!is_string($v['s'])
+                ||(in_array($v['l'],['directory','all'],true)?$v['s']!=='':!preg_match('/\A[a-f0-9]{64}\z/D',$v['s'])))self::fail('stale_cursor');
             return$v;
         }
         $inventory=in_array($kind,['inventory','manager3_offers'],true);

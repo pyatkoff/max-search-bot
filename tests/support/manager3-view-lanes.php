@@ -1,0 +1,115 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
+
+(static function():void {
+    require_once dirname(__DIR__,2).'/services/DialogueReviewReadService.php';
+    require_once dirname(__DIR__,2).'/services/Manager3InboxSnapshot.php';
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $now=time();
+    $utc=gmdate('Y-m-d H:i:s',$now-1200);
+    $stamp=$pdo->quote(json_encode(ConversationRecordClock::stamp([],$now-1200)));
+    $button=$pdo->quote(json_encode(ConversationRecordClock::stamp(['type'=>'callback'],$now-1200)));
+    $people=$channels=$messages=$requests=[];
+    foreach (range(301,408) as $id) {
+        $handoff=$id>=303 && $id<=354;
+        $text=$id<=302?'Трансфер не приехал':($handoff?'Кнопка':'Подберите тур на двоих');
+        $metadata=$handoff?$button:$stamp;
+        if ($handoff) $requests[]="($id,$id,'waiting_manager','customer',$stamp,'$utc')";
+        $people[]="($id,10,$id,'anytour',0,'telegram','manager',1,'$utc','$utc','chat$id')";
+        $channels[]="($id,10,'anytour','telegram','guest$id','chat$id')";
+        $messages[]="($id,$id,'inbound','customer','$text','telegram','$utc',$metadata)";
+    }
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversations ADD COLUMN updated_at VARCHAR(19);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(80);
+        UPDATE conversations SET status='ai' WHERE id=101;
+        INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,manager_id,
+            started_at,last_message_at,external_chat_id) VALUES ".implode(',',$people).";
+        INSERT INTO customer_channels VALUES ".implode(',',$channels).";
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES ".implode(',',$requests).";
+        INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)
+            VALUES ".implode(',',$messages));
+    $reader=new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32));
+    $connection=str_repeat('a',32);
+    $read=static fn(?string $cursor=null)=>$reader->inventory(2,$connection,
+        $cursor===null?[]:['cursor'=>$cursor,'limit'=>37]);
+    $start=$read();
+    $all=$start['manager3_ideas']['all_cursor']??null;
+    preparedReplyCheck('Only explicit current reads can sample the entire Ideas order',is_string($all));
+    $personal=$read($start['manager3_views']['start_cursor'])['manager3_views']['managers'][0]['ideas_cursor'];
+    $top=$read($start['manager3_ideas']['start_cursor']);
+    $sales=array_map('strval',range(355,408));
+    preparedReplyCheck('The first ten sales exclude service-only requests without skipping dual-purpose cards',
+        !$top['has_more'] && $top['coverage']['positions']===range(1,10)
+        && !isset($top['coverage']['sales_comparison'])
+        && array_column($top['dialogues'],'dialogue_id')===array_slice($sales,0,10));
+    foreach (['manager3_all'=>$all,'manager3_view'=>$personal] as $order=>$cursor) {
+        $sections=$sizes=[];
+        do {
+            $part=$read($cursor);
+            $sizes[]=$part['returned'];
+            $valid=$part['coverage']['order']===$order && !isset($part['manager3_ideas'])
+                && $part['coverage']['transcripts_read'] && !$part['coverage']['transcripts_returned'];
+            $comparison=$part['coverage']['sales_comparison']??null;
+            $valid=$valid && ($order==='manager3_all' ? $comparison===null :
+                $comparison===array_map(static fn($section)=>$section==='active'?'same':'',$part['coverage']['sections']));
+            foreach ($part['dialogues'] as $i=>$row) {
+                $section=$part['coverage']['sections'][$i];
+                $sections[$section][]=$row['dialogue_id'];
+                $valid=$valid && $part['coverage']['positions'][$i]===count($sections[$section])
+                    && $part['coverage']['idea_lanes'][$i]===($section==='active'?'both':'urgent')
+                    && !isset($row['idea_reason']) && !isset($row['idea_lane']);
+            }
+            preparedReplyCheck('Independent positions survive private slices and the second Ideas page',$valid);
+            if (count($sizes)===3) {
+                preparedReplyCheck('Fifty concrete requests and fifty urgent cases share the first hundred slots',
+                    count($sections['active'])===50 && count($sections['urgent'])===50 && $part['has_more']);
+            }
+            $cursor=$part['next_cursor'];
+        } while ($cursor);
+        preparedReplyCheck('Each authorized row appears once in its primary section',
+            $sizes===[37,37,26,8] && $sections['active']===$sales && $sections['urgent']===array_map('strval',range(301,354)));
+    }
+    // Keep an ordinary UI card without a matching native channel. The
+    // inventory must not fill that position with a lower-ranked result.
+    $pdo->mutate("UPDATE conversations SET status='ai' WHERE id>357 OR id BETWEEN 305 AND 354;
+        UPDATE conversations SET customer_channel_id=NULL WHERE id=356");
+    $short=$read($start['manager3_ideas']['start_cursor']);
+    $complete=$read($all);
+    preparedReplyCheck('Fewer than ten available sales leave gaps and never include support to fill the sample',
+        $short['coverage']['positions']===[1,3] && array_column($short['dialogues'],'dialogue_id')===['355','357']
+        && $complete['coverage']['positions']===[1,3,1,2,3,4]
+        && $complete['coverage']['sections']===['active','active','urgent','urgent','urgent','urgent']);
+    $pdo->mutate("UPDATE conversations SET manager_id=NULL,status='waiting_manager' WHERE id=357");
+    $shared=$read($personal);
+    preparedReplyCheck('The private comparison covers a shared unassigned sale and preserves native gaps without exposing scores',
+        $shared['coverage']['sales_comparison']===['same','same','','','','']
+        && array_column($shared['dialogues'],'dialogue_id')===['355','357','301','302','303','304']
+        && !$shared['dialogues'][1]['assigned']
+        && !preg_match('/expected_rub|value_rub|priority_score|priority_band|sort/',json_encode($shared['coverage'])));
+    $front=array_column(Manager3IdeaFeed::page($pdo,1,'manager',gmdate('Y-m-d H:i:s',$now)),null,'id');
+    $sharedCards=[$front[355],$front[357]];
+    $different=$sharedCards;
+    ++$different[1]['sort'][1];
+    preparedReplyCheck('Even one ruble of difference in an otherwise equal shared priority is detected',
+        Manager3IdeaFeed::compareSales($pdo,2,$different,$now)===[355=>'same',357=>'different']);
+    $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)
+        VALUES(500,355,'inbound','customer','Уточню бюджет','telegram','$utc',$stamp)");
+    preparedReplyCheck('A new latest message during the comparison invalidates only the changed dialogue',
+        Manager3IdeaFeed::compareSales($pdo,2,$sharedCards,$now)===[355=>'changed',357=>'same']);
+    $reject=static function(callable $call):bool {
+        try { $call(); } catch (DialogueReviewReadException $e) { return in_array($e->reason,['forbidden','stale_cursor'],true); }
+        return false;
+    };
+    preparedReplyCheck('The full review requires the same administrator, connection, grant and current cursor',
+        $reject(fn()=>$reader->inventory(1,$connection,['cursor'=>$all]))
+        && $reject(fn()=>$reader->inventory(2,str_repeat('b',32),['cursor'=>$all]))
+        && $reject(fn()=>$read('m3.'.substr($all,3)))
+        && $reject(fn()=>(new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32),historyAudit:true))
+            ->inventory(2,$connection,['cursor'=>$all]))
+        && !$pdo->sourceWriteAttempts && !$pdo->cacheWrites);
+})();

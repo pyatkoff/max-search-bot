@@ -1,12 +1,11 @@
 <?php
 declare(strict_types=1);
 
-/** Merge ranked work and protected waits before paging. No texts, profiles or drafts. */
+/** Page independent queues, never inserting a waiting customer into the sales ranking. */
 final class Manager3IdeaOrder
 {
     private const SIZE = 100;
-    private const RESERVE_EVERY = 5;
-    private array $active = [], $waiting = [], $held = [];
+    private array $sales = [], $work = [], $backlog = [], $held = [], $lanes = [];
     private int $activeCount = 0, $heldCount = 0, $backlogCount = 0;
 
     public function __construct(private int $requested)
@@ -20,6 +19,14 @@ final class Manager3IdeaOrder
         return ($a[0]<=>$b[0]) ?: ($a<=>$b);
     }
 
+    private function sortQueues(): void
+    {
+        uasort($this->sales,self::compare(...));
+        uasort($this->work,self::compare(...));
+        asort($this->backlog);
+        asort($this->held);
+    }
+
     public function add(array $batch): void
     {
         foreach ($batch as $entry) {
@@ -31,83 +38,75 @@ final class Manager3IdeaOrder
                 continue;
             }
             ++$this->activeCount;
-            $this->active[$id]=$entry['sort'];
             if (!empty($entry['idea']['backlog'])) {
                 ++$this->backlogCount;
+                $this->backlog[$id]=$entry['sort'];
                 continue;
             }
-            if (isset($entry['idea']['long_wait']) && $entry['sort'][0]!==0) {
-                $this->waiting[$id]=[$entry['idea']['since'],$id];
+            $lane=$entry['idea_lane'] ?? 'sale';
+            $this->lanes[$id]=$lane;
+            if ($lane==='urgent' || $lane==='service') {
+                $this->work[$id]=$entry['sort'];
+            } else {
+                $this->sales[$id]=$entry['sort'];
             }
         }
-        // The live first page needs at most one page per ordering, even if
-        // every protected customer is also near the front of the sales order.
-        if ($this->requested===1) {
-            foreach (['active','waiting','held'] as $name) {
-                if (count($this->$name)<=self::SIZE) continue;
-                if ($name==='active') uasort($this->$name,self::compare(...));
-                else asort($this->$name);
+        // Keep only the best possible page in each stream, even on a cold index.
+        if ($this->requested===1 && max(count($this->sales),count($this->work),count($this->held),count($this->backlog))>self::SIZE) {
+            $this->sortQueues();
+            foreach (['sales','work','backlog','held'] as $name) {
                 $this->$name=array_slice($this->$name,0,self::SIZE,true);
             }
+            $this->lanes=array_intersect_key($this->lanes,$this->sales+$this->work);
         }
     }
 
     public function keep(): array
     {
-        return $this->active + $this->waiting + $this->held;
+        return $this->sales+$this->work+$this->backlog+$this->held;
     }
 
-    /** @return array<int,array> Selected IDs in exact display order, with their private keys. */
+    /** One full card per conversation. A dual-purpose row also supplies an urgent shortcut. */
     public function window(?array &$meta, ?string $session=null): array
     {
         $pages=max(1,intdiv(max($this->activeCount,$this->heldCount)+self::SIZE-1,self::SIZE));
         $page=min($this->requested,$pages);
         $meta=['ideas_page'=>$page,'ideas_pages'=>$pages,'ideas_total'=>$this->activeCount,'deferred_total'=>$this->heldCount];
         if ($this->backlogCount) $meta['backlog_total']=$this->backlogCount;
+        $this->sortQueues();
         $offset=($page-1)*self::SIZE;
-        uasort($this->active,self::compare(...));
-        asort($this->waiting);
-        asort($this->held);
-        $oldest=array_keys($this->waiting);
-        $regular=array_keys($this->active);
-        // Compare exactly the IDs already shown on earlier pages. A clock tick
-        // or a price change with no movement must not create a false warning.
-        $out=[];
         $prefix=hash_init('sha256');
         $held=array_keys($this->held);
         $revision=static function(int $limit) use ($session,$prefix,$held):string {
             $active=hash_final(hash_copy($prefix));
             return hash_hmac('sha256',$active.'|'.implode(',',array_slice($held,0,$limit)),(string)$session);
         };
-        $i=$j=$position=$ordinary=0;
-        $protected=null;
-        while ($position<$offset+self::SIZE) {
-            while (isset($regular[$i]) && !isset($this->active[$regular[$i]])) ++$i;
-            if (!isset($regular[$i])) break;
-            $id=$regular[$i];
-            if ($this->active[$id][0]!==0) {
-                // Guarantee the oldest outstanding turn a place in this group.
-                // If it surfaced naturally, keep the fifth place in sales order.
-                if ($ordinary % self::RESERVE_EVERY===0) {
-                    while (isset($oldest[$j]) && !isset($this->waiting[$oldest[$j]])) ++$j;
-                    $protected=$oldest[$j] ?? null;
-                }
-                if (++$ordinary % self::RESERVE_EVERY===0 && $protected!==null && isset($this->waiting[$protected])) {
-                    $id=$protected;
-                }
+        $counts=['active'=>0,'urgent'=>0,'service'=>0];
+        $s=$w=$b=0;
+        for ($i=1;$i<=$page;++$i) {
+            if ($i===$page && $page>1) {
+                $meta['lane_offsets']=$counts;
+                if ($session!==null) $meta['ideas_previous_revision']=$revision($offset);
             }
-            if ($session!==null) {
-                if ($position===$offset && $offset>0) $meta['ideas_previous_revision']=$revision($offset);
-                hash_update($prefix,$id.',');
+            // Guarantee space to both streams. Unused capacity passes to the
+            // other stream before history. Neither order depends on batch size.
+            $n=min(count($this->sales)-$s,max(intdiv(self::SIZE,2),self::SIZE-count($this->work)+$w));
+            $m=min(count($this->work)-$w,self::SIZE-$n);
+            $out=array_slice($this->sales,$s,$n,true)+array_slice($this->work,$w,$m,true);
+            $s+=$n;
+            $w+=$m;
+            foreach ($out as $id=>$sort) {
+                $lane=$this->lanes[$id];
+                ++$counts[in_array($lane,['sale','both'],true)?'active':$lane];
             }
-            if ($position++ >= $offset) $out[$id]=$this->active[$id] ?? $this->waiting[$id];
-            unset($this->active[$id],$this->waiting[$id]);
+            $history=array_slice($this->backlog,$b,self::SIZE-$n-$m,true);
+            $out+=$history;
+            $b+=count($history);
+            if ($session!==null) foreach ($out as $id=>$sort) {
+                hash_update($prefix,$id.':'.($this->lanes[$id]??'backlog').',');
+            }
         }
-        if ($session!==null) {
-            // Deferred-only pages have no active row at the page boundary.
-            if ($offset>0) $meta['ideas_previous_revision'] ??= $revision($offset);
-            $meta['ideas_revision']=$revision($offset+self::SIZE);
-        }
-        return $out + array_slice($this->held,$offset,self::SIZE,true);
+        if ($session!==null) $meta['ideas_revision']=$revision($offset+self::SIZE);
+        return $out+array_slice($this->held,$offset,self::SIZE,true);
     }
 }
