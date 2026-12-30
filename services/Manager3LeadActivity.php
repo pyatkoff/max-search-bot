@@ -8,11 +8,12 @@ require_once __DIR__.'/Manager3IdeaObligations.php';
  * inference, inferred trip, contact permission or new card from these facts. */
 final class Manager3LeadActivity
 {
-    public static function refine(PDO $pdo,array $current,array $inputs,array $values,int $now,array $checks=[]): array
+    public static function refine(PDO $pdo,array $current,array $inputs,array $values,int $now,array $checks=[],?array &$unsupported=null): array
     {
         if (!$current || count($current)>200 || $pdo->inTransaction()) return [];
         $allowed=[];
         foreach ($current as $id=>$item) {
+            if ($unsupported!==null) $unsupported[$id]=!empty($item['restart']) ? 'general_restart' : 'general_signal';
             $value=$values[$id]??null;
             if (!$value || $value['source']!=='baseline' || !empty($value['contextual'])
                 || array_diff_key($value,Manager3IdeaValue::general()+array_fill_keys([
@@ -30,6 +31,16 @@ final class Manager3LeadActivity
                     || !empty($input['restricted']) || !empty($input['support']) || ($input['evidence']['interest']??'')==='decline'
                     || ($input['sol']['reason_code']??'')==='support' || ($input['next_action']??'')==='no_contact'
                     || !isset($input['input_id']) && !isset($input['evidence']['id'])) continue;
+                // Older standalone evidence may precede the latest navigation.
+                // Discard the hint completely. Only the current CRM envelope
+                // can be evaluated, never the older turn, price, or stage.
+                if (array_keys($input)===['evidence'] && is_int($input['evidence']['id']??null)
+                    && $input['evidence']['id']>0 && $input['evidence']['id']<(int)$item['input_id']
+                    && is_int($input['evidence']['at']??null) && $input['evidence']['at']>0
+                    && $input['evidence']['at']<=($item['input_at']??$now)) {
+                    $item['envelope_only']=true;
+                    $input=[];
+                }
                 foreach ([$input['input_id']??null,$input['evidence']['id']??null] as $mid) {
                     if ($mid!==null && $mid!==(int)$item['input_id']) continue 2;
                 }
@@ -37,6 +48,7 @@ final class Manager3LeadActivity
                     if ($at!==null && ($item['input_at']===null || $at!==(int)$item['input_at'])) continue 2;
                 }
             }
+            if ($unsupported!==null) $unsupported[$id]='general_source';
             $allowed[$id]=$item;
         }
         if (!$allowed) return [];
@@ -47,6 +59,7 @@ final class Manager3LeadActivity
         Manager3DialogueActivity::scopes($pdo,$allowed,$mysql,$now,$markers,true);
         $allowed=array_intersect_key($allowed,$markers);
         if (!$allowed) return [];
+        if ($unsupported!==null) foreach ($allowed as $id=>$item) $unsupported[$id]='general_event';
         $marks=implode(',',array_fill(0,count($allowed),'?'));
         $open=Manager3ReadAccess::openPredicate($pdo);
         $index=$mysql ? ' FORCE INDEX (idx_conversation_events_conversation)' : '';
@@ -143,7 +156,8 @@ final class Manager3LeadActivity
                     'conversation_reopened'=>$owned ? 'reopen' : null,
                     default=>null,
                 };
-                $boundary[$id]=['id'=>$r['event_id'],'type'=>$type,'day'=>$r['created_at']];
+                $boundary[$id]=['id'=>$r['event_id'],'type'=>$type,'day'=>$r['created_at'],
+                    'start'=>$r['event_type']==='bot_started' && $r['actor_type']==='system' && $r['actor_id']===null];
                 if ($r['event_type']==='bot_started' && $r['channel']==='max' && $r['actor_type']==='system'
                     && $r['actor_id']===null && $r['sourced']) {
                     $entries[$id]=['requests'=>0,'taken'=>false,'day'=>$r['created_at'],'entry'=>true];
@@ -191,6 +205,7 @@ final class Manager3LeadActivity
         }
         $out=[];
         foreach (array_diff_key($facts+$entries,$blocked) as $id=>$fact) {
+            if (!empty($allowed[$id]['envelope_only'])) continue;
             $day=Manager3IdeaObligations::calendarDay($fact['day']);
             if (!$day || $day<'2000-01-01' || $day>$todayKey) continue;
             // A bare database date gives only a conservative age in days.
@@ -216,7 +231,18 @@ final class Manager3LeadActivity
             };
             $weight/=1+$age/14;
             $check=$checks[$id] ?? [];
-            if (!isset($boundary[$id]) && ($check['input_id'] ?? null)===(int)$allowed[$id]['input_id']
+            $afterStart=false;
+            if (!empty($boundary[$id]['start']) && $check) {
+                $customerDay=isset($check['at'])
+                    ? (new DateTimeImmutable('@'.$check['at']))->setTimezone($today->getTimezone())->format('Y-m-d')
+                    : ($check['local_date']??null);
+                $started=Manager3IdeaObligations::calendarDay($boundary[$id]['day']);
+                // Bare dates can straddle UTC midnight. A same-day start
+                // cannot authenticate a message from an earlier session.
+                $afterStart=$customerDay && $started && $customerDay>(new DateTimeImmutable($started,$today->getTimezone()))
+                    ->modify('+1 day')->format('Y-m-d');
+            }
+            if ((!isset($boundary[$id]) || $afterStart) && ($check['input_id'] ?? null)===(int)$allowed[$id]['input_id']
                 && array_key_exists('at',$check) && (string)$check['at']===(string)$allowed[$id]['input_at']
                 && is_float($check['weight'] ?? null) && $check['weight']>0 && $check['weight']<0.20) {
                 // Use the customer's own time and interest. The independent
@@ -230,6 +256,108 @@ final class Manager3LeadActivity
             $out[$id]=['probability'=>$p,'value_rub'=>(int)round($value['base_rub']*$p),
                 'contextual'=>true,'behavioural'=>true,'history_only'=>true,
                 'refinement'=>$code]+$value;
+        }
+        try {
+            $out+=self::recency($pdo,array_diff_key($allowed,$out,$blocked),$values,$boundary,$today,$now,$mysql,$unsupported);
+        } catch (PDOException $unavailable) {
+            // Missing archive fields leave all existing estimates intact.
+        }
+        return $out;
+    }
+
+    /**
+     * An incomplete import can have no usable CRM event. Recheck the
+     * envelope of the last customer action and the current conversation
+     * independently. Never read a body, a price, or infer a receipt here.
+     * A manager action may increase the discount but cannot reset the age.
+     */
+    private static function recency(PDO $pdo,array $cases,array $values,array $boundary,DateTimeImmutable $today,
+        int $now,bool $mysql,?array &$unsupported): array
+    {
+        if ($unsupported!==null) foreach ($cases as $id=>$item) $unsupported[$id]='general_link';
+        $cases=array_filter($cases,static fn($r)=>!empty($r['input_id']) && !empty($r['latest_message_id']));
+        if (!$cases) return [];
+        $slots=implode(',',array_fill(0,count($cases),'?'));
+        $open=Manager3ReadAccess::openPredicate($pdo);
+        $idx=$mysql ? ' FORCE INDEX (idx_messages_conversation)' : '';
+        $events=$mysql ? ' FORCE INDEX (idx_conversation_events_conversation)' : '';
+        $verified=static fn(string $a)=>"($a.source_id IS NULL OR ($a.source_status='present'
+            AND HEX($a.platform)=HEX(c.channel) AND HEX($a.customer_key)=HEX(CAST(c.customer_id AS CHAR))
+            AND HEX($a.conversation_id)=HEX(CAST(c.id AS CHAR))))";
+        $peerSource=$verified('x');
+        $tailSource=$verified('y');
+        $sql="SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,
+                c.started_at,c.last_message_at,i.id input_id,i.created_at action_date,t.id latest_message_id,
+                t.created_at tail_date,t.sender_type,
+                CASE WHEN i.metadata_json IS NULL THEN '{}' WHEN LENGTH(i.metadata_json)<=8192 THEN i.metadata_json END AS meta,
+                (SELECT MAX(e.id) FROM conversation_events e$events WHERE e.conversation_id=c.id AND e.event_type IN
+                    ('ai_resumed','bot_started','manager_reassigned','manager_selection_referral','manager_released',
+                     'conversation_closed','conversation_reopened','tour_booking_record')) last_boundary
+            FROM conversations c
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND HEX(cc.project_key)=HEX(c.project_key) AND HEX(cc.channel)=HEX(c.channel)
+                AND HEX(cc.external_chat_id)=HEX(c.external_chat_id) AND TRIM(c.external_chat_id)<>''
+            JOIN messages i ON i.id=(SELECT m.id FROM messages m$idx WHERE m.conversation_id=c.id
+                AND m.direction='inbound' ORDER BY m.id DESC LIMIT 1)
+            JOIN messages t ON t.id=(SELECT m.id FROM messages m$idx WHERE m.conversation_id=c.id
+                ORDER BY m.id DESC LIMIT 1)
+            LEFT JOIN modeled_conversion_profile_sources x ON x.project_key='anytour' AND x.source_kind='message' AND x.source_id=i.id
+            LEFT JOIN modeled_conversion_profile_sources y ON y.project_key='anytour' AND y.source_kind='message' AND y.source_id=t.id
+            WHERE c.id IN ($slots) AND $open AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
+                AND i.sender_type='customer' AND i.channel=c.channel AND t.channel=c.channel
+                AND HEX(i.sender_id)=HEX(cc.external_user_id) AND TRIM(cc.external_user_id)<>''
+                AND (t.id=i.id OR (t.direction='outbound' AND (
+                    (t.sender_type='manager' AND c.manager_id>0 AND HEX(t.sender_id)=HEX(CAST(c.manager_id AS CHAR)))
+                    OR (t.sender_type IN ('system','ai','bot') AND t.sender_id IS NULL))))
+                AND $peerSource AND $tailSource";
+        $q=$pdo->prepare($sql);
+        $q->execute(array_keys($cases));
+        $out=[];
+        while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+            $id=(int)$r['id'];
+            $item=$cases[$id];
+            foreach (['channel','customer_id','customer_channel_id','status','manager_id','source_id','input_id','latest_message_id'] as $k) {
+                if ((string)$item[$k] !== (string)$r[$k]) continue 2;
+            }
+            $transition=$boundary[$id]??null;
+            if ((int)$r['last_boundary']!==(int)($transition['id']??0)) continue;
+            $meta=json_decode($r['meta']??'',true,32);
+            if (!is_array($meta) || ($meta['project_key']??'anytour')!=='anytour'
+                || !empty($meta['is_deleted']) || !empty($meta['is_hidden']) || !empty($meta['is_bot'])
+                || !empty($meta['is_spam']) || isset($meta['edited_at']) || !empty($meta['forwarded'])
+                || !empty($meta['is_forwarded']) || !empty($meta['forward_origin'])
+                || !in_array($meta['type']??'message',['message','callback','contact','start','bot_started'],true)) continue;
+            if ($unsupported!==null) $unsupported[$id]='general_date';
+            $at=ConversationRecordClock::read($r['meta']);
+            if ((array_key_exists('_recorded_clock',$meta) && $at===null) || $at>$now
+                || (string)$at!==(string)$item['input_at']) continue;
+            $first=Manager3IdeaObligations::calendarDay($r['started_at']);
+            $last=Manager3IdeaObligations::calendarDay($r['last_message_at']);
+            $tail=Manager3IdeaObligations::calendarDay($r['tail_date']);
+            $day=Manager3IdeaObligations::calendarDay($r['action_date']);
+            if (!$day || !$tail || !$first || !$last || $first<'2000-01-01' || $day<$first || $day>$tail
+                || $last!==$tail || $last>$today->format('Y-m-d')) continue;
+            if ($unsupported!==null) $unsupported[$id]='general_boundary';
+            $date=new DateTimeImmutable($day,$today->getTimezone());
+            if ($at!==null) {
+                $recorded=(new DateTimeImmutable('@'.$at))->setTimezone($today->getTimezone())->setTime(0,0);
+                if ($recorded->modify('+1 day')->format('Y-m-d')<$first) continue;
+                if ($recorded<$date) $date=$recorded;
+            }
+            if ($transition && (!$transition['start']
+                || $date->modify('-1 day')->format('Y-m-d')<=Manager3IdeaObligations::calendarDay($transition['day']))) continue;
+            if ($unsupported!==null) $unsupported[$id]='general_signal';
+            // Archive dates are not UTC instants. Leave a one-day margin
+            // and never promote recency to buying intent or a reminder.
+            $age=max(0,$date->diff($today)->days-1);
+            $lastInput=(int)$r['input_id']===(int)$r['latest_message_id'];
+            $factor=$lastInput ? 0.020 : ($r['sender_type']==='manager' ? 0.012 : 0.008);
+            if (!empty($item['receipt_failed'])) $factor=min($factor,0.008);
+            $v=$values[$id];
+            $p=Manager3IdeaValue::general()['probability']*$factor/(1+$age/14);
+            if ($p>=$v['probability']) continue;
+            $out[$id]=['probability'=>$p,'value_rub'=>(int)round($v['base_rub']*$p),
+                'contextual'=>true,'behavioural'=>true,'history_only'=>true,'refinement'=>'recency']+$v;
         }
         return $out;
     }

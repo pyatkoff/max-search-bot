@@ -267,6 +267,63 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Ideas never returns a moved task, and a content-only race does not revoke the chat', $changed);
 })();
 
+(static function():void {
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    ProjectAccessService::initializeReadOnly();
+    $now=time();
+    $stamp=static fn(int $at,array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$at)));
+    $utc=static fn(int $at)=>gmdate('Y-m-d H:i:s',$at);
+    $departure=gmdate('d.m.Y',$now+12*86400+10800);
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
+        CREATE TEMPORARY TABLE modeled_conversion_stream_versions(project_key VARCHAR(16),source_kind VARCHAR(16),source_id INTEGER);
+        INSERT INTO customer_channels VALUES(101,10,'anytour','telegram','guest','room');
+        DELETE FROM messages;
+        UPDATE conversations SET status='waiting_manager',manager_id=NULL,customer_channel_id=101,external_chat_id='room',
+            last_message_at='".$utc($now-5)."';
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(1,101,'waiting_manager','customer',".$stamp($now-6,['source'=>'manager_dispatch','trip_after_message_id'=>6]).",'".$utc($now-6)."')");
+    $chain=[['customer','/start',['type'=>'start']],['customer','ai_start',['type'=>'callback']],
+        ['ai',"Опишите поездку одним сообщением или несколькими.\n\nНапример: «Хотим из Москвы в Турцию в конце сентября, 2 взрослых и ребёнок 6 лет, 9–11 ночей, отель от 4★, всё включено».\n\nЯ уточню только то, чего не хватает."],
+        ['customer',"Москва ОАЭ Дубай $departure на 9 дней 3 взрослых без детей завтраки 4 звезды"],
+        ['ai','Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».'],
+        ['customer','8 ночей'],['ai',ManagerRequestService::outsideHoursMessageText(),['has_buttons'=>true]]];
+    foreach ($chain as $i=>$event) {
+        [$type,$body]=$event;
+        $sender=$type==='customer'?"'inbound','customer'":"'outbound','ai'";
+        $user=$type==='customer'?"'guest'":'NULL';
+        $at=$now-5-10*(6-$i);
+        $pdo->mutate("INSERT INTO messages VALUES(".($i+1).",101,$sender,".$pdo->quote($body).",'".$utc($at)."',
+            'telegram',".$stamp($at,$event[2]??[]).",$user,'m$i')");
+    }
+    $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    try {
+        if ($mysql) $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/066_modeled_conversion_profiles.sql'));
+        else $pdo->mutate("CREATE TABLE modeled_conversion_profile_versions(id INTEGER PRIMARY KEY,project_key TEXT,platform TEXT,
+            customer_key TEXT,conversation_id TEXT,journal_cursor INTEGER,observed_at_unix INTEGER,profile_json TEXT);
+            CREATE TABLE modeled_conversion_profile_sources(project_key TEXT,source_kind TEXT,source_id INTEGER,
+                platform TEXT,customer_key TEXT,conversation_id TEXT,journal_id INTEGER,source_status TEXT)");
+        $page=static fn(int $actor)=>Manager3IdeaFeed::page($pdo,$actor,$actor===2?'admin':'manager',$utc($now))[0]??null;
+        $waiting=$page(2);
+        preparedReplyCheck('AI request with verified night clarification is both a sale and urgent assignment',
+            ($waiting['idea_lane']??null)==='both' && $waiting['idea_next']==='assign' && $waiting['sort'][0]===5
+            && $waiting['turn']===null && !$waiting['idea']['ghost'] && !isset($waiting['deferral']));
+        $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1");
+        $owner=$page(1);
+        preparedReplyCheck('Assignment preserves the same AI sale without creating a draft, shortcut or booking claim',
+            ($owner['idea_lane']??null)==='both' && $owner['sort']===$waiting['sort'] && $owner['sort']===$page(2)['sort']
+            && $owner['idea']['action']==='prepare_selection' && !$owner['idea']['ghost'] && $owner['turn']===null);
+        $pdo->mutate("UPDATE messages SET text='Подскажите, сколько ночей?' WHERE id=5");
+        preparedReplyCheck('Unbound night counts stay in urgent replies only',
+            ($page(1)['idea_lane']??null)==='urgent' && ($page(2)['idea_lane']??null)==='urgent');
+    } finally {
+        if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,
+            modeled_conversion_profile_sources, modeled_conversion_profiles_state');
+    }
+})();
+
 (static function(): void {
     $pdo = preparedReplyFixture();
     preparedReplyPortraitSchema($pdo);
@@ -522,6 +579,43 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
+    // A manually resolved questionnaire is not a new sale after a fresh
+    // session. The last real turn still owns an unanswered, live request.
+    $adminCards=static fn()=>array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
+    $restart=static function(int $id,int $at,string $type,string $text) use($pdo,$stamp,$utc):void {
+        $pdo->mutate("INSERT INTO messages VALUES($id,616,'inbound','customer',".$pdo->quote($text).",
+            '".$utc($at)."','telegram',".$pdo->quote($stamp($at,['type'=>$type])).",'guest616','control')");
+    };
+    foreach (['message'=>'/start entry_token','start'=>'/start','bot_started'=>'/start'] as $type=>$command) {
+        $restart(61606,$now-60,$type,$command);
+        preparedReplyCheck("A genuine $type restart cannot promote an old completed questionnaire to a first check",
+            !isset($testCards($now)[616]['idea']['sales_check']) && !isset($adminCards()[616]['idea']['sales_check'])
+            && Manager3IdeaFeed::forecastAudit($pdo,2,[616],$now)[616]['priority']==='quiet');
+        $pdo->mutate("DELETE FROM messages WHERE id=61606");
+    }
+    $restart(61606,$now-60,'message','/start');
+    $pdo->mutate("INSERT INTO messages VALUES(61607,616,'outbound','ai','Здравствуйте','".$utc($now-50)."',
+        'telegram',".$pdo->quote($stamp($now-50)).",'','hello')");
+    preparedReplyCheck('A bot greeting after a restart cannot restore an older first check',
+        !isset($testCards($now)[616]['idea']['sales_check']));
+    $pdo->mutate("UPDATE messages SET metadata_json='{}' WHERE id=61606");
+    preparedReplyCheck('A legacy /start without a clock still isolates the earlier questionnaire after a greeting',
+        !isset($testCards($now)[616]['idea']['sales_check']) && !isset($adminCards()[616]['idea']['sales_check'])
+        && Manager3IdeaFeed::forecastAudit($pdo,2,[616],$now)[616]['priority']==='quiet');
+    $restart(61608,$now-30,'message','Подберите тур на двоих в Турцию');
+    $fresh=$testCards($now)[616];
+    preparedReplyCheck('A genuine new question after a restart still belongs to the reply queue and sales feed',
+        $fresh['idea_next']==='reply' && $fresh['turn']===61608 && $fresh['idea_lane']==='both'
+        && !isset($fresh['idea']['sales_check']) && $fresh['sort']===$adminCards()[616]['sort']);
+    $pdo->mutate("DELETE FROM messages WHERE id BETWEEN 61606 AND 61608");
+    $restart(61601,$handoff-105,'message','/start');
+    preparedReplyCheck('Questionnaire answers on different sides of a restart cannot be combined',
+        !isset($testCards($now)[616]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM messages WHERE id=61601");
+    $restart(61598,$handoff-180,'message','/start');
+    preparedReplyCheck('An independent complete questionnaire after a restart still gets a first check',
+        ($testCards($now)[616]['idea']['sales_check']??null)==='first_check');
+    $pdo->mutate("DELETE FROM messages WHERE id=61598");
     $pdo->mutate("UPDATE messages SET text='05.02.' WHERE id=61600");
     preparedReplyCheck('A short numeric answer alone cannot establish the date of an unanswered handoff',
         !isset($testCards($now)[616]['idea']['sales_check']));

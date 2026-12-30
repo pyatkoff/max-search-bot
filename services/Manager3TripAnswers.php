@@ -259,6 +259,52 @@ final class Manager3TripAnswers
         return ModeledConversionQuestionnaireContext::field($question);
     }
 
+    /** Two adjacent pairs from the AI form. The departure is the only
+     * derived fact, never the number of nights in the bot's example. */
+    private static function clarifiedTrip(string $prompt,string $request,int $at,int $nights): array
+    {
+        if (trim(str_replace("\r\n","\n",$prompt))!=="Опишите поездку одним сообщением или несколькими.\n\n"
+            ."Например: «Хотим из Москвы в Турцию в конце сентября, 2 взрослых и ребёнок 6 лет, 9–11 ночей, отель от 4★, всё включено».\n\n"
+            ."Я уточню только то, чего не хватает.") return [];
+        if (mb_strlen($request,'UTF-8')>240) return [];
+        $request=str_replace('ё','е',mb_strtolower(trim($request," .\n\t\r"),'UTF-8'));
+        $request=preg_replace('~[\s,;]+~u',' ',$request);
+        // Consume one explicit party, one duration and a single departure
+        // independently. Conflicting fields and qualifications leave a residue
+        // which cannot be accepted as a route.
+        $party='~\b(?:на |для )?((?:[1-6]|[а-я]{3,8}) взросл(?:ый|ая|ые|ых|ого))\b'
+            .'(?:(?: и | *\+ *| )(без детей|[1-3] (?:ребенок|ребенка|детей))\b)?~u';
+        if (preg_match_all($party,$request,$groups,PREG_SET_ORDER)!==1 || AdultsParser::parse($groups[0][1])===null
+            || (isset($groups[0][2]) && ChildrenParser::parse($groups[0][2])===null)) return [];
+        $days='~\bна ([1-9]\d?) (?:день|дня|дней)\b~u';
+        if (preg_match_all($days,$request,$duration)!==1 || !in_array((int)$duration[1][0],[$nights,$nights+1],true)) return [];
+        $date='~(?<![\pL\d./+-])(?:вылет |с )?(\d{1,2}(?:\.\d\d(?:\.20\d\d)?| '
+            .'(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?: 20\d\d)?))(?![\pL\d./+-])~u';
+        if (preg_match_all($date,$request,$departure)!==1) return [];
+        $dates=Manager3TripFit::request($departure[1][0],$at);
+        if (!isset($dates['from'],$dates['until']) || $dates['from']!==$dates['until']) return [];
+        $route=preg_replace([$party,$days,$date,'~\b(?:завтраки|все включено|полупансион)\b~u',
+            '~\b(?:отель )?[1-5] *(?:звезд[аы]?\b|[*★])~u'],' ',$request);
+        $route=trim(preg_replace('~ +~u',' ',$route));
+        $route=preg_replace('~\A(?:(?:хотим|хочу|подберите|нужен) )?(?:тур )?~u','',$route);
+        if (preg_match('~\A((?:из )?[\pL-]{2,32}) (.+)\z~uD',$route,$origin)
+            && Manager3OfferGap::cityKey($origin[1])!==null) $route=$origin[2];
+        $route=preg_replace('~\A(?:в|на) ~u','',$route);
+        if (!preg_match('~\A([\pL-]{2,32})(?: ([\pL-]{2,32}))?\z~uD',$route,$place)) return [];
+        $country=Manager3TripFit::destination($place[1]);
+        if (!$country || Manager3TripFit::destination($route)!==$country) return [];
+        if (isset($place[2])) {
+            $cityCountry=Manager3TripFit::destination($place[2]);
+            if ($cityCountry===null) {
+                $iso=TravelNames::airportCountryIso($place[2]);
+                $cityCountry=['TR'=>'Турция','EG'=>'Египет','TH'=>'Таиланд','AE'=>'ОАЭ','VN'=>'Вьетнам','MV'=>'Мальдивы',
+                    'CN'=>'Китай','LK'=>'Шри-Ланка','ID'=>'Индонезия','IN'=>'Индия','CU'=>'Куба','CY'=>'Кипр','IT'=>'Италия'][$iso]??null;
+            }
+            if ($cityCountry!==$country) return [];
+        }
+        return ['from'=>$dates['from'],'until'=>$dates['until']];
+    }
+
     private static function pairs(array $rows,?array $refs,bool $handoff=false): array
     {
         $out=[];
@@ -266,7 +312,7 @@ final class Manager3TripAnswers
         $seen=[];
         $ageCount=$familyCount=null;
         $repeated=false;
-        $period=null;
+        $period=$hotelNights=null;
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
@@ -283,6 +329,12 @@ final class Manager3TripAnswers
                     || !empty($meta['forward_origin']) || !empty($meta['attachments'])
                     || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
             }
+            if ($handoff && $i===0 && trim($q['body'])==='Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».') {
+                if (!preg_match('~\A([1-9]\d?) ноч(?:ь|и|ей)[.]?\z~iuD',trim($a['body']),$n) || (int)$n[1]>28) return [];
+                $hotelNights=(int)$n[1];
+                continue;
+            }
+            if ($hotelNights!==null) return self::clarifiedTrip($q['body'],$a['body'],$a['at'],$hotelNights);
             $field=self::prompt($q['body']);
             // With a pending form only, bind a period choice to the adjacent
             // original answer. Prompt dates alone are not customer evidence.

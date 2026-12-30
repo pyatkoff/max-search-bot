@@ -1132,8 +1132,11 @@ $periodSequence=[87=>$resortSequence[89],88=>substr($left,0,5).'-'.substr($right
         ."«Любой вылет» — можно вылететь в любой день с $left по $right.\nНапишите подходящий вариант или «Позвать менеджера».",
     90=>'Даты поездки',94=>'Египет',99=>'Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.',100=>'5-7']+$resortSequence;
 ksort($periodSequence);
+$aiTrip=[97=>"Опишите поездку одним сообщением или несколькими.\n\nНапример: «Хотим из Москвы в Турцию в конце сентября, 2 взрослых и ребёнок 6 лет, 9–11 ночей, отель от 4★, всё включено».\n\nЯ уточню только то, чего не хватает.",
+    98=>"Казань Египет Хургада $left на 8 дней 3 взрослых без детей завтраки 4 звезды",
+    99=>'Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».',100=>'8 ночей'];
 foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$resortSequence],
-    [true,$periodSequence],[false,$periodSequence]] as [$token,$form]) {
+    [true,$periodSequence],[false,$periodSequence],[true,$aiTrip],[false,$aiTrip]] as [$token,$form]) {
     $pdo->exec('SAVEPOINT observed_family');
     $familyTail=$journalAnswers($form);
     $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
@@ -1184,12 +1187,13 @@ foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$reso
     valueCheck(!empty($value['confirmed_request']) && $value['days']===17 && $value['value_rub']>$neutral['value_rub']
         && $value['source']==='baseline' && $value['base_rub']===10000 && !isset($value['priced']) && !isset($value['fit']),
         'a journalled questionnaire retains the exact departure after a semantic barrier '.($token?'with Ghost':'with queue proof'));
-    foreach (["UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[4]')",
+    $evidenceIndex=$form===$aiTrip?0:4;
+    foreach (["UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[$evidenceIndex]')",
         "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101",
         "UPDATE modeled_conversion_stream_versions SET observed_at_unix=$now+1 WHERE source_id=101",
         "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=101",
-        "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=96",
-        "UPDATE messages SET text='другой город' WHERE id=".($form===$resortSequence ? 92 : 88)] as $change) {
+        "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=".($form===$aiTrip ? 99 : 96),
+        "UPDATE messages SET text='другой город' WHERE id=".($form===$aiTrip ? 98 : ($form===$resortSequence ? 92 : 88))] as $change) {
         $pdo->exec("SAVEPOINT broken_family; $change");
         valueCheck(!isset($familyForecast()['confirmed_request']),'an unverified answer or handoff cannot confirm family timing');
         $pdo->exec('ROLLBACK TO broken_family; RELEASE broken_family');
@@ -1223,6 +1227,31 @@ foreach ([[1=>'03.01-11.01'],[3=>'Не знаю'],[2=>'Даты?'],[13=>'9'],[0=
     valueCheck(!$parseRange(array_replace($rangeForm,$invalid)),'broken, inconsistent or impossible periods are not verified departures');
 }
 valueCheck(!$parseRange($rangeForm,3),'edited period selection cannot supply timing');
+$short=array_values($aiTrip);
+$short[1]='Казань египет Хургада 4 января на 8 дней 3 взрослых без детей завтраки 4 звезды';
+valueCheck($parseRange($short)===['from'=>$d1,'until'=>$d1]
+    && $parseRange(array_replace($short,[3=>'7 ночей']))===['from'=>$d1,'until'=>$d1],
+    'only the customer departure survives a precise hotel-night clarification after a complete AI request');
+foreach (['Вылет 04.01.2032, из Москвы в Турцию, 2 взрослых и 1 ребёнок, на 8 дней',
+    'Хотим в Египет с 4 января на 8 дней, двое взрослых',
+    'Вьетнам Дананг 4 января на 8 дней 3 взрослых',
+    'Подберите тур из Казани в ОАЭ, 3 взрослых + 2 детей, на 8 дней, с 04.01, всё включено',
+    '1 взрослый, Индия 4 января 2032 на 8 дней отель 4*'] as $literal) {
+    valueCheck($parseRange(array_replace($short,[1=>$literal]))===['from'=>$d1,'until'=>$d1],
+        'the same trip fields can be reordered without inferring an unmentioned child count');
+}
+foreach ([[0=>'Напишите о поездке'],[1=>'4 января на 8 дней 3 взрослых без детей'],
+    [1=>'Казань Египет 4 января на 8 дней'],[1=>'Казань Египет или Турция 4 января на 8 дней 3 взрослых без детей'],
+    [1=>'Казань Египет 4 января 2031 на 8 дней 3 взрослых без детей'],[1=>$short[1].', но пока подумаем'],
+    [1=>'Египет обратно 4 января на 8 дней 3 взрослых'],[1=>'Египет если 4 января на 8 дней 3 взрослых'],
+    [1=>'Не Турция 4 января на 8 дней 3 взрослых'],[1=>'Кроме Турции 4 января на 8 дней 3 взрослых'],
+    [1=>'Египет Турция 4 января на 8 дней 3 взрослых'],[1=>'Египет Дананг 4 января на 8 дней 3 взрослых'],
+    [1=>'Египет с 4 января на 8 дней 2 взрослых и 1 ребёнок, без детей'],
+    [1=>'Египет 4 января на 8 дней 2 взрослых 3 взрослых'],[1=>'Египет с 4 января на 8 дней 2 взрослых до 10 января'],
+    [2=>'Сколько ночей?'],[3=>'15 ночей'],[3=>'7'],[3=>'7 дней'],[3=>'7 ночей, передумали']] as $bad) {
+    valueCheck(!$parseRange(array_replace($short,$bad)),'a loose, ambiguous or incomplete AI exchange cannot establish timing');
+}
+foreach (range(0,3) as $edited) valueCheck(!$parseRange($short,$edited),'all four original turns must be intact');
 $quoteIntent=Manager3IdeaInterest::evidence(['input_id'=>20,'input_meta'=>json_encode(ConversationRecordClock::stamp([],$winter)),
     'input_text'=>'Цена 180тыс на двоих']);
 valueCheck($quoteIntent['interest']==='request' && !isset($quoteIntent['trip']['budget']),

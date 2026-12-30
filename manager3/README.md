@@ -205,6 +205,13 @@ cut off older evidence. Never infer interest, a delivered offer or a sale from
 a manager action. The diagnostics count these inputs separately from priced
 estimates. If the evidence is insufficient, retain the general estimate.
 
+If the CRM has no usable transition, the last incoming record can
+independently establish how long the conversation has been inactive.
+Recheck the owner, recipient, conversation, current inbound, latest row
+and dates first. A later manager message cannot make the customer action
+more recent. A new launch ends the older questionnaire, including after
+an automated greeting. No old price or previous booking intent crosses it.
+
 An independent read-only check counts all permitted native MAX and Telegram CRM results and wins (`crm_total`, `crm_total_sales`). It inspects the latest 100 results for a unique bound trip, a live V3 value frozen on the initial input before the result and a contemporaneous manager confirmation within a completed 30-day horizon. A sale dated on the forecast day is ambiguous and excluded. An unknown outcome is never a loss. This tests the saved V3 source only. The optional Brier score in millionths requires at least ten matched sales and ten losses. Aggregate absolute commission error uses the larger of forecast and proxy totals as denominator, expressed in basis points. It requires ten priced sales and ten losses. With a zero readiness flag the corresponding score is unavailable. Neither check writes forecasts or updates calibration.
 
 After migration 129 the existing AnyTour preparation tick uses spare time after its normal work for two independent private captures. No new schedule is installed. Each tick handles up to 48 dialogue candidates and one page of confirmed trips. A rolling cursor prevents starvation behind rejected rows. Reads of the UI and diagnostics never record a forecast. An interrupted or skipped pass leaves the feed usable.

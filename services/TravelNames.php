@@ -103,6 +103,14 @@ final class TravelNames
         return ['kind'=>'airport','iata'=>$code,'catalog_candidates'=>$row['catalog_candidates'] ?? []];
     }
 
+    /** A single unambiguous airport can corroborate an explicit destination. */
+    public static function airportCountryIso(string $name): ?string
+    {
+        $airport = self::field('аэропорт '.$name);
+        if (($airport['kind'] ?? null) !== 'airport') return null;
+        return self::index()['data']['airports'][$airport['iata']]['iso'] ?? null;
+    }
+
     /** Whole field answer only. Never consume a destination or other trip facts as part of the city. */
     public static function field(string $text): ?array
     {

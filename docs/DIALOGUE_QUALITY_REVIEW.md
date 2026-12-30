@@ -191,6 +191,12 @@ reads. Restart if a source changes, access changes or a cursor expires.
   exchange. Assignment, contact and attempt describe CRM activity only.
   An attempt does not prove delivery. None of these labels grants contact
   permission or supplies a trip price, departure or sale.
+  `recency` uses only the validated customer action date and whether later
+  activity followed. It never gives evidence of delivery or purchase intent.
+  Count **every** `general_*` value as `general`. Suffixes distinguish a
+  session restart, a missing or unsuitable current signal, unavailable
+  source, inconsistent event, missing record link, calendar date conflict
+  or a session boundary. These are broad audit categories only.
 * `priority` identifies the commercial or operational category. To check a
   sales rank use `all_cursor` and match the dialogue and activity markers.
 

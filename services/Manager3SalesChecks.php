@@ -279,8 +279,15 @@ final class Manager3SalesChecks
             if (!$last['handoff'] || !$pos || $now-$at<self::DAY) return null;
             $answers=0;$date=false;
             foreach ($list as $i=>$m) {
-                if ($m['sender_type']!=='customer' || $m['direction']!=='inbound' || !($v=self::clean($m,$now))
-                    || $v[0]>$at || $at-$v[0]>3600 || ($v[1]['type']??'message')!=='message'
+                if ($m['sender_type']!=='customer' || $m['direction']!=='inbound') continue;
+                // A legacy launch can end the questionnaire without a trusted
+                // clock. Only a verified turn may supply an answer or date.
+                $v=self::clean($m,$now);
+                $meta=$v[1]??json_decode($m['meta']??'',true,32);
+                $type=$meta['type']??'message';
+                if (in_array($type,['start','bot_started'],true) || ($type==='message' && empty($meta['attachments'])
+                    && empty($meta['is_bot']) && preg_match('~^/start(?:\s+\S+)?$~iD',trim((string)$m['body'])))) break;
+                if (!$v || $v[0]>$at || $at-$v[0]>3600 || $type!=='message'
                     || !empty($v[1]['attachments']) || !$v[2] || $v[2][0]==='/') continue;
                 ++$answers;
                 if (self::future($v[2],$v[0],$now)!==null || preg_match('~\b(?:январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь) 20\d\d\b~iu',$v[2])) $date=true;
