@@ -73,11 +73,8 @@ class PostTourService
         $claimUrl = '';
         $claim = MaxSearchApi::getLastClaimForChat($chatId);
         if (is_array($claim) && $claim) {
-            $claimUrl = ProjectConfig::searchUrlFromClaim(
-                $claim,
-                (string)MaxSearchApi::getLatestYclid($chatId)
-            );
-            $buttons[] = ButtonFactory::row(ButtonFactory::url('🔥 Вернуться к турам', $claimUrl));
+            $claimUrl = TourResultsService::returnUrl($chatId, $claim);
+            if ($claimUrl !== '') $buttons[] = ButtonFactory::row(ButtonFactory::url('🔥 Вернуться к турам', $claimUrl));
         }
 
         $channelName = self::channelName();

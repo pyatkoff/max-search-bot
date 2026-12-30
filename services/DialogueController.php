@@ -155,9 +155,10 @@ class DialogueController
             // contract lists departure first. Consume only a whole resort answer.
             if (($missing[0] ?? '') === 'city' && in_array('country', $missing, true)
                 && SourceHandlingService::qualifyingTurn($chatId)
-                && ($resort = DestinationResolver::resortAnswer($plainText)) !== null
+                && (($resort = DestinationResolver::resortAnswer($plainText)) !== null
+                    || (ProjectConfig::projectId() === 'anytour' && DestinationResolver::requestedResort($plainText) !== null))
                 && SourceHandlingService::wantsAnotherHotel($chatId)) {
-                if (DestinationResolver::resolveAndStore($chatId, $plainText, $resort) !== []) {
+                if (DestinationResolver::resolveAndStore($chatId, $plainText, $resort, $resort === null) !== []) {
                     NeedProgressionService::advance($chatId);
                 } else {
                     MissingFieldQuestionService::sendText($chatId,

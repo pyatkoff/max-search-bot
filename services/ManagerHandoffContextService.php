@@ -23,6 +23,11 @@ class ManagerHandoffContextService
             }
         }
         $summary = trim(ManagerSummaryService::build($state));
+        if ($chatId !== null && !empty($state['destination']['country'])) {
+            require_once __DIR__.'/DestinationResolver.php';
+            $resort = DestinationResolver::resortForCountry($chatId, (string)$state['destination']['country']);
+            if ($resort !== '') $summary .= "\nКурорт — ".$resort;
+        }
         $hotelIntent = $handoffContext['hotel_request_intent'] ?? null;
         if (is_array($hotelIntent) && in_array($hotelIntent['status'] ?? '', ['post_hotel','catalog_hotel','custom_request','unconfirmed'], true)
             && is_string($hotelIntent['label'] ?? null) && is_string($hotelIntent['source_hotel_name'] ?? null)) {

@@ -71,14 +71,24 @@ class ProjectConfig
         return $url;
     }
 
-    public static function searchUrlFromSavedData(array $savedData, array $statusMap, string $yclid = ''): string
+    public static function searchUrlFromSavedData(array $savedData, array $statusMap, string $yclid = '', string $resort = ''): string
     {
-        return self::searchUrl(TourSearchHandoffService::queryFromSavedData($savedData, $statusMap, $yclid));
+        $query = TourSearchHandoffService::queryFromSavedData($savedData, $statusMap, $yclid);
+        return self::tripUrl($query, $resort);
     }
 
-    public static function searchUrlFromClaim(array $claim, string $yclid = ''): string
+    public static function searchUrlFromClaim(array $claim, string $yclid = '', string $resort = ''): string
     {
-        return self::searchUrl(TourSearchHandoffService::queryFromClaim($claim, $yclid));
+        return self::tripUrl(TourSearchHandoffService::queryFromClaim($claim, $yclid), $resort);
+    }
+
+    private static function tripUrl(array $query, string $resort): string
+    {
+        if ($resort !== '' && self::projectId() === 'anytour') {
+            // Search3 owns the country crosswalk and checks the name against its live catalog.
+            $query['resortName'] = $resort;
+        }
+        return self::searchUrl($query);
     }
 
     public static function claimUrl(string $code, string $yclid = ''): string

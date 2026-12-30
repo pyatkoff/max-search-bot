@@ -23,6 +23,11 @@ final class ExistingWizardStepApplicationService
             $value,
             MaxSearchApi::$statusStart
         );
+        if ($applied && $observeCustomerInput && isset(MaxSearchApi::$statusContryChoose)
+            && (int)$statusId === (int)MaxSearchApi::$statusContryChoose
+            && is_callable([DestinationResolver::class, 'reconcileWizardCountry'])) {
+            DestinationResolver::reconcileWizardCountry($chatId, (int)$value);
+        }
         if ($applied && $observeCustomerInput && class_exists('ConversationRecorder', false)
             && method_exists('ConversationRecorder', 'wizardValueApplied')) {
             try {
