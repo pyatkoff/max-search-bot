@@ -11,6 +11,9 @@ require_once __DIR__.'/ModeledConversionStream.php';
  *  No transcript, customer identity or answer references leave this read. */
 final class Manager3TripAnswers
 {
+    public const PERIOD='~\AЧто означают эти даты\?\R«Даты поездки» — нужно вылететь (\d\d\.\d\d(?:\.\d{4})?) и вернуться (\d\d\.\d\d(?:\.\d{4})?)\.\R'
+        .'«Любой вылет» — можно вылететь в любой день с \1 по \2\.\RНапишите подходящий вариант или «Позвать менеджера»\.\z~uD';
+
     /** The journal adapter records message identities independently of the
      * semantic extractor. An identity alone never admits a body or a price. */
     public static function sourceRefs(?string $json,int $cursor,int $cutoff): array
@@ -263,6 +266,7 @@ final class Manager3TripAnswers
         $seen=[];
         $ageCount=$familyCount=null;
         $repeated=false;
+        $period=null;
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
@@ -280,6 +284,16 @@ final class Manager3TripAnswers
                     || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
             }
             $field=self::prompt($q['body']);
+            // With a pending form only, bind a period choice to the adjacent
+            // original answer. Prompt dates alone are not customer evidence.
+            if ($period!==null && $field!=='date') return [];
+            if ($handoff && preg_match(self::PERIOD,trim($q['body']),$bounds)) {
+                if (isset($seen['date'])) return [];
+                $choice=mb_strtolower(trim($a['body']),'UTF-8');
+                if (!in_array($choice,['даты поездки','любой вылет'],true)) return [];
+                $period=[$choice,$bounds[1],$bounds[2]];
+                continue;
+            }
             // Count an exact age list only to reconcile the adjacent explicit
             // child count. Never store ages or infer a party from ages alone.
             if ($field==='ages') {
@@ -320,7 +334,21 @@ final class Manager3TripAnswers
                 $out['min_nights']=(int)$n[0][0];
                 $out['max_nights']=(int)end($n[0]);
             } elseif ($field==='date') {
-                $out+=Manager3TripFit::request($text,$a['at']);
+                $dates=Manager3TripFit::request($text,$a['at']);
+                if ($period!==null) {
+                    if (!isset($dates['from'],$dates['until']) || $dates['from']>=$dates['until']) return [];
+                    foreach (['from'=>1,'until'=>2] as $key=>$part) {
+                        $day=(new DateTimeImmutable('@'.$dates[$key]))->setTimezone(new DateTimeZone('Europe/Moscow'));
+                        if ($day->format(strlen($period[$part])===5?'d.m':'d.m.Y')!==$period[$part]) return [];
+                    }
+                    if ($period[0]==='даты поездки') {
+                        if (!isset($out['min_nights']) || $out['min_nights']*86400>$dates['until']-$dates['from']) return [];
+                        $dates['until']=$dates['from'];
+                    }
+                    $seen['period']=true;
+                    $period=null;
+                }
+                $out+=$dates;
             } elseif ($field==='city' && $handoff && array_keys($seen)===['date','nights','children','adults','city']
                 && isset($familyCount,$out['from'],$out['until']) && $out['from']===$out['until']
                 && $out['children']===$familyCount && Manager3OfferGap::cityKey($text)!==null) {
@@ -334,10 +362,11 @@ final class Manager3TripAnswers
                 elseif ($handoff) $resort=Manager3TripFit::islandOrResort($text);
             }
         }
+        if ($period!==null) return [];
         // A resort in the destination answer can confirm a complete pending
         // request. Never treat another resort in that country as a quote match.
         if (isset($resort['destination'],$city)) return self::confirmedDates($out+$resort);
-        if ($handoff) return $refs===null ? self::confirmedDates($out) : [];
+        if ($handoff) return $refs===null || isset($seen['period'],$city) ? self::confirmedDates($out) : [];
         if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
     }

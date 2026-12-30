@@ -109,3 +109,53 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && ($after['source']??null)==='sol' && $after===$project(2,1)[0] && $after===$project(0,1)[0]
         && !$pdo->sourceWriteAttempts && !$pdo->cacheWrites && !$pdo->inTransaction());
 })();
+
+(static function():void {
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    $now=time();
+    $stamp=static fn(int $ago,array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$now-$ago)));
+    $utc=static fn(int $ago)=>gmdate('Y-m-d H:i:s',$now-$ago);
+    $boundary=[ManagerReplyQueueService::SEND_BOUNDARY=>['version'=>1,'customer_message_id'=>3,'request_event_id'=>0]];
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        CREATE TABLE manager_send_attempts(conversation_id INTEGER,state VARCHAR(16),result_json TEXT,updated_at TEXT);
+        INSERT INTO customer_channels VALUES(101,10,'anytour','telegram','guest','room');
+        UPDATE conversations SET customer_channel_id=101,external_chat_id='room',last_message_at='".$utc(10)."';
+        UPDATE messages SET text='Завтра забронирую этот отель.',sender_id='guest',created_at='".$utc(3700)."',
+            metadata_json=".$stamp(3700)." WHERE id=2;
+        INSERT INTO messages VALUES
+            (3,101,'inbound','customer','📎 Фото','".$utc(3680)."','telegram',".$stamp(3680,['attachments'=>[['type'=>'photo']]]).",'guest','pic'),
+            (4,101,'outbound','manager','Стоимость 190 000 RUB','".$utc(3600)."','telegram',".$stamp(3600,$boundary).",'1','quote'),
+            (5,101,'inbound','customer','Спасибо!','".$utc(10)."','telegram',".$stamp(10).",'guest','thanks')");
+    ProjectAccessService::initializeReadOnly();
+    $page=static fn(int $actor,int $offset=0)=>Manager3IdeaFeed::page($pdo,$actor,$actor===1?'manager':'admin',
+        gmdate('Y-m-d H:i:s',$now+$offset))[0]??null;
+    $before=$page(1);
+    $job=ManagerAutomaticDraftService::request(101,5);
+    $run=ManagerAutomaticDraftService::run($job,true,static fn()=>['next_action'=>'no_contact','draft'=>null]);
+    $rows=$pdo->query('SELECT c.*,5 latest_message_id FROM conversations c')->fetchAll(PDO::FETCH_ASSOC);
+    $signals=Manager3IdeaSignals::read($pdo,1,$rows);
+    preparedReplyCheck('Only the owner has a verified private no-contact recommendation after a thank-you',
+        ($before['idea']['sales_check']??null)==='decision' && $run['state']==='ready'
+        && ($signals[101]['next_action']??null)==='no_contact'
+        && (Manager3IdeaSignals::read($pdo,2,$rows,'admin')[101]['next_action']??null)===null);
+    $writes=$pdo->cacheWrites;
+    $owner=$page(1);
+    $admin=$page(2);
+    preparedReplyCheck('A private reply hold after a quote cannot hide a separate dated internal booking check',
+        ($owner['idea']['sales_check']??null)==='decision' && $owner['idea_lane']==='sale'
+        && $owner['sort']===$admin['sort'] && $owner['sort']===$before['sort']
+        && $owner['idea_next']==='review' && $owner['turn']===null && !$owner['idea']['ghost']
+        && !isset($owner['deferral']) && !isset($page(1,2*86400)['idea']['sales_check'])
+        && (Manager3IdeaSignals::read($pdo,1,$rows)[101]['next_action']??null)==='no_contact'
+        && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);
+    $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=4");
+    preparedReplyCheck('An unverified quote cannot promote a thank-you held by the owner',
+        !empty($page(1)['idea']['backlog']) && !empty($page(2)['idea']['backlog']));
+    $pdo->mutate("UPDATE messages SET external_message_id='quote' WHERE id=4;
+        UPDATE messages SET text='Больше не пишите' WHERE id=5");
+    preparedReplyCheck('An explicit refusal after the same price still blocks both projections',
+        $page(1)===null && $page(2)===null);
+})();

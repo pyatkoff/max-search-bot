@@ -105,6 +105,12 @@ final class Manager3IdeaInterest
             .'|не будем|не поедем|не интересует|не подбирайте|не ищите|отменили|не ?актуально|в прошлом году)\b~iu',$text)) return null;
         $signals = ModeledConversionTextSignals::scan($text);
         if ($signals['explicit_decline']) return null;
+        // Explicit price and party after a handoff indicate continued demand.
+        // Neither the full group size nor a total RUB budget follows from it.
+        if (empty($metadata['is_hidden']) && empty($metadata['is_spam'])
+            && empty($metadata['linked_message']) && !isset($metadata['edited_at'])
+            && preg_match('~\A(?:цена|бюджет) (?:до )?[1-9]\d{1,3} *тыс\.?(?: (?:руб\.?|₽))? на '
+                .'(?:двоих|троих|четверых|[1-6] (?:чел\.?|взрослых))[.!?]*\z~iu',$text)) return 'request';
         // Only a complete question about how to buy, never the state of an existing booking.
         if (empty($metadata['is_hidden']) && empty($metadata['is_spam']) && !isset($metadata['edited_at'])
             && preg_match('~\A(?:(?:а|и|подскажите|пожалуйста|спасибо|здравствуйте|добрый день)[ ,.!]+){0,3}'

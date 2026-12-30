@@ -1125,7 +1125,15 @@ $resortSequence=[89=>"Здравствуйте! 👋\nКогда планиру�
     90=>$future->format('d.m.'),91=>'Из какого города планируете вылет?',92=>'Казань',
     93=>'Куда хотите поехать?',94=>'Нячанг',95=>'Сколько будет взрослых туристов?',96=>'2',
     97=>'Будут дети? Если да — сколько?',98=>'Нет',99=>'На сколько ночей планируете поездку?',100=>'9'];
-foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$resortSequence]] as [$token,$form]) {
+$left=$future->format('d.m.Y');
+$right=$future->modify('+7 days')->format('d.m.Y');
+$periodSequence=[87=>$resortSequence[89],88=>substr($left,0,5).'-'.substr($right,0,5),
+    89=>"Что означают эти даты?\n«Даты поездки» — нужно вылететь $left и вернуться $right.\n"
+        ."«Любой вылет» — можно вылететь в любой день с $left по $right.\nНапишите подходящий вариант или «Позвать менеджера».",
+    90=>'Даты поездки',94=>'Египет',99=>'Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.',100=>'5-7']+$resortSequence;
+ksort($periodSequence);
+foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$resortSequence],
+    [true,$periodSequence],[false,$periodSequence]] as [$token,$form]) {
     $pdo->exec('SAVEPOINT observed_family');
     $familyTail=$journalAnswers($form);
     $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
@@ -1187,5 +1195,39 @@ foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$reso
         $pdo->exec('ROLLBACK TO broken_family; RELEASE broken_family');
     }
     $pdo->exec('ROLLBACK TO observed_family; RELEASE observed_family');
+}
+// A prompted clarification is part of the same handoff, never a second
+// free-standing departure date. Use future synthetic dates across New Year.
+$winter=strtotime('2031-12-29 12:00 UTC');
+$rangeForm=[
+    "Здравствуйте! 👋\nКогда планируете отдых? Можно указать примерные даты.",'04.01-11.01',
+    "Что означают эти даты?\n«Даты поездки» — нужно вылететь 04.01.2032 и вернуться 11.01.2032.\n"
+    ."«Любой вылет» — можно вылететь в любой день с 04.01.2032 по 11.01.2032.\nНапишите подходящий вариант или «Позвать менеджера».",
+    'Даты поездки','Из какого города планируете вылет?','Казань','Куда хотите поехать?','Египет',
+    'Сколько будет взрослых туристов?','2','Будут дети? Если да — сколько?','Нет',
+    'Сколько ночей вы хотите провести в отеле? Ночи в дороге не учитывайте.','5-7'];
+$parseRange=static function(array $turns,?int $edited=null) use($winter):array {
+    $rows=[];
+    foreach ($turns as $i=>$text) {
+        $rows[]=['sender_type'=>$i%2?'customer':'ai','direction'=>$i%2?'inbound':'outbound','body'=>$text,
+            'meta'=>json_encode(ConversationRecordClock::stamp($edited===$i?['edited_at'=>1]:[],$winter+$i))];
+    }
+    return Manager3TripAnswers::nativeDates(array_reverse($rows),$winter+count($rows)-1);
+};
+$d1=strtotime('2032-01-04 00:00 Europe/Moscow');
+valueCheck($parseRange($rangeForm)===['from'=>$d1,'until'=>$d1],
+    'fixed trip dates in a confirmed questionnaire do not turn the return into a possible departure');
+valueCheck($parseRange(array_replace($rangeForm,[3=>'Любой вылет']))===['from'=>$d1,'until'=>$d1+7*86400],
+    'an explicit flexible departure keeps its window');
+foreach ([[1=>'03.01-11.01'],[3=>'Не знаю'],[2=>'Даты?'],[13=>'9'],[0=>'Привет'],[7=>'Не знаю']] as $invalid) {
+    valueCheck(!$parseRange(array_replace($rangeForm,$invalid)),'broken, inconsistent or impossible periods are not verified departures');
+}
+valueCheck(!$parseRange($rangeForm,3),'edited period selection cannot supply timing');
+$quoteIntent=Manager3IdeaInterest::evidence(['input_id'=>20,'input_meta'=>json_encode(ConversationRecordClock::stamp([],$winter)),
+    'input_text'=>'Цена 180тыс на двоих']);
+valueCheck($quoteIntent['interest']==='request' && !isset($quoteIntent['trip']['budget']),
+    'a price for an explicit party is a request without assuming the currency or pricing the whole party');
+foreach (['Цена','180тыс','Цена уже изменилась','Если цена 180тыс на двоих','Цена 180тыс на двоих, не надо','Не подходит цена 180 тыс на двоих'] as $weak) {
+    valueCheck(Manager3IdeaInterest::classify($weak,[])!=='request','weak fragments and objections never become new quote requests');
 }
 echo "PASS Manager3 private idea value\n";

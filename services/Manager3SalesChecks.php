@@ -104,7 +104,7 @@ final class Manager3SalesChecks
                 $evidence=$work[$id]['evidence']??null;
                 if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
                 if (($evidence['interest']??null)==='courtesy' && ($kept=self::acknowledgedDecision($row,$list,$evidence,$now))) {
-                    $out[$id]=$kept;
+                    $out[$id]=$kept+['acknowledged'=>true];
                     continue;
                 }
                 if ($work[$id]['needed']) continue;
