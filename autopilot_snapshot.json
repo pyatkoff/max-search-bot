@@ -1,16 +1,16 @@
 {
     "ok": true,
     "schema_version": 1,
-    "generated_at": "2026-12-29T23:37:43+00:00",
+    "generated_at": "2026-12-30T00:04:03+00:00",
     "production": {
-        "sha": "9aa568235828c5de12c16fa0023a7cc4beb89392",
+        "sha": "32e26eece6528e04e47000431882c6ffc7ef8108",
         "branch": "main"
     },
     "manager_mcp_discovery": {
         "sampled_count": 20,
         "recent_attempts": [
             {
-                "at": "2026-12-30T02:35:13+03:00",
+                "at": "2026-12-30T03:03:17+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -24,7 +24,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:35:06+03:00",
+                "at": "2026-12-30T03:03:16+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -38,7 +38,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:58+03:00",
+                "at": "2026-12-30T03:03:16+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -52,7 +52,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:54+03:00",
+                "at": "2026-12-30T03:03:15+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -66,7 +66,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:47+03:00",
+                "at": "2026-12-30T03:03:15+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -80,7 +80,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:42+03:00",
+                "at": "2026-12-30T03:03:15+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -94,7 +94,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:35+03:00",
+                "at": "2026-12-30T03:03:14+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -108,7 +108,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:31+03:00",
+                "at": "2026-12-30T03:03:14+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -122,7 +122,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:23+03:00",
+                "at": "2026-12-30T03:03:13+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -136,7 +136,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:19+03:00",
+                "at": "2026-12-30T03:03:13+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -150,7 +150,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:11+03:00",
+                "at": "2026-12-30T03:03:12+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -164,7 +164,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:34:07+03:00",
+                "at": "2026-12-30T03:03:12+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -178,7 +178,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:59+03:00",
+                "at": "2026-12-30T03:03:11+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -192,7 +192,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:55+03:00",
+                "at": "2026-12-30T03:03:11+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -206,7 +206,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:47+03:00",
+                "at": "2026-12-30T03:03:11+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -220,7 +220,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:43+03:00",
+                "at": "2026-12-30T03:03:10+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -234,7 +234,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:35+03:00",
+                "at": "2026-12-30T03:03:10+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -248,7 +248,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:31+03:00",
+                "at": "2026-12-30T03:02:36+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -262,7 +262,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:24+03:00",
+                "at": "2026-12-30T03:02:36+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -276,7 +276,7 @@
                 "rpc_error": null
             },
             {
-                "at": "2026-12-30T02:33:23+03:00",
+                "at": "2026-12-30T03:02:35+03:00",
                 "surface": "legacy",
                 "http_method": "POST",
                 "credential_header": "bearer",
@@ -295,12 +295,12 @@
         "tick": {
             "available": true,
             "stale": false,
-            "age_seconds": 55,
+            "age_seconds": 14,
             "state": "ok",
             "stage": "complete",
-            "last_started_at": "2026-12-29T23:36:01Z",
-            "last_finished_at": "2026-12-29T23:36:03Z",
-            "last_success_at": "2026-12-29T23:36:03Z",
+            "last_started_at": "2026-12-30T00:03:01Z",
+            "last_finished_at": "2026-12-30T00:03:03Z",
+            "last_success_at": "2026-12-30T00:03:03Z",
             "last_error_at": "2026-10-21T16:39:01Z",
             "last_error_stage": "bootstrap",
             "counts": {
@@ -374,7 +374,7 @@
             "pending_count": 31,
             "overdue_count": 31,
             "stuck_count": 31,
-            "oldest_wait_seconds": 6729291,
+            "oldest_wait_seconds": 6730870,
             "routing_blocked_count": 0
         },
         "push": {
@@ -406,9 +406,9 @@
                 "waiting": 7,
                 "assigned_to_others": 93,
                 "load_ms": {
-                    "all": 194.8,
-                    "mine": 16.8,
-                    "waiting": 34.8
+                    "all": 202.1,
+                    "mine": 18.5,
+                    "waiting": 36.5
                 },
                 "sample_check": {
                     "ok": true,
@@ -428,9 +428,9 @@
                 "waiting": 7,
                 "assigned_to_others": 93,
                 "load_ms": {
-                    "all": 190.3,
-                    "mine": 8.4,
-                    "waiting": 12.2
+                    "all": 192.5,
+                    "mine": 7.8,
+                    "waiting": 12.8
                 },
                 "sample_check": {
                     "ok": true,
@@ -450,9 +450,9 @@
                 "waiting": 9,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 101.3,
-                    "mine": 40.6,
-                    "waiting": 36.7
+                    "all": 105.3,
+                    "mine": 46.2,
+                    "waiting": 40.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -472,9 +472,9 @@
                 "waiting": 10,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 128.8,
-                    "mine": 548.3,
-                    "waiting": 1127.9
+                    "all": 128.5,
+                    "mine": 550.9,
+                    "waiting": 901.8
                 },
                 "sample_check": {
                     "ok": true,
@@ -494,9 +494,9 @@
                 "waiting": 6,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 300.6,
-                    "mine": 194,
-                    "waiting": 97.7
+                    "all": 125.1,
+                    "mine": 88.2,
+                    "waiting": 58.9
                 },
                 "sample_check": {
                     "ok": true,
@@ -516,9 +516,9 @@
                 "waiting": 10,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 233.2,
-                    "mine": 33.6,
-                    "waiting": 58.1
+                    "all": 108.4,
+                    "mine": 18.1,
+                    "waiting": 38.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -538,9 +538,9 @@
                 "waiting": 12,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 196,
-                    "mine": 473.9,
-                    "waiting": 400
+                    "all": 179.5,
+                    "mine": 498.7,
+                    "waiting": 386.2
                 },
                 "sample_check": {
                     "ok": true,
@@ -560,8 +560,8 @@
                 "waiting": 6,
                 "assigned_to_others": 93,
                 "load_ms": {
-                    "all": 209.9,
-                    "mine": 7.6,
+                    "all": 213,
+                    "mine": 7.3,
                     "waiting": 11.6
                 },
                 "sample_check": {
@@ -582,9 +582,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 310.9,
-                    "mine": 6.1,
-                    "waiting": 8
+                    "all": 313.5,
+                    "mine": 5.7,
+                    "waiting": 7.6
                 },
                 "sample_check": {
                     "ok": true,
@@ -604,9 +604,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 400.9,
-                    "mine": 6,
-                    "waiting": 7.2
+                    "all": 428.9,
+                    "mine": 5.9,
+                    "waiting": 7.5
                 },
                 "sample_check": {
                     "ok": true,
@@ -626,9 +626,9 @@
                 "waiting": 0,
                 "assigned_to_others": 0,
                 "load_ms": {
-                    "all": 74.8,
-                    "mine": 33.1,
-                    "waiting": 33.2
+                    "all": 75.4,
+                    "mine": 33.4,
+                    "waiting": 34.4
                 },
                 "sample_check": {
                     "ok": true,
@@ -648,9 +648,9 @@
                 "waiting": 6,
                 "assigned_to_others": 93,
                 "load_ms": {
-                    "all": 179,
-                    "mine": 4.5,
-                    "waiting": 10.9
+                    "all": 195.5,
+                    "mine": 4.6,
+                    "waiting": 12.1
                 },
                 "sample_check": {
                     "ok": true,
@@ -675,7 +675,7 @@
     },
     "live": {
         "window_hours": 1,
-        "since_utc": "2026-12-29 22:37:28",
+        "since_utc": "2026-12-29 23:03:49",
         "summary": {
             "sessions": 1,
             "raw_sessions": 1,
@@ -714,7 +714,7 @@
         "summary": []
     },
     "ops": {
-        "sha": "9aa568235828c5de12c16fa0023a7cc4beb89392",
+        "sha": "32e26eece6528e04e47000431882c6ffc7ef8108",
         "migration": "success",
         "snapshot": "success",
         "live_sessions": "success",
@@ -723,7 +723,7 @@
         "architecture_inventory": "success",
         "website_smoke": "success",
         "health": "success",
-        "reported_at": "2026-12-29T23:37:43Z"
+        "reported_at": "2026-12-30T00:04:03Z"
     },
     "artifacts": {
         "ops": "ops_status.json",
@@ -834,11 +834,11 @@
         "checks": {
             "inventory": [
                 "complete",
-                20710
+                22396
             ],
             "collect": [
                 "complete",
-                3
+                4
             ],
             "retrospective": [
                 "complete",
@@ -854,7 +854,7 @@
             ],
             "observations": [
                 "complete",
-                244
+                699
             ]
         },
         "validation_recorded": 0,
@@ -910,18 +910,18 @@
         "dialogue_replay_late_sales": 0,
         "dialogue_replay_unverified": 3,
         "dialogue_replay_unverified_sales": 3,
-        "observations_total": 364,
-        "observations_individual": 252,
+        "observations_total": 1264,
+        "observations_individual": 965,
         "observations_matched": 0,
         "observations_sales": 0,
         "observations_priced": 0,
-        "observations_compared": 35,
+        "observations_compared": 44,
         "observations_compared_matched": 0,
         "observations_compared_sales": 0
     },
     "paid_daily": {
         "ok": true,
-        "generated_at": "2026-12-29T23:36:58+00:00",
+        "generated_at": "2026-12-30T00:03:18+00:00",
         "timezone": "Europe/Kaliningrad",
         "channel": "max",
         "attribution_basis": "current_saved_traffic_yclid",
@@ -1016,7 +1016,7 @@
     },
     "channel_daily": {
         "ok": true,
-        "generated_at": "2026-12-29T23:36:58+00:00",
+        "generated_at": "2026-12-30T00:03:17+00:00",
         "timezone": "Europe/Kaliningrad",
         "basis": "recorded_conversation_activity",
         "reply_basis": "any_recorded_outbound_manager_message_in_day",
@@ -1314,7 +1314,7 @@
                 "date": "2026-12-30",
                 "partial": true,
                 "since_utc": "2026-12-29 22:00:00",
-                "until_utc": "2026-12-29 23:36:58",
+                "until_utc": "2026-12-30 00:03:17",
                 "channels": [
                     {
                         "channel": "max",
@@ -1366,10 +1366,10 @@
         "draft_limit_reached": false,
         "message_limit_reached": false,
         "error": null,
-        "generated_at": "2026-12-29T23:36:58Z",
+        "generated_at": "2026-12-30T00:03:17Z",
         "window": {
-            "since": "2026-12-22 23:36:58",
-            "until": "2026-12-29 23:36:58",
+            "since": "2026-12-23 00:03:17",
+            "until": "2026-12-30 00:03:17",
             "timezone": "UTC",
             "days": 7,
             "basis": "persisted_generation_cohort"
@@ -1453,7 +1453,7 @@
         }
     },
     "architecture": {
-        "generated_at": "2026-12-29T23:37:40+00:00",
+        "generated_at": "2026-12-30T00:03:59+00:00",
         "areas": {
             "handlers": {
                 "files": 11,
@@ -1467,8 +1467,8 @@
             },
             "services": {
                 "files": 591,
-                "bytes": 8231819,
-                "code_lines": 119274
+                "bytes": 8232549,
+                "code_lines": 119278
             },
             "integrations": {
                 "files": 20,
@@ -1497,8 +1497,8 @@
             },
             "tests": {
                 "files": 882,
-                "bytes": 19236924,
-                "code_lines": 194345
+                "bytes": 19238759,
+                "code_lines": 194370
             },
             "tools": {
                 "files": 253,
