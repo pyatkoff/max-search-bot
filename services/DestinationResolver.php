@@ -150,6 +150,31 @@ class DestinationResolver
         self::store($chatId, $data);
     }
 
+    public static function reconcileWizardCountry($chatId, int $countryId): void
+    {
+        if (ProjectConfig::projectId() !== 'anytour' || !isset(self::getStored($chatId)['requested_resort'])) return;
+        if (self::summaryResort($chatId, $countryId) === '') self::forgetRequestedResort($chatId);
+    }
+
+    /** A later return button must belong to this exact saved search, not just the same country. */
+    public static function bindClaim($chatId, int $countryId, string $code): void
+    {
+        if ($code === '' || self::summaryResort($chatId, $countryId) === '') return;
+        $place = self::getStored($chatId);
+        if (!isset($place['requested_resort'])) return;
+        $place['requested_resort']['claim_digest'] = hash('sha256', $code);
+        self::store($chatId, $place);
+    }
+
+    public static function claimResort($chatId, array $claim): string
+    {
+        $code = $claim['UF_CODE'] ?? '';
+        if (!is_string($code) || $code === '' || (string)($claim['UF_CHAT_ID'] ?? '') !== (string)$chatId) return '';
+        $digest = self::getStored($chatId)['requested_resort']['claim_digest'] ?? null;
+        if ($digest !== hash('sha256', $code)) return '';
+        return self::summaryResort($chatId, (int)($claim['UF_COUNTRY'] ?? 0));
+    }
+
     public static function resolveAndStore($chatId, $text, ?array $resort = null, bool $destinationAnswer = false)
     {
         $text = trim((string)$text);

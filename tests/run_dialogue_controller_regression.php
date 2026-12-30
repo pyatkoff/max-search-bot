@@ -1500,13 +1500,32 @@ PHP
             }
             $check('island alternatives retain the choice',DestinationResolver::isDestinationPair('Хайнань или Бали'),true);
             foreach (['max','telegram'] as $index=>$platform) {
+                $user = $chatBase + 12100 + $index;
+                $chat = $platform === 'max' ? -$user : $user;
+                $chats[] = $chat;
+                $enter($platform, $user, $publications[$platform]['start_payload']);
+                $q = $pdo->prepare('SELECT id FROM conversations WHERE project_key=? AND channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute(['anytour', $platform, (string)$chat]);
+                $id = (int)$q->fetchColumn();
+                $intent = SourceHotelIntentService::current($id);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform, 'type'=>'callback',
+                    'callback_data'=>'hotel_intent_other:'.($intent['token'] ?? ''), 'callback_id'=>'country-help.'.$user,
+                    'user'=>['chat_id'=>$chat, 'external_user_id'=>$user]]);
+                $check($platform.' other hotel asks for a destination before departure', end($sent)['text'] ?? null, 'Куда хотите поехать?');
+                // The fixture only simulates setStatus. Use the actual trip boundary.
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                $native($platform, $user, ++$mid, 'Кемер Турция');
+                $check($platform.' other hotel destination before departure keeps resort and asks for city',
+                    [MaxSearchApi::getAiSearchContext($chat),DestinationResolver::summaryResort($chat,4),end($sent)['text']??null],
+                    [['country'=>'Турция'],'Кемер',MissingFieldQuestionService::question('city')]);
                 foreach ([['Хайнань','Китай','Хайнань',994],['Кемер Турция','Турция','Кемер',4]] as $i=>[$input,$country,$name,$countryId]) {
                     $user=$chatBase+12000+10*$index+$i;
                     $chat=$platform==='max'?-$user:$user;
                     $chats[]=$chat;
                     $enter($platform,$user);
                     ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
-                    MaxSearchApi::$needs[$chat]=[65=>'4',73=>"07.06.$year",70=>'4',71=>'7'];
+                    $chosenDate=new DateTimeImmutable('+40 days');
+                    MaxSearchApi::$needs[$chat]=[65=>'4',73=>$chosenDate->format('d.m.Y'),70=>'4',71=>'7'];
                     MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                     $previousAnswer=AiInvocationService::$answer;
                     AiInvocationService::$answer=['intent'=>'search','parameters'=>['country'=>$country]];
@@ -1540,10 +1559,25 @@ PHP
                     $check("$platform $name search preserves the destination and current trip",
                         [str_contains($model['text'],$name),$query['from']??null,$query['country']??null,$query['dateFrom']??null,
                          $query['count_people']??null,$query['daysFrom']??null,$query['yclid']??null,TourResultsService::hasSearchButton($model)],
-                        [true,'4',(string)$countryId,"$year-06-07",'3','8','fixture',true]);
-                    $check("$platform $name labels the country-wide link and the manual filter",
-                        [$model['buttons'][0][0]['text'],str_contains($model['text'],'Выберите курорт в фильтрах на сайте'),
-                         $model['buttons'][0][0]['url']===$model['claim_url']],['Посмотреть по стране',true,true]);
+                        [true,'4',(string)$countryId,$chosenDate->format('Y-m-d'),'3','8','fixture',true]);
+                    $check("$platform $name carries an explicit resort in the Search3 handoff",
+                        [$query['resortName']??null,$query['stars']??null,$query['food']??null,
+                         $model['buttons'][0][0]['text'],$model['buttons'][0][0]['url']===$model['claim_url']],
+                        [$name,'4','7','Искать на курорте',true]);
+                    $claim=['UF_COUNTRY'=>$countryId,'UF_CHAT_ID'=>$chat,'UF_CODE'=>'fixture','UF_DATE_DEPART'=>$chosenDate];
+                    DestinationResolver::bindClaim($chat,$countryId,'fixture');
+                    $check("$platform $name return link is bound to the exact claim",
+                        [str_contains(TourResultsService::returnUrl($chat,$claim),'resortName='.rawurlencode($name)),
+                        DestinationResolver::claimResort($chat,['UF_CODE'=>'previous']+$claim),
+                        DestinationResolver::claimResort($chat,['UF_CHAT_ID'=>0]+$claim)],[true,'','']);
+                    MaxSearchApi::$needs[$chat][73]=(new DateTimeImmutable('+220 days'))->format('d.m.Y');
+                    MaxSearchApi::$previewChat=$chat;
+                    $outside=TourResultsService::build($chat);
+                    MaxSearchApi::$previewChat=null;
+                    MaxSearchApi::$needs[$chat][73]=$chosenDate->format('d.m.Y');
+                    $check("$platform $name avoids a broken link or a silent date change outside Search3",
+                        [str_contains($outside['text'],$name),$outside['claim_url'],TourResultsService::hasSearchButton($outside),
+                         $outside['buttons'][0][0]['callback_data']??null],[true,'',false,'manager_after_tours']);
                     $meta=NativeReviewEvidence::searchResults($model)+['has_buttons'=>true];
                     $proof=NativeReviewEvidence::reply($platform,$model['text'],$meta);
                     $check("$platform $name recorded button does not imply a fetched page",
@@ -1575,6 +1609,12 @@ PHP
                         [MaxSearchApi::getEditMode($chat),DestinationResolver::summaryResort($chat,$countryId),
                          str_contains(end($sent)['text'],$name)],['',$name,true]);
                     EditFlowService::clearSnapshot($chat);
+                    foreach (['1',(string)$countryId] as $choice) {
+                        ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusContryChoose);
+                        ExistingWizardStepApplicationService::apply($chat,MaxSearchApi::$statusContryChoose,$choice,true);
+                    }
+                    $check("$platform $name cannot revive after a different wizard country and back",
+                        DestinationResolver::summaryResort($chat,$countryId),'');
                 }
             }
             ProjectConfig::resetForTests($originalConfig);
@@ -1593,7 +1633,7 @@ PHP
                 $before=count($sent);
                 $native($platform,$user,++$mid,"07.06.$year");
                 $text=implode(' ',array_column(array_slice($sent,$before),'text'));
-                $check($platform.' summary preserves a standalone resort as a preference outside the site filters',
+                $check($platform.' summary preserves a standalone resort and points to site filters',
                     [str_contains($text,'Турция'),str_contains($text,'Белек'),str_contains($text,'на сайте'),
                      MaxSearchApi::getAiSearchContext($chat)['country']??null],[true,true,true,'Турция']);
                 $check($platform.' no resort from an alternative, departure or hotel mention',

@@ -41,18 +41,37 @@ class TourResultsService
         $claimUrl = ProjectConfig::searchUrlFromSavedData(
             $savedData,
             $status,
-            (string)MaxSearchApi::getLatestYclid($chatId)
+            (string)MaxSearchApi::getLatestYclid($chatId),
+            $resort
         );
 
+        $buttons = [
+            ButtonFactory::row(ButtonFactory::callback('👩‍💼 Подобрать тур с менеджером', 'manager_after_tours')),
+            ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')),
+        ];
+        if ($resort !== '' && !TourSearchHandoffService::inResortWindow($savedData[$status['date']] ?? '')) {
+            return [
+                'claim_url'=>'',
+                'text'=>"Курорт — $resort. Выбранная дата вылета вне периода онлайн-поиска. "
+                    . "Можно попросить менеджера проверить туры на эту дату или изменить параметры.",
+                'buttons'=>$buttons,
+            ];
+        }
+        array_unshift($buttons, ButtonFactory::row(ButtonFactory::url(
+            $resort === '' ? '🔥 Посмотреть на сайте' : 'Искать на курорте', $claimUrl
+        )));
         return [
             'claim_url' => $claimUrl,
             'text' => self::messageText($resort),
-            'buttons' => [
-                ButtonFactory::row(ButtonFactory::url($resort === '' ? '🔥 Посмотреть на сайте' : 'Посмотреть по стране', $claimUrl)),
-                ButtonFactory::row(ButtonFactory::callback('👩‍💼 Подобрать тур с менеджером', 'manager_after_tours')),
-                ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')),
-            ],
+            'buttons' => $buttons,
         ];
+    }
+
+    public static function returnUrl($chatId, array $claim): string
+    {
+        $resort = is_callable([DestinationResolver::class, 'claimResort']) ? DestinationResolver::claimResort($chatId, $claim) : '';
+        if ($resort !== '' && !TourSearchHandoffService::inResortWindow($claim['UF_DATE_DEPART'] ?? '')) return '';
+        return ProjectConfig::searchUrlFromClaim($claim, (string)MaxSearchApi::getLatestYclid($chatId), $resort);
     }
 
     public static function trackedUrl(string $path, $chatId, string $targetUrl): string
@@ -76,10 +95,9 @@ class TourResultsService
     public static function messageText(string $resort = ''): string
     {
         if ($resort !== '') {
-            return "🔎 <b>Поиск туров по стране</b>\n\nВаш курорт — $resort. "
-                . "По ссылке откроется поиск по всей стране. Выберите курорт в фильтрах на сайте. "
-                . "Если его нет в списке, менеджер поможет с подбором.\n\n"
-                . "Проверьте даты, состав поездки, питание и категорию отеля. Если едут дети, проверьте их возраст.";
+            return "🔎 <b>Поиск туров</b>\n\nВаш курорт — $resort. Передаю его в поиск на сайте. "
+                . "Проверьте курорт, дату, состав поездки, возраст детей, питание и категорию отеля в фильтрах.\n\n"
+                . "Если сайт не найдёт курорт, можно продолжить подбор с менеджером.";
         }
         return "🔥 <b>Поиск туров готов</b>\n\n"
             . "На сайте автоматически подставятся город вылета, направление, дата, ночи и количество взрослых. "

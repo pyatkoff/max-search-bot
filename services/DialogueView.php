@@ -295,7 +295,7 @@ class DialogueView
             && is_callable([DestinationResolver::class, 'summaryResort'])) {
             $resort = DestinationResolver::summaryResort($chatId, (int)$savedData[MaxSearchApi::$statusContryChoose]);
             if ($resort !== '') {
-                $summary[] = "Пожелание по курорту — $resort. В поиске на сайте выберите курорт отдельно.";
+                $summary[] = "Курорт — $resort. Перед поиском на сайте проверьте его в фильтрах.";
             }
         }
         $choice = class_exists('PendingMonthStore', false) ? PendingMonthStore::currentChoice($chatId, $selectedDate) : null;
