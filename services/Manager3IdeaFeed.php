@@ -605,8 +605,11 @@ final class Manager3IdeaFeed
                 // booking signal or priority to an otherwise unchanged sale.
                 $pending=$w['needed'] ? self::rank($row,array_replace($w,['task_id'=>null,'due'=>null,'promise'=>false]),$input,...$priceArgs) : null;
             }
+            // A private hold on answering a thank-you still permits the
+            // internal check of a separately verified, dated booking decision.
+            $acknowledged=!empty($sales[$id]['acknowledged']);
             $commercial=$forecast && self::commercial($row,$w,$input,isset($settled[$id]))
-                && ($input['next_action']??'')!=='no_contact';
+                && (($input['next_action']??'')!=='no_contact' || $acknowledged);
             $delivery=$deliveries[$id]??null;
             $kind=$delivery['idea']['sales_check']??null;
             if ($kind!==null && ($forecast['sales_check']??null)!==$kind) $delivery=null;
@@ -635,7 +638,7 @@ final class Manager3IdeaFeed
                     if ($w['needed'] && !$w['restricted']) $entry['idea']['unanswered']=true;
                 } else {
                     $key=$commercial ? self::salesKey($id,$pending,$sale,$input,$forecast,$value,$packages[$id]??null,$now) : null;
-                    $reply=in_array($pending['idea_next']??null,['reply','assign'],true);
+                    $reply=!($commercial && $acknowledged) && in_array($pending['idea_next']??null,['reply','assign'],true);
                     $urgent=$reply && (!$key || !empty($row['first_reply']) || $pending['sort'][0]<=3
                         || ($w['since']!==null && $w['since']<=$now-self::WAIT_RISK));
                     $entry['idea_lane']=$key ? ($urgent?'both':'sale') : ($urgent?'urgent':'service');

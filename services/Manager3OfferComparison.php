@@ -5,6 +5,7 @@ require_once __DIR__.'/Manager3IdeaInterest.php';
 require_once __DIR__.'/ManagerSelectionOfferChoice.php';
 require_once __DIR__.'/ManagerSentSelectionSnapshot.php';
 require_once __DIR__.'/DateParser.php';
+require_once __DIR__.'/Manager3TripAnswers.php';
 
 /** Private comparison of one delivered selection and its request. No text,
  * amounts, route or permission to contact the customer leave this projection. */
@@ -574,9 +575,6 @@ final class Manager3OfferComparison
         return ($last===null || $turns[$offer]['at']-$last>Manager3IdeaValue::ACTIVITY_WINDOW) ? [] : $request;
     }
 
-    private const PERIOD='~\AЧто означают эти даты\?\R«Даты поездки» — нужно вылететь (\d\d\.\d\d(?:\.\d{4})?) и вернуться (\d\d\.\d\d(?:\.\d{4})?)\.\R'
-        .'«Любой вылет» — можно вылететь в любой день с \1 по \2\.\RНапишите подходящий вариант или «Позвать менеджера»\.\z~uD';
-
     private const MONTHS='январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь';
     private const EARLY_PERIOD='~\AВам нужно вылететь (\d\d\.\d\d\.\d{4}) и вернуться (\d\d\.\d\d\.\d{4}) или можно вылететь в любой день с \1 по \2\?\z~uD';
 
@@ -585,7 +583,7 @@ final class Manager3OfferComparison
         if (!$legacy && preg_match(self::EARLY_PERIOD,trim($text))) return 'period';
         if (!$legacy && trim($text)==='Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».') return 'hotel_nights';
         if (!$legacy && trim($text)==='Вы указали два города вылета. Какой из них взять для первого подбора?') return 'first_city';
-        return preg_match(self::PERIOD,trim($text)) ? 'period' : Manager3TripAnswers::prompt($text);
+        return preg_match(Manager3TripAnswers::PERIOD,trim($text)) ? 'period' : Manager3TripAnswers::prompt($text);
     }
 
     /** Normalize only literal travel details. The age following a single
@@ -786,7 +784,7 @@ final class Manager3OfferComparison
             }
             if ($field==='period') {
                 if (!isset($out['from'],$out['until']) || $out['until']<=$out['from']
-                    || (!preg_match(self::PERIOD,trim($q['text']),$m)
+                    || (!preg_match(Manager3TripAnswers::PERIOD,trim($q['text']),$m)
                         && ($legacy || !preg_match(self::EARLY_PERIOD,trim($q['text']),$m)))) return null;
                 $answer=DateParser::periodAnswer($text);
                 if (!$legacy && $text==="Даты поездки» — нужно вылететь $m[1] и вернуться $m[2]") $answer='trip';
