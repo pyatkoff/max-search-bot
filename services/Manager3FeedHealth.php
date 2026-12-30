@@ -94,13 +94,15 @@ final class Manager3FeedHealth
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>0,'delivery_checks'=>0];
         $behavioural=$historyOnly=$valued=$gapReasons=$offers=[];
+        $offerGaps=array_fill_keys(['history_window','scope','receipt','clock','delivery','cards',
+            'request_context','reply_context','form','other'],0);
         $offerFailures=$topOffers=$dateChanges=0;
         $priorFits=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
                 &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared,
-                &$offers,&$offerFailures,&$priorFits,&$dateChanges): void {
+                &$offers,&$offerGaps,&$offerFailures,&$priorFits,&$dateChanges): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
@@ -138,6 +140,10 @@ final class Manager3FeedHealth
                         $status=$values[$id]['offer_status'];
                         if ($status==='unavailable') ++$offerFailures;
                         else $offers[$id]=$status;
+                        if ($status==='unverified') {
+                            $reason=$values[$id]['offer_gap'] ?? 'other';
+                            ++$offerGaps[isset($offerGaps[$reason]) ? $reason : 'other'];
+                        }
                         if (isset($values[$id]['sent_fit'])) $priorFits[$id]=$values[$id]['sent_fit'];
                         if (!empty($values[$id]['offer_date_changed'])) ++$dateChanges;
                     }
@@ -297,6 +303,7 @@ final class Manager3FeedHealth
         $window['offers_prior_only']=count($priorFits);
         $window['recent14_prior_only']=count(array_intersect_key($recent,$priorFits));
         $window['offers_date_changed']=$dateChanges;
+        foreach ($offerGaps as $reason=>$count) $window['offers_gap_'.$reason]=$count;
         require_once __DIR__.'/Manager3IdeaIndex.php';
         $live=Manager3IdeaIndex::liveIds($pdo,$actor,'admin',$now,$stats);
         if ($live!==null) {

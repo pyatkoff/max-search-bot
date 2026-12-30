@@ -216,7 +216,7 @@ final class Manager3IdeaValue
         if (!$check) return;
         require_once __DIR__.'/Manager3OfferHistory.php';
         try {
-            $evidence=$pair ? [] : null;
+            $evidence=($pair || $audit) ? [] : null;
             $history=Manager3OfferHistory::read($pdo,$check,$now,false,$evidence);
             if ($pair) {
                 $before=Manager3OfferHistory::read($pdo,$check,$now,true);
@@ -250,6 +250,10 @@ final class Manager3IdeaValue
                 if (($record['gap'] ?? null)==='date') $out[$id]['offer_date_changed']=true;
                 if ($audit) {
                     $out[$id]['offer_status']=$record['status'];
+                    if ($record['status']==='unverified') {
+                        $out[$id]['offer_gap']=!empty($evidence['missing_clock'][$id]) ? 'clock'
+                            : ($evidence['reason'][$id] ?? 'other');
+                    }
                     if (isset($record['sent_fit'])) $out[$id]['sent_fit']=$record['sent_fit'];
                 }
                 continue;

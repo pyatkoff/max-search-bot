@@ -189,6 +189,58 @@ $message->execute([101,10,'outbound','system','Служебное','{}',null,nul
 activityCheck($pending([])===$repeat,'a system tail cannot advance a real delivery or erase its evidence');
 $db->exec('ROLLBACK TO undated; RELEASE undated');
 
+// An old MAX menu can occupy the entire twelve-row activity window.
+// The final outbound receipt proves one-way contact, never a customer turn.
+$db->exec("SAVEPOINT old_menu;
+    DELETE FROM messages WHERE conversation_id=10;
+    UPDATE conversations SET channel='max' WHERE id=10;
+    UPDATE customer_channels SET channel='max' WHERE id=10");
+$tap=json_encode(['type'=>'callback','source_key'=>'max:default','is_bot'=>true]);
+foreach (range(89,99) as $n) {
+    if ($n%2) $message->execute([$n,10,'outbound','ai','Меню','{}',null,null]);
+    else $message->execute([$n,10,'inbound','customer','control',$tap,'user10','cb'.$n]);
+}
+$message->execute([100,10,'outbound','manager','Отправлено','{}','7','sent100']);
+$db->exec("UPDATE messages SET channel='max' WHERE conversation_id=10");
+$menu=static fn(int $later=0)=>$forecast($load(10,10),[],$later)[10];
+$oneSided=$menu();
+activityCheck(!empty($oneSided['history_only']) && !empty($oneSided['behavioural'])
+    && $oneSided['probability']>0 && $oneSided['probability']<$single['probability']
+    && $oneSided['base_rub']===$neutral['base_rub'] && !isset($oneSided['priced']) && !isset($oneSided['days']),
+    'a verified native owner receipt survives an undated menu with no textual demand');
+$db->exec("DELETE FROM messages WHERE conversation_id=10 AND id<98;
+    UPDATE messages SET created_at='2099-12-01 22:00:00',text='Бронирую за 900000' WHERE id=98");
+activityCheck($menu(60*86400)===$oneSided && $forecast($load(10,10),[10=>[]])[10]===$neutral,
+    'button count, payload and wall time never change the discount or carry it into a new handoff');
+foreach ([
+    "DELETE FROM messages WHERE id=100",
+    "UPDATE messages SET external_message_id=NULL WHERE id=100",
+    "UPDATE messages SET sender_id='8' WHERE id=100",
+    "UPDATE messages SET sender_id='foreign' WHERE id=98",
+    "UPDATE messages SET external_message_id=NULL WHERE id=98",
+    "UPDATE messages SET metadata_json=json_remove(metadata_json,'$.source_key') WHERE id=98",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=98",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$._manager_reply_boundary',
+        json_object('version',1,'customer_message_id',98,'request_event_id',0)) WHERE id=100",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',98,'max','10','10',88,'present')",
+] as $mutation) {
+    $db->exec('SAVEPOINT invalid_menu; '.$mutation);
+    activityCheck($menu()===$neutral,'a menu cannot replace an incomplete delivery chain');
+    $db->exec('ROLLBACK TO invalid_menu; RELEASE invalid_menu');
+}
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=100')->execute([$stamp($now-3600)]);
+$recordedSend=$menu();
+activityCheck(!empty($recordedSend['history_only']) && $recordedSend['probability']<$all[10]['probability']
+    && $menu(7*86400)['probability']<$recordedSend['probability'],
+    'a receipt recorded after an undated button decays from the actual outbound time');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=98')->execute([
+    $record(json_decode($tap,true),$now-7200)]);
+activityCheck($menu()===$recordedSend,'a recorded callback cannot change the age of an outbound receipt');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=98')->execute([
+    $record(json_decode($tap,true),$now-300)]);
+activityCheck($menu()===$neutral,'a callback timestamp later than its supposed answer is not admissible');
+$db->exec('ROLLBACK TO old_menu; RELEASE old_menu');
+
 // Later profile admission requires an immutable journal link for every turn.
 $journal=static function(string $platform,array $evidence=[],array $errors=[],array $legacyTimes=[]) use ($db,$now):void {
     $subject=['project_key'=>'anytour','platform'=>$platform,'customer_key'=>'10','conversation_id'=>'10'];
@@ -263,6 +315,13 @@ activityCheck($legacy(['type'=>'callback','source_key'=>'telegram:default'],[],$
     && $legacy(['type'=>'callback'],$omit,$peer,true)===$neutral
     && $legacy(['type'=>'callback','source_key'=>'telegram:default'],$omit,$now+3600,true)===$neutral,
     'an incomplete control chain cannot justify even a one-sided historical discount');
+$db->exec('SAVEPOINT mixed_receipt');
+$db->prepare('UPDATE messages SET metadata_json=? WHERE id=100')->execute([$stamp($now-3600)]);
+$control=['type'=>'callback','source_key'=>'telegram:default'];
+activityCheck($legacy($control,$omit,$peer,true)===$recordedSend
+    && $legacy($control,[],$peer,true)===$neutral && $legacy($control,$omit,$now+3600,true)===$neutral,
+    'a receipt recorded after a journalled button still requires proof of the specific omission');
+$db->exec('ROLLBACK TO mixed_receipt; RELEASE mixed_receipt');
 $journal('telegram');
 activityCheck($value()===$repeat,'an independently verified legacy receipt still carries no time or price');
 activityCheck($forecast($load(10,11))===[10=>$repeat,11=>$all[11]],

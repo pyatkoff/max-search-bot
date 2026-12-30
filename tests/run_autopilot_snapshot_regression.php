@@ -167,7 +167,22 @@ $oldChecks=array_diff_key($oldChecks,array_flip(['observations_total','observati
     'observations_compared_matched','observations_compared_sales']));
 $noObservations=$oldChecks;
 $noObservations['checks']['observations']=['invalid',$valid['checks']['observations'][1]??0];
+$ledger=['observations_closed'=>12,'observations_closed_sales'=>5,
+    'observations_pending'=>2,'observations_pending_sales'=>1];
+$gaps=['offers_gap_history_window'=>0,'offers_gap_scope'=>0,'offers_gap_receipt'=>0,
+    'offers_gap_clock'=>1,'offers_gap_delivery'=>1,'offers_gap_cards'=>0,'offers_gap_request_context'=>0,
+    'offers_gap_reply_context'=>0,'offers_gap_form'=>1,'offers_gap_other'=>0];
 $cases=[
+    ['new independent offer and CRM counts',$fresh+$ledger+$gaps+$extra,
+        $coverage+$gaps+['checks'=>$fresh['checks']]+$outcomes+$ledger],
+    ['legacy snapshot plus offer counts',$feed+$gaps,$feed+$gaps],
+    ['a missing offer cause is not zero',$feed+['offers_gap_form'=>3],$failedFeed],
+    ['offer causes must explain all unknowns',['offers_gap_clock'=>0]+$feed+$gaps,$failedFeed],
+    ['no free text in offer causes',['offers_gap_clock'=>'PRIVATE FEED']+$feed+$gaps,$failedFeed],
+    ['unknown maturity is not zero',$fresh+['observations_closed'=>12],$noObservations],
+    ['no premature sale counted twice',['observations_closed_sales'=>3]+$fresh+$ledger,$noObservations],
+    ['losses cannot overlap',['observations_closed_sales'=>6]+$fresh+$ledger,$noObservations],
+    ['no provisional outcome without a closed CRM row',['observations_closed'=>10]+$fresh+$ledger,$noObservations],
     ['previous snapshot remains readable',$oldChecks,$oldChecks],
     ['sales cannot exceed matched observations',['observations_sales'=>10]+$fresh,$noObservations],
     ['offer sales cannot exceed measured outcomes',['observations_compared_sales'=>6]+$fresh,$noObservations],

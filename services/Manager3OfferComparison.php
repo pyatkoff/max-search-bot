@@ -327,7 +327,8 @@ final class Manager3OfferComparison
             $route=$body===null ? ($option['resort'] ?? '') :
                 match(count($routes[1])) { 1=>$routes[1][0],count($options)=>$routes[1][$i],default=>'' };
             $region=self::resort($route);
-            if ($wanted['resort']==='хайнань' && preg_match('~\bхайнань\b~iu',$route)) $region='хайнань';
+            if (in_array($wanted['resort'],['хайнань','сочи','коломбо'],true)
+                && preg_match('~\b'.preg_quote($wanted['resort'],'~').'\b~iu',$route)) $region=$wanted['resort'];
             $option['destination']=$region===null ? null : $option['destination'].'/'.$region;
         }
         $wanted['destination'].='/'.$wanted['resort'];
@@ -423,6 +424,8 @@ final class Manager3OfferComparison
         return match($name) {
             'нячанг','фукуок'=>['destination'=>'Вьетнам','resort'=>$name],
             'хайнань'=>['destination'=>'Китай','resort'=>$name],
+            'сочи'=>['destination'=>'Россия','resort'=>$name],
+            'коломбо'=>['destination'=>'Шри-Ланка','resort'=>$name],
             default=>[],
         };
     }
@@ -565,6 +568,7 @@ final class Manager3OfferComparison
                 $text=substr($text,0,-strlen($m[0]));
             }
             // Expand a shared month before the same calendar validation.
+            $text=preg_replace('~\A(с )?(\d{1,2}) (\pL+) по (\d{1,2}) \3 (20\d\d)\z~iu','$1$2 $3 $5 по $4 $3 $5',$text);
             $text=preg_replace('~\A(с )?(\d{1,2}) *(?:по|[-–—]) *(\d{1,2}) (\pL+(?: 20\d\d)?)(?= на |\z)~iu','$1$2 $4 по $3 $4',$text);
             if (preg_match('~\A(.+) на ([1-9]|1\d|2[0-8])[-–—]([1-9]|1\d|2[0-8]) ноч(?:и|ей)\z~iu',$text,$m)
                 && (int)$m[2]<=(int)$m[3]) {
@@ -630,8 +634,20 @@ final class Manager3OfferComparison
                 unset($seen['month']);
                 continue;
             }
-            if (isset($invalid[$cursor]) || isset($invalid[$cursor+1]) || $a['at']-$start>7200 || isset($seen[$field])) return null;
+            if (isset($invalid[$cursor]) || isset($invalid[$cursor+1]) || $a['at']-$start>7200) return null;
             $only=$only || !empty($a['questionnaire_only']);
+            if (isset($seen[$field])) {
+                // An older questionnaire repeated the same departure window
+                // after asking about nights. Only an exact confirmation can
+                // complete it, never a different range or a new interpretation.
+                if (!$legacy && $field==='period' && isset($seen['window'])
+                    && $q['text']===$seen['window'] && preg_match(self::EARLY_PERIOD,trim($q['text']),$pair)
+                    && trim($a['text'])==="Можно вылететь в любой день с $pair[1] по $pair[2]") {
+                    unset($seen['window']);
+                    continue;
+                }
+                return null;
+            }
             $text=trim($a['text']);
             if ($field==='city' && preg_match('~\A(?:не принципиально|без разницы|любой)[.!]?\z~iu',$text)
                 && $cursor+2<$i && self::prompt($turns[$cursor+2]['text'],$legacy)==='city' && !isset($seen['flex'])) {
@@ -675,10 +691,17 @@ final class Manager3OfferComparison
                 if ($answer==='trip') {
                     $out['return_by']=$out['until'];
                     $out['until']=$out['from'];
-                }
+                } elseif ($answer==='window') $seen['window']=$q['text'];
                 continue;
             }
             if ($field==='adults') {
+                // Two age literals are evidence of two children, never two
+                // further travellers. Do not infer the tour operator's tariff.
+                if (!$legacy && preg_match('~\A(двое|[1-6]) взрослых(?:,? и)? (?:2 (?:реб[её]нок|реб[её]нка|детей)|дети) '
+                    .'(?:[0-9]|1[0-7])(?:\h*лет\h*| и )(?:[0-9]|1[0-7])\h*лет[.]?\z~iu',$text,$party)) {
+                    $text=((int)$party[1] ?: 2).' взрослых и 2 детей';
+                    $out['unresolved']=true;
+                }
                 if (!$legacy && preg_match('~\A([1-6])(?:\h+взросл(?:ых|ый|ая))?\h*(?:и|\+)\h*1\h*реб[её]нок\h+([0-9]|1[0-7])(?:\h*(?:год|года|лет))?[.]?\z~iu',$text,$m)) {
                     $text=$m[1].' взрослых и 1 ребенок';
                 }
@@ -690,7 +713,14 @@ final class Manager3OfferComparison
                     continue;
                 }
             }
-            if ($field==='children') $text=preg_replace('~\A([1-3])\s*(?:реб[её]н(?:ок|ка)|детей)\z~iu','$1',$text);
+            if ($field==='children') {
+                $text=preg_replace('~\A([1-3])\s*(?:реб[её]н(?:ок|ка)|детей)\z~iu','$1',$text);
+                if (!$legacy && preg_match('~\Aнет детей[.!]?\z~iu',$text)) $text='0';
+                if (!$legacy && preg_match('~\Aреб[её]нок (?:[0-9]|1[0-7])\h*(?:год|года|лет)[.]?\z~iu',$text)) {
+                    $text='1';
+                    $out['unresolved']=true;
+                }
+            }
             if (!$legacy && $field==='city' && preg_match('~\A[1-9] (?:человека|человек),? вылет ([\pL-]+)\z~iu',$text,$city)) {
                 $text=$city[1];
                 $out['unresolved']=true;
