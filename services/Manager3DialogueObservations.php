@@ -175,7 +175,37 @@ final class Manager3DialogueObservations
     public static function report(PDO $pdo,int $now): array
     {
         self::guard($pdo,$now);
-        $start=hrtime(true);
+        $deadline=hrtime(true)+6_000_000_000;
+        // Use the same committed view for the ID list, access checks and
+        // outcomes. Never return a partial cohort on a timeout or failed page.
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        if ($mysql) {
+            $pdo->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            $pdo->beginTransaction();
+        } else {
+            $pdo->exec('SAVEPOINT m3_observation_report');
+        }
+        try {
+            $out=self::totals(self::observations($pdo,$now,$deadline),$now,$deadline);
+            if (hrtime(true)>$deadline) throw new RuntimeException('validation_limit');
+            return $out;
+        } finally {
+            if (!$mysql) $pdo->exec('RELEASE m3_observation_report');
+            elseif ($pdo->inTransaction()) $pdo->rollBack();
+        }
+    }
+
+    /** Page by dialogue, so its general, personal and offer observations
+     * never straddle pages. Keep the 1.5 s execution cap on each statement. */
+    private static function observations(PDO $pdo,int $now,int $deadline): Generator
+    {
+        $period=[$now-150*86400,$now];
+        $ids=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1500) */ DISTINCT conversation_id
+            FROM manager3_dialogue_observations WHERE observed_unix BETWEEN ? AND ?
+            ORDER BY conversation_id DESC LIMIT 30001");
+        $ids->execute($period);
+        $keys=$ids->fetchAll(PDO::FETCH_COLUMN);
+        if (count($keys)>30000) throw new RuntimeException('validation_limit');
         [$join,$access]=Manager3ForecastObservations::accessSql($pdo);
         $owner=InternalOwnerDialogueScope::conversationSql('c');
         $channel=self::channel();
@@ -186,10 +216,11 @@ final class Manager3DialogueObservations
                 e.id event_id,CASE WHEN LENGTH(e.payload_json)<=4096 AND HEX(e.actor_type)=HEX('manager')
                     AND HEX(e.event_type)=HEX('sales_pipeline_outcome_observed')
                     AND HEX(e.actor_id)=HEX(CAST(c.lead_outcome_manager_id AS CHAR)) THEN e.payload_json END receipt,
-                EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id
-                    AND t.event_type=e.event_type AND t.id<>e.id) repeated_event,
+                CASE WHEN e.id IS NOT NULL THEN EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id
+                    AND t.event_type=e.event_type AND t.id<>e.id) ELSE 0 END repeated_event,
                 b.id binding_id,b.outcome_sha256,CASE WHEN LENGTH(b.scope_json)<=2048 THEN b.scope_json END scope_json,
-                EXISTS (SELECT 1 FROM lead_outcome_trip_bindings t WHERE t.conversation_id=c.id AND t.id<>b.id) repeated_binding
+                CASE WHEN b.id IS NOT NULL THEN EXISTS (SELECT 1 FROM lead_outcome_trip_bindings t
+                    WHERE t.conversation_id=c.id AND t.id<>b.id) ELSE 0 END repeated_binding
             FROM manager3_dialogue_observations o JOIN conversations c ON c.id=o.conversation_id $channel $join
             LEFT JOIN conversation_events e ON e.id=CASE WHEN c.lead_outcome IN ('won','lost') THEN
                 (SELECT t.id FROM conversation_events t$index WHERE t.conversation_id=c.id
@@ -197,14 +228,24 @@ final class Manager3DialogueObservations
             LEFT JOIN lead_outcome_trip_bindings b ON b.id=CASE WHEN e.id IS NOT NULL THEN
                 (SELECT t.id FROM lead_outcome_trip_bindings t WHERE t.conversation_id=c.id ORDER BY t.id LIMIT 1) END
             WHERE c.project_key='anytour' AND c.is_test=0 AND NOT $owner $access AND o.observed_unix BETWEEN ? AND ?
+                AND o.conversation_id BETWEEN ? AND ?
             ORDER BY o.conversation_id DESC,o.individual DESC,o.after_offer ASC LIMIT 30001");
-        $q->execute([$now-150*86400,$now]);
+        foreach (array_chunk($keys,256) as $page) {
+            if (hrtime(true)>$deadline) throw new RuntimeException('validation_limit');
+            $q->execute([...$period,end($page),$page[0]]);
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) yield $r;
+            $q->closeCursor();
+        }
+    }
+
+    private static function totals(Generator $rows,int $now,int $deadline): array
+    {
         $out=['observations_total'=>0,'observations_individual'=>0,'observations_matched'=>0,
             'observations_sales'=>0,'observations_priced'=>0,'observations_compared'=>0,
             'observations_compared_matched'=>0,'observations_compared_sales'=>0];
         $last=$matched=$count=0;
-        while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
-            if (++$count>30000 || hrtime(true)-$start>2000000000) throw new RuntimeException('validation_limit');
+        foreach ($rows as $r) {
+            if (++$count>30000 || hrtime(true)>$deadline) throw new RuntimeException('validation_limit');
             if (!hash_equals($r['scope_sha256'],Manager3ForecastObservations::scopeHash($r))
                 || !in_array($r['source'],['saved','sol','baseline'],true)
                 || !in_array((int)$r['individual'],[0,1],true)

@@ -255,4 +255,47 @@ $fit->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor
 dialogueObservationCheck(Manager3DialogueObservations::report($fit,$now+32*86400)===array_replace($won,
     ['observations_compared'=>1,'observations_compared_matched'=>1,'observations_compared_sales'=>1]),
     'one sale belongs to both stages without being counted twice in the main population');
+// Exercise the real read-only report over several pages. The original sale
+// sits alone on the last page. Removing access in the middle must not stop it.
+final class ObservationRangeCheck extends PDOStatement
+{
+    public static array $pages=[];
+    public static bool $fail=false;
+    public function execute(?array $params=null): bool
+    {
+        if (str_contains($this->queryString,'FROM manager3_dialogue_observations o JOIN conversations')) {
+            if (self::$fail && self::$pages) throw new PDOException('synthetic_page_failure');
+            self::$pages[]=array_slice($params,-2);
+        }
+        return parent::execute($params);
+    }
+}
+$scope=$fit->query('SELECT * FROM conversations WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+$copy=$fit->prepare("INSERT INTO manager3_dialogue_observations
+    SELECT ?,individual,after_offer,?,latest_message_id,source,history_only,fit,probability_ppm,base_rub,value_rub,
+        observed_unix,horizon_unix FROM manager3_dialogue_observations WHERE conversation_id=1");
+for ($id=3;$id<=514;++$id) {
+    $fit->exec("INSERT INTO conversations (id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,
+            external_chat_id,last_message_at)
+        SELECT $id,customer_id,project_key,source_id,channel,status,lead_stage_key,manager_id,external_chat_id,last_message_at
+        FROM conversations WHERE id=1");
+    $copy->execute([$id,Manager3ForecastObservations::scopeHash(['id'=>$id]+$scope)]);
+}
+$fit->exec("UPDATE conversations SET external_chat_id='changed' WHERE id BETWEEN 3 AND 258;
+    PRAGMA query_only=ON");
+$fit->setAttribute(PDO::ATTR_STATEMENT_CLASS,[ObservationRangeCheck::class]);
+$many=Manager3DialogueObservations::report($fit,$now+32*86400);
+dialogueObservationCheck(ObservationRangeCheck::$pages===[[259,514],[3,258],[1,1]] && !$fit->inTransaction()
+    && $many===array_replace($won,['observations_total'=>257,'observations_individual'=>257,
+        'observations_compared'=>257,'observations_compared_matched'=>1,'observations_compared_sales'=>1]),
+    'three bounded reads include a final sale beyond an entire page of revoked conversations');
+ObservationRangeCheck::$pages=[];
+ObservationRangeCheck::$fail=true;
+try {
+    Manager3DialogueObservations::report($fit,$now+32*86400);
+    throw new RuntimeException('partial observation report');
+} catch (PDOException $e) {
+    dialogueObservationCheck($e->getMessage()==='synthetic_page_failure' && !$fit->inTransaction(),
+        'a page error invalidates the whole observation report and releases the snapshot');
+}
 echo "PASS Manager3 dialogue forecast capture and mature CRM check\n";
