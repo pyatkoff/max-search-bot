@@ -190,11 +190,12 @@ activityCheck($pending([])===$repeat,'a system tail cannot advance a real delive
 $db->exec('ROLLBACK TO undated; RELEASE undated');
 
 // Later profile admission requires an immutable journal link for every turn.
-$journal=static function(string $platform,array $evidence=[]) use ($db,$now):void {
+$journal=static function(string $platform,array $evidence=[],array $errors=[],array $legacyTimes=[]) use ($db,$now):void {
     $subject=['project_key'=>'anytour','platform'=>$platform,'customer_key'=>'10','conversation_id'=>'10'];
     $freeze=gmdate('Y-m-d\TH:i:s\Z',$now);
     $packet=['subject'=>$subject,'access_status'=>'allowed','profile'=>['prediction_at'=>$freeze,
         'observation_input'=>['evidence'=>$evidence,'subject'=>$subject,'prediction_at'=>$freeze]]];
+    if ($errors) $packet['coverage']=['errors'=>$errors];
     $packet['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$freeze,$freeze,$freeze,
         '100','100',null,true))->finish([]);
     $packet['deal_value_prediction']=ModeledConversionDealValue::freeze($packet,['rows'=>[]]);
@@ -209,7 +210,7 @@ $journal=static function(string $platform,array $evidence=[]) use ($db,$now):voi
         ksort($msg);
         $doc=$subject+['source_kind'=>'message','source_id'=>(string)$mid,'source_status'=>'present','payload_status'=>'copied',
             'source_timestamp_basis'=>$clock ? 'canonical_recording_unix_v1' : 'database_session_timezone_to_unix',
-            'source_created_at_unix'=>$clock ?? 1,'payload_sha256'=>$hash,'payload'=>$msg];
+            'source_created_at_unix'=>$clock ?? $legacyTimes[$mid] ?? 1,'payload_sha256'=>$hash,'payload'=>$msg];
         ksort($doc);
         $packet['source_references'][]=['source_kind'=>'message','source_id'=>(string)$mid,'source_version_no'=>1,
             'journal_id'=>(string)$jid,'progress_journal_id'=>(string)$jid,'source_status'=>'present',
@@ -221,6 +222,47 @@ $journal=static function(string $platform,array $evidence=[]) use ($db,$now):voi
     $db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','$platform','10','10',100,?,?)")
         ->execute([$now,json_encode($packet)]);
 };
+// The journal adapter deliberately omits contact cards and untyped
+// historic actions from customer_message. Scope and payload are still bound.
+$evidence=[['id'=>'message:journal:88','kind'=>'customer_message'],
+    ['id'=>'message:journal:90','kind'=>'manager_message']];
+$legacy=static function(array $meta,array $errors,?int $wall=null,bool $navigation=false)use(
+    $db,$journal,$evidence,$value,$reject
+):array {
+    $db->exec('SAVEPOINT legacy_action');
+    if ($navigation) $db->exec('DELETE FROM messages WHERE id=98');
+    $db->prepare('UPDATE messages SET metadata_json=? WHERE id=99')->execute([json_encode($meta)]);
+    $journal('telegram',$navigation ? [$evidence[1]] : $evidence,$errors,[99=>$wall]);
+    $result=$value();
+    $reject("UPDATE messages SET sender_id='someone-else' WHERE id=99");
+    $reject("UPDATE messages SET text='changed' WHERE id=99");
+    $reject("UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=99");
+    $db->exec('ROLLBACK TO legacy_action; RELEASE legacy_action');
+    return $result;
+};
+$omit=['action_or_unknown_message_type'=>1];
+$contactOnly=$legacy(['type'=>'contact','source_key'=>'telegram:default'],$omit,$peer);
+activityCheck(!empty($contactOnly['history_only']) && $contactOnly['probability']<$repeat['probability']
+    && $contactOnly['base_rub']===$neutral['base_rub'] && !isset($contactOnly['priced']),
+    'a journalled contact changes participation but never provides a budget');
+activityCheck($legacy([],$omit,$peer)===$repeat && $legacy([],[],$peer)===$neutral,
+    'only a documented legacy action can bridge missing textual evidence');
+$unresolved=['source_clock_unresolved'=>1];
+activityCheck($legacy(['type'=>'message'],$unresolved,$now+3600)===$repeat
+    && $legacy(['type'=>'message'],$unresolved,$peer)===$neutral
+    && $legacy(['type'=>'message'],[],$now+3600)===$neutral,
+    'a legacy wall-clock omission can establish direction and count, never age or a substitute for missing evidence');
+activityCheck($legacy(['type'=>'message'],$omit,$peer)===$neutral
+    && $legacy(['type'=>'contact','is_bot'=>true],$omit,$peer)===$neutral,
+    'an ordinary message and a bot action cannot borrow an omission from another source');
+$oneWay=$legacy(['type'=>'callback','source_key'=>'telegram:default'],$omit,$peer,true);
+activityCheck(!empty($oneWay['history_only']) && $oneWay['probability']<$single['probability']
+    && !isset($oneWay['days']) && !isset($oneWay['confirmed_request']),
+    'a legacy owner receipt behind a verified control discounts a one-sided send with no customer interest');
+activityCheck($legacy(['type'=>'callback','source_key'=>'telegram:default'],[],$peer,true)===$neutral
+    && $legacy(['type'=>'callback'],$omit,$peer,true)===$neutral
+    && $legacy(['type'=>'callback','source_key'=>'telegram:default'],$omit,$now+3600,true)===$neutral,
+    'an incomplete control chain cannot justify even a one-sided historical discount');
 $journal('telegram');
 activityCheck($value()===$repeat,'an independently verified legacy receipt still carries no time or price');
 activityCheck($forecast($load(10,11))===[10=>$repeat,11=>$all[11]],

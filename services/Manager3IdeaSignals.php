@@ -162,9 +162,12 @@ final class Manager3IdeaSignals
                 $text=(string)$r['text'];
                 if (!$at || $delta<0 || $delta>120 || !is_array($meta) || !empty($meta['attachments'])
                     || !empty($meta['linked_message']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
-                    || isset($meta['edited_at']) || mb_strlen($text,'UTF-8')>240 || !self::datedDecision($text)) continue;
+                    || isset($meta['edited_at']) || mb_strlen($text,'UTF-8')>240 || !self::datedDecision($text,$when)) continue;
                 $intent=self::intent($text,$meta);
-                if ($intent['ready_to_book'] && !$intent['support']) $inputs[$id]['photo_decision']=true;
+                if ($intent['ready_to_book'] && !$intent['support'] && empty($meta['is_deleted'])) {
+                    $inputs[$id]['photo_decision']=true;
+                    $inputs[$id]['booking_day']=self::decisionDay($when,$at);
+                }
             }
         }
     }
@@ -193,8 +196,8 @@ final class Manager3IdeaSignals
                 $meta=json_decode($prev['metadata_json'] ?? '{}',true,32);
                 if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])) continue;
                 // Do not carry a later Sol signal, a draft or any shortcut onto an earlier message.
-                $inputs[$id]=self::intent($text,$meta)+['input_at'=>ConversationRecordClock::read($prev['metadata_json']),
-                    'idea_preview'=>mb_substr($text,0,240,'UTF-8')];
+                $inputs[$id]=self::timedIntent($text,$meta,ConversationRecordClock::read($prev['metadata_json']))
+                    + ['idea_preview'=>mb_substr($text,0,240,'UTF-8')];
             }
             // A clarification keeps its own input, clock, evidence and links.
             // Only the compatible priority can cross the previous turn.
@@ -239,8 +242,7 @@ final class Manager3IdeaSignals
             }
             $meta = json_decode($row['metadata_json'] ?? '{}',true,32);
             if (!is_array($meta)) continue;
-            $out[$id] = self::intent((string)$row['input_prefix'],$meta)
-                + ['input_at'=>ConversationRecordClock::read($row['metadata_json'])];
+            $out[$id] = self::timedIntent((string)$row['input_prefix'],$meta,ConversationRecordClock::read($row['metadata_json']));
             if ($row['restart'] && ($meta['type']??'message')==='message' && empty($meta['is_deleted']) && empty($meta['is_bot'])) {
                 $out[$id]['idea_preview']=mb_substr((string)$row['input_prefix'],0,240,'UTF-8');
             }
@@ -296,8 +298,8 @@ final class Manager3IdeaSignals
                 if ($target < $input) $bursts[$cid] = $target;
             }
             $courtesy = Manager3TurnSignals::classify($text,$meta)==='courtesy';
-            $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
-                'sol'=>null,'ghost_ready'=>false,'next_action'=>null] + self::intent($prefix,$meta);
+            $signals[$cid] = ['input_id'=>$input,'courtesy'=>$courtesy,'sol'=>null,'ghost_ready'=>false,'next_action'=>null]
+                + self::timedIntent($prefix,$meta,ConversationRecordClock::read($json));
             if ($tail===$input && in_array(trim($prefix),['','📎 Фото'],true)
                 && ($meta['type'] ?? 'message')==='message' && empty($meta['is_spam']) && empty($meta['is_hidden'])
                 && !isset($meta['edited_at']) && empty($meta['forwarded']) && empty($meta['is_forwarded'])
@@ -308,6 +310,16 @@ final class Manager3IdeaSignals
         }
         if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
         return $signals;
+    }
+
+    /** A restored customer turn keeps the same calendar as a direct one. */
+    private static function timedIntent(string $text,array $meta,?int $at): array
+    {
+        $intent=self::intent($text,$meta)+['input_at'=>$at];
+        if ($at && $intent['ready_to_book'] && self::datedDecision($text,$when)) {
+            $intent['booking_day']=self::decisionDay($when,$at);
+        }
+        return $intent;
     }
 
     /** A clipped question can contain a travel emergency, never a proven buying decision. */
@@ -341,15 +353,30 @@ final class Manager3IdeaSignals
 
     /** A dated commitment must be a complete first-person sentence.
      * Other clauses may describe the trip, but must not qualify the decision. */
-    private static function datedDecision(string $text): bool
+    private static function datedDecision(string $text,?string &$when=null): bool
     {
         $text=trim(preg_replace('~\s+~u',' ',$text) ?? '');
         if (preg_match('~[«»"“”„>?？:]|https?|(?:^| )/|\b(?:не|нет|если|но|пока|может|возможно|наверное|подума\pL*'
             .'|передумал\pL*|отмен\pL*|вместо|вчера|хотел\pL*|раньше|уже|сам[аи]?|у других|сказал\pL*'
             .'|написал\pL*|говор\pL*|ответил\pL*|пиш\pL*|при условии|пришлось|бы)\b~iu',$text)) return false;
-        return preg_match('~(?:^|[.!] +)(?:сегодня|завтра|в (?:понедельник|среду|четверг|пятницу|субботу|воскресенье)'
+        if (!preg_match('~(?:^|[.!] +)(сегодня|завтра|в (?:понедельник|среду|четверг|пятницу|субботу|воскресенье)'
             .'|во вторник) (?:я |мы )?(?:забронирую|забронируем|(?:хочу|хотим) забронировать)'
-            .'(?: (?:этот )?(?:тур|вариант|отель))?(?:[.!]|$)~iuD',$text)===1;
+            .'(?: (?:этот )?(?:тур|вариант|отель))?(?:[.!]|$)~iuD',$text,$match)) return false;
+        $when=mb_strtolower($match[1],'UTF-8');
+        return true;
+    }
+
+    /** Relative to the customer's recorded text, never to the refresh or attachment. */
+    private static function decisionDay(string $when,int $at): int
+    {
+        $day=(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+        $weekday=['в понедельник'=>1,'во вторник'=>2,'в среду'=>3,'в четверг'=>4,
+            'в пятницу'=>5,'в субботу'=>6,'в воскресенье'=>7];
+        $offset=match ($when) {
+            'сегодня'=>0,'завтра'=>1,
+            default=>($weekday[$when]+7-(int)$day->format('N'))%7,
+        };
+        return $day->modify("+$offset days")->getTimestamp();
     }
 
     /** Delayed greeting after a burst. Require the exact queue boundary and at most
