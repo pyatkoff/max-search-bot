@@ -2,6 +2,8 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
+require_once __DIR__.'/../services/Manager3IdeaReminders.php';
+require_once __DIR__.'/../services/Manager3IdeaInterest.php';
 
 function outreachCheck(bool $ok, string $test): void
 {
@@ -63,6 +65,29 @@ $send=$db->prepare('UPDATE messages SET text=?,metadata_json=? WHERE id=2');
 $send->execute([$package."\n".str_replace('210','180',$package),$clock($now-300)]);
 outreachCheck(($read()[1]['package_rub']??0)===180000 && !empty($read()[1]['selection_sent']),
     'a direct winter package uses the lowest eligible party total, not the sum');
+$db->exec("SAVEPOINT potential;
+    ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
+    CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,actor_type TEXT,payload_json TEXT);
+    UPDATE messages SET text='Подберите тур в Египет на 7 ночей' WHERE id=1");
+$send->execute([str_replace(['210','7+1'],['750','7'],$package),$clock($now-300)]);
+$evidence=Manager3IdeaInterest::evidence($db->query('SELECT id input_id,text input_text,metadata_json input_meta
+    FROM messages WHERE id=1')->fetch(PDO::FETCH_ASSOC));
+$quiet=['needed'=>false,'restricted'=>false,'task_id'=>null,'evidence'=>$evidence];
+$row=$rows[0]+['lead_outcome'=>'open'];
+$late=$now-300+7*$day;
+$estimates=[];
+outreachCheck(Manager3IdeaReminders::read($db,7,[$row],[1=>$quiet],$late,$estimates)===[]
+    && !empty($estimates[1]['potential']),'a full delivery outside the calendar window is a candidate only');
+$estimate=$estimates[1];
+$forecast=Manager3IdeaValue::forecasts($db,[$row],[1=>['evidence'=>$evidence]],$late,$settled,$estimates)[1];
+outreachCheck(Manager3IdeaReminders::potential($row,$quiet,$forecast,$estimate,isset($settled[1]),$late)!==null
+    && Manager3IdeaReminders::potential($row,$quiet,$forecast,$estimate,false,$now-400+14*$day+1)===null,
+    'high-value matches can stay visible after a week, never beyond the original request window');
+$db->exec("INSERT INTO conversation_events VALUES(1,1,'tour_booking_record','manager','{}')");
+$estimates=[];
+outreachCheck(Manager3IdeaReminders::read($db,7,[$row],[1=>$quiet],$late,$estimates)===[]
+    && !$estimates,'a booking with uncertain status precludes even a potential review');
+$db->exec('ROLLBACK TO potential; RELEASE potential');
 $send->execute([str_replace('Test Bay','Test Bay, Южный берег',$package),$clock($now-300)]);
 outreachCheck(($read()[1]['package_rub']??0)===210000,'a hotel can include a locality before its rating');
 $send->execute([str_replace('Test Bay','Test Bay, цена за человека',$package),$clock($now-300)]);

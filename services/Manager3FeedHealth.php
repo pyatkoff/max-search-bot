@@ -297,6 +297,13 @@ final class Manager3FeedHealth
         $window['offers_prior_only']=count($priorFits);
         $window['recent14_prior_only']=count(array_intersect_key($recent,$priorFits));
         $window['offers_date_changed']=$dateChanges;
+        require_once __DIR__.'/Manager3IdeaIndex.php';
+        $live=Manager3IdeaIndex::liveIds($pdo,$actor,'admin',$now,$stats);
+        if ($live!==null) {
+            $window+=$stats;
+            $window['index_missed']=count(array_diff(array_keys($expected),$live));
+            if ($window['index_missed']) $ok=false;
+        }
         return ['ok'=>$ok,'open'=>count($inventory),'eligible'=>count($eligible),'forecasted'=>count($forecasts),
             'baseline'=>$baseline,'missing_forecast'=>$gap,'pending'=>count($pending),
             'covered_pending'=>count(array_intersect_key($pending,$shown)),

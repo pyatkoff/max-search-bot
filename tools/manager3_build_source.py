@@ -28,7 +28,7 @@ READ_API = (
     'services/Manager3SolSeries.php',
     'services/ManagerReplyQueueService.php', 'services/ManagerDeliveryStateService.php',
     'manager/manager3-deferral.php', 'services/Manager3IdeaDeferral.php',
-    'services/Manager3IdeaFeed.php', 'services/Manager3IdeaOrder.php', 'services/Manager3IdeaObligations.php',
+    'services/Manager3IdeaFeed.php', 'services/Manager3IdeaIndex.php', 'services/Manager3IdeaOrder.php', 'services/Manager3IdeaObligations.php',
     'services/Manager3IdeaSignals.php', 'services/Manager3IdeaValue.php', 'services/Manager3ForecastCalibration.php',
     'services/Manager3DialogueActivity.php',
     'services/Manager3IdeaInterest.php', 'services/ModeledConversionTextSignals.php',

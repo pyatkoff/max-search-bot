@@ -31,7 +31,7 @@ final class Manager3IdeaFeed
 
     /** Keep one action and a private, deterministic sort key, never a cumulative customer score. */
     public static function rank(array $row, array $work, ?array $input, int $now, ?int $valueRub=null, bool $baseline=false,
-        bool $confirmedRequest=false, ?int $departureDays=null): ?array
+        bool $confirmedRequest=false, ?int $departureDays=null, bool $offerDateChanged=false): ?array
     {
         $assigned = $row['manager_id'] !== null;
         $pending = $work['needed'] && !$work['restricted'];
@@ -220,9 +220,15 @@ final class Manager3IdeaFeed
         }
         // The forecast already discounts older requests. A clock boundary must
         // not bury a concrete recalculation beneath every recent fragment.
-        // A live booking question competes with private checkout checks by expected commission.
+        // A current request for a different departure competes on expected
+        // commission with checkout checks. It is not a booking instruction.
+        $recalculate=$offerDateChanged && $bound && $interest==='request' && $latest>$now-self::DAY
+            && $since!==null && $latest>=$since && isset($input['input_id']) && !isset($input['idea_preview'])
+            && (int)($row['latest_message_id'] ?? 0)===$requestId && !$review && !$week
+            && in_array($row['lead_outcome'] ?? null,[null,'open'],true)
+            && !in_array($row['lead_stage_key'] ?? null,['won','lost','booking'],true);
         $priority=$week && !$imminent ? -2 : (int)($commercial && !$imminent && $age>=self::DAY && $band!==5);
-        if ($band===5 && $bookingQuestion && $valueRub>0) $priority=-1;
+        if ($band===5 && ($bookingQuestion || $recalculate) && $valueRub>0) $priority=-1;
         $key = [$band, $priority,
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
@@ -254,7 +260,9 @@ final class Manager3IdeaFeed
         $before=self::profileTick($pdo);
         for ($attempt=0;$attempt<2;++$attempt) {
             $asOf=$start($attempt>0);
-            $cards=self::page($pdo,$actor,$role,gmdate('Y-m-d H:i:s',$asOf),$page,$meta);
+            require_once __DIR__.'/Manager3IdeaIndex.php';
+            $ids=Manager3IdeaIndex::liveIds($pdo,$actor,$role,$asOf);
+            $cards=self::page($pdo,$actor,$role,gmdate('Y-m-d H:i:s',$asOf),$page,$meta,null,$ids);
             $after=self::profileTick($pdo);
             if ($after===$before) {
                 $now=$asOf;
@@ -272,7 +280,7 @@ final class Manager3IdeaFeed
     /** The first page keeps bounded candidates. Deeper pages retain sort keys
      * only, then read the selected rows again with the same access checks. */
     public static function page(PDO $pdo, int $actor, string $role, string $cutoff,
-        int $page=1, ?array &$pagination=null, ?Closure $audit=null): array
+        int $page=1, ?array &$pagination=null, ?Closure $audit=null, ?array $liveIds=null): array
     {
         if ($audit && (PHP_SAPI!=='cli' || $role!=='admin' || $page!==1)) throw new LogicException('invalid_audit');
         $now = strtotime($cutoff.' UTC');
@@ -280,8 +288,14 @@ final class Manager3IdeaFeed
         $cache = [];
         $cursor = 0;
         $calibration = Manager3ForecastCalibration::current($pdo,$now);
+        if ($audit) $liveIds=null; // Independent whole-inventory reference.
+        $offset=0;
         do {
-            $rows = self::candidates($pdo, $actor, $role, $cursor);
+            $ids=$liveIds===null ? [] : array_slice($liveIds,$offset,self::BATCH);
+            if ($liveIds!==null && !$ids) break;
+            $rows = self::candidates($pdo, $actor, $role, $cursor,$ids);
+            if ($ids && count($rows)!==count($ids)) throw new Manager3IdeaChanged();
+            $offset+=self::BATCH;
             if (!$rows) break;
             $cursor = (int)end($rows)['id'];
             $allowed = ManagerConversationAccessPolicy::visibleRows($actor, $rows);
@@ -456,7 +470,8 @@ final class Manager3IdeaFeed
         // On interactive reads price all possible actions before pagination,
         // without rereading profiles of chats with nothing to show.
         $candidates=$audit ? $rows : array_filter($rows,static fn(array $r)=>
-            !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']]));
+            !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']])
+            || !empty($estimates[$r['id']]['potential']));
         $packages=$estimates;
         foreach ($reminders as $id=>&$reminder) {
             if (isset($reminder['package'])) {
@@ -480,13 +495,17 @@ final class Manager3IdeaFeed
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
             $entry = self::rank($row, $work[$id], $inputs[$id] ?? null, $now, $value,
                 ($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
-                $forecast['deadline_days'] ?? null) ?? $reminders[$id] ?? null;
+                $forecast['deadline_days'] ?? null,!empty($forecast['offer_date_changed'])) ?? $reminders[$id] ?? null;
             if (isset($checks[$id]) && ($entry===null || !empty($entry['idea']['backlog']))) {
                 $entry ??= ['idea'=>['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true],
                     'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null];
                 $entry['delivery_check']=true;
                 $entry['delivery_event']=$checks[$id]['id'];
                 $entry['sort']=[20,-$checks[$id]['at'],(int)$id];
+            }
+            if ($entry===null && empty($inputs[$id]['support']) && ($inputs[$id]['next_action'] ?? '')!=='no_contact'
+                && ($inputs[$id]['sol']['reason_code'] ?? '')!=='support') {
+                $entry=Manager3IdeaReminders::potential($row,$work[$id],$forecast,$estimates[$id] ?? null,isset($settled[$id]),$now);
             }
             if ($entry !== null) {
                 if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
@@ -518,6 +537,34 @@ final class Manager3IdeaFeed
         $entries = Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
         if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps);
         return $entries;
+    }
+
+    /** Same whole-cohort scoring as the audit, with no viewer state in storage. */
+    public static function indexBatch(PDO $pdo,int $actor,array $ids,int $now): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $pdo!==ConversationDb::connection()
+            || ProjectConfig::projectId()!=='anytour' || Manager3ReadAccess::role($actor)!=='admin'
+            || !$ids || count($ids)>self::BATCH) throw new LogicException('invalid_index_context');
+        $rows=self::candidates($pdo,$actor,'admin',0,$ids);
+        if (ManagerConversationAccessPolicy::visibleRows($actor,$rows)!==$rows) throw new Manager3IdeaChanged();
+        $calibration=Manager3ForecastCalibration::current($pdo,$now);
+        $out=[];
+        $collect=static function($rows,$work,$signals,$values,$settled,$entries)use(&$out,$calibration):void {
+            $cards=array_column($entries,null,'id');
+            foreach ($rows as $row) {
+                $id=(int)$row['id'];
+                $commercial=isset($values[$id]) && !isset($settled[$id]) && !$work[$id]['restricted']
+                    && empty($signals[$id]['support']) && ($signals[$id]['sol']['reason_code'] ?? '')!=='support'
+                    && ($signals[$id]['next_action'] ?? '')!=='no_contact'
+                    && in_array($row['lead_outcome'],[null,'open'],true)
+                    && !in_array($row['lead_stage_key'],['won','lost'],true);
+                $out[$id]=[$cards[$id]['sort'][0] ?? 255,
+                    $commercial ? Manager3ForecastCalibration::value($values[$id],$calibration) : null];
+            }
+        };
+        self::ranked($pdo,$actor,'admin',$rows,$now,$calibration,$collect);
+        if (Manager3ReadAccess::role($actor)!=='admin') throw new Manager3IdeaChanged();
+        return $out;
     }
 
     /** Count assigned requests that survive the owner's actual ACL, task and

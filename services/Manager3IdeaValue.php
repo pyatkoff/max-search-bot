@@ -33,7 +33,7 @@ final class Manager3IdeaValue
     /**
      * Caller admits the rows. Context can refine a heuristic without making it a saved prediction.
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
-     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true}>
+     * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true,offer_date_changed?:true}>
      */
     public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null,bool $pair=false): array
     {
@@ -245,10 +245,12 @@ final class Manager3IdeaValue
         foreach ($history as $id=>$record) {
             if (!isset($check[$id]) || $record['latest_id']!==(int)$check[$id]['latest_message_id']) continue;
             if ($record['status']!=='compared') {
+                // A verified, incompatible date changes the order of an already
+                // open request only. Never transfer the earlier quote or odds.
+                if (($record['gap'] ?? null)==='date') $out[$id]['offer_date_changed']=true;
                 if ($audit) {
                     $out[$id]['offer_status']=$record['status'];
                     if (isset($record['sent_fit'])) $out[$id]['sent_fit']=$record['sent_fit'];
-                    if (($record['gap'] ?? null)==='date') $out[$id]['offer_date_changed']=true;
                 }
                 continue;
             }

@@ -201,6 +201,40 @@ fairCheck($question($how,[],86400)['sort']>$checkout(850)
     && $question('Забронируйте этот тур')['sort'][0]===1,
     'age, exact turn, reply, contact, task, support and actual booking boundaries take precedence');
 
+// A direct new date for a delivered selection competes on value with other
+// live sales checks. Neither the old quote nor a changed input can promote it.
+$reprice=static function(bool $gap=true,int $age=20,array $replace=[],array $override=[],int $tail=42,
+    ?int $rub=1000,array $lead=[]) use($now):?array {
+    $proof=Manager3IdeaInterest::evidence(['input_id'=>42,'input_text'=>'Шри-Ланка с 8 февраля 2 взрослых и ребенок',
+        'input_meta'=>json_encode(ConversationRecordClock::stamp([],$now-$age))]);
+    $row=$lead+['id'=>420,'manager_id'=>7,'latest_message_id'=>$tail,'status'=>'manager','lead_outcome'=>'open'];
+    $work=$override+['needed'=>true,'restricted'=>false,'task_id'=>null,'promise'=>false,'due'=>null,'since'=>$now-$age];
+    return Manager3IdeaFeed::rank($row,$work,$replace+['input_id'=>42,'input_at'=>$now-$age,'evidence'=>$proof],
+        $now,$rub,false,false,null,$gap);
+};
+$newDate=$reprice();
+fairCheck($newDate['sort']<$checkout(850) && $checkout(2000)<$newDate['sort']
+    && $newDate['sort']<$reprice(false,rub:8000)['sort']
+    && $newDate['idea']===$reprice(false)['idea'] && $newDate['turn']===42 && $newDate['idea_next']==='reply',
+    'a verified new date ranks by current value without new powers or exposed signals');
+fairCheck($reprice(age:86400)['sort']>$checkout(850)
+    && $reprice(tail:43)['sort']>$checkout(850)
+    && $reprice(replace:['input_id'=>41])['sort']>$checkout(850)
+    && $reprice(replace:['idea_preview'=>'old'])['sort']>$checkout(850)
+    && $reprice(replace:['next_action'=>'no_contact'])['sort']>$checkout(850)
+    && $reprice(override:['since'=>$now-1])['sort']>$checkout(850)
+    && $reprice(lead:['lead_stage_key'=>'booking'])['sort']>$checkout(850)
+    && $reprice(lead:['lead_outcome'=>'won'])['sort']>$checkout(850)
+    && $reprice(lead:['lead_stage_key'=>'lost'])['sort']>$checkout(850)
+    && $reprice(override:['restricted'=>true])===null && $reprice(override:['needed'=>false])===null
+    && $reprice(rub:null)['sort'][1]===0 && $reprice(rub:0)['sort'][1]===0,
+    'only a priced current pending turn can receive priority for recalculation');
+fairCheck($reprice(override:['task_id'=>4,'due'=>gmdate('Y-m-d H:i:s',$now-10)])['sort'][0]===2
+    && $reprice(replace:['ready_to_book'=>true])['sort'][0]===1
+    && $reprice(replace:['support'=>true])['sort'][0]===0
+    && $reprice(replace:['sol'=>['priority'=>'high']])['sort'][0]===3,
+    'a revised date never outranks support, booking instructions, deadlines or urgency');
+
 $written=strtotime('2026-12-24 23:00:00 Europe/Moscow');
 $midnight=strtotime('2026-12-26 00:00:00 Europe/Moscow');
 $dateCase=static function(string $text,int $readAt,int $since,bool $help=false) use($written): array {

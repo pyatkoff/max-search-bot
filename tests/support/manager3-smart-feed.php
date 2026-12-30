@@ -880,3 +880,124 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     }
     preparedReplyCheck('Duplicate first-response identities cannot inflate coverage',$rejected);
 })();
+
+(static function(): void {
+    require_once dirname(__DIR__,2).'/services/Manager3IdeaIndex.php';
+    $pdo=preparedReplyFixture();
+    preparedReplyPortraitSchema($pdo);
+    ProjectAccessService::initializeReadOnly();
+    $pdo->mutate("ALTER TABLE conversations ADD COLUMN lead_outcome VARCHAR(32);
+        ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);
+        ALTER TABLE customer_channels ADD COLUMN external_chat_id VARCHAR(64);
+        CREATE TABLE manager_send_attempts(conversation_id INTEGER,state VARCHAR(16),result_json TEXT,updated_at TEXT);
+        CREATE TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,
+            manager_id INTEGER,context_sha256 TEXT,profile_json TEXT,profile_sha256 TEXT,created_at TEXT,PRIMARY KEY(conversation_id,version));
+        CREATE TEMPORARY TABLE manager3_idea_deferrals(manager_id INTEGER,conversation_id INTEGER,
+            question_hash CHAR(64),revision INTEGER,until_utc INTEGER,PRIMARY KEY(manager_id,conversation_id))");
+    $now=time();
+    $stamp=static fn(int $at,array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$at)));
+    $utc=static fn(int $at)=>gmdate('Y-m-d H:i:s',$at);
+    $old=$now-40*86400;
+    $liveIds=static fn()=>Manager3IdeaIndex::liveIds($pdo,2,'admin',$now);
+    $compare=static function(string $case,int $actor=1,string $role='manager',bool $sparse=false)use($pdo,$now,$utc):array {
+        $full=Manager3IdeaFeed::page($pdo,$actor,$role,$utc($now),1,$all);
+        $start=count($pdo->executed);
+        $live=Manager3IdeaFeed::livePage($pdo,$actor,$role,1,static fn()=>$now,$at,$meta);
+        preparedReplyCheck("Idea index matches complete ranking and pagination $case",
+            $at===$now && $meta===$all && $live===$full);
+        if ($sparse) {
+            $batches=array_filter(array_slice($pdo->executed,$start),
+                static fn(string $sql)=>str_starts_with($sql,'SELECT page.id,page.needed,'));
+            preparedReplyCheck('Live page checks obligations for one small batch instead of scanning the full inventory',
+                count($batches)===1 && str_contains(reset($batches),'c.id IN (?,?)'));
+        }
+        return array_column($live,null,'id');
+    };
+    $refresh=static function()use($pdo,$now):int {
+        $before=preparedReplySourceState($pdo);
+        $pdo->guard=false;
+        try { $count=Manager3IdeaIndex::refresh($pdo,$now); }
+        finally { $pdo->guard=true; }
+        preparedReplyCheck('Refreshing the index preserves the source state',preparedReplySourceState($pdo)===$before);
+        return $count;
+    };
+    $channels=$conversations=$messages=[];
+    foreach (range(102,508) as $id) {
+        $channels[]="($id,10,'anytour','telegram','guest$id','room$id')";
+        $conversations[]="($id,10,'anytour',0,'telegram','manager','new','open',1,'".$utc($old-60)."','".$utc($old)."',$id,'room$id')";
+        $boundary=[ManagerReplyQueueService::SEND_BOUNDARY=>['version'=>1,'customer_message_id'=>$id,'request_event_id'=>0]];
+        $messages[]="($id,$id,'inbound','customer','Подберите тур','".$utc($old-60)."','telegram',".$stamp($old-60).",'guest$id','in$id')";
+        $messages[]="(".($id+1000).",$id,'outbound','manager','Отправил варианты','".$utc($old)."','telegram',".$stamp($old,$boundary).",'1','out$id')";
+    }
+    $pdo->mutate("INSERT INTO customer_channels VALUES ".implode(',',$channels).";
+        INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,lead_stage_key,
+            lead_outcome,manager_id,started_at,last_message_at,customer_channel_id,external_chat_id) VALUES ".implode(',',$conversations).";
+        INSERT INTO messages VALUES ".implode(',',$messages).";
+        UPDATE messages SET text='Готовы бронировать',metadata_json=".$stamp($now-60)." WHERE id=2;
+        UPDATE conversations SET last_message_at='".$utc($now-60)."' WHERE id=101");
+    preparedReplyCheck('Missing index requests a full read', $liveIds()===null);
+    $before=$compare('before migration');
+    preparedReplyCheck('The lowest dialogue ID is a current booking',array_keys($before)===[101]
+        && $before[101]['idea']['reason']==='booking');
+    $ddl=file_get_contents(dirname(__DIR__,2).'/migrations/130_manager3_idea_index.sql');
+    $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+    if (!$mysql) {
+        $ddl=preg_replace(['/ CHARACTER SET ascii COLLATE ascii_bin/','/ ENGINE=InnoDB[^;]+;/'],['',';'],$ddl);
+    }
+    try {
+        if ($mysql) $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/066_modeled_conversion_profiles.sql'));
+        $pdo->mutate($ddl);
+        $count=static fn()=>(int)$pdo->query('SELECT COUNT(*) FROM manager3_idea_index')->fetchColumn();
+        preparedReplyCheck('First refresh is bounded and keeps the hot low ID visible',
+            $refresh()===200 && $count()===200 && in_array(101,$liveIds(),true));
+        $pdo->mutate("INSERT INTO conversations(id,customer_id,project_key,source_id,channel,status,lead_stage_key,
+                lead_outcome,manager_id,started_at,last_message_at)
+            VALUES(509,10,'anytour',0,'telegram','manager','new','open',1,'".$utc($now-180)."','".$utc($now-120)."');
+            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            VALUES(2000,509,'inbound','customer','Какие есть варианты?','".$utc($now-120)."','telegram',".$stamp($now-120).")");
+        $partial=$compare('during initial fill');
+        preparedReplyCheck('An arrival during the sweep is visible before its first refresh',
+            isset($partial[509],$partial[101]) && in_array(509,$liveIds(),true));
+        preparedReplyCheck('Three bounded refreshes cover all 409 open dialogues including the arrival',
+            $refresh()===200 && $refresh()===9 && $count()===409);
+        $values=$pdo->query('SELECT conversation_id,expected_rub FROM manager3_idea_index')->fetchAll(PDO::FETCH_KEY_PAIR);
+        preparedReplyCheck('Every eligible sale has a forecast, including the 407 quiet conversations',
+            count(array_filter($values,'is_int'))===409 && $values[101]>$values[102]);
+        $ids=$liveIds();
+        preparedReplyCheck('Old answered sales need no team re-ranking but stay eligible for personal calendars',
+            count(Manager3IdeaIndex::liveIds($pdo,1,'manager',$now))===409 &&
+            count($ids)===2 && !array_diff([101,509],$ids));
+        $compare('after the sweep',2,'admin',true);
+        $complete=$compare('for the owner after the sweep');
+        $message=$pdo->query('SELECT '.Manager3InboxSnapshot::messageColumns($pdo).',
+            NULL AS next_deadline FROM messages m WHERE m.id=2000')->fetch(PDO::FETCH_ASSOC);
+        [$question]=Manager3InboxSnapshot::deferral(1,'manager',$complete[509]+$message,null,$now);
+        $pdo->mutate("INSERT INTO manager3_idea_deferrals VALUES(1,509,'$question',1,".($now+600).")");
+        $owner=$compare('with an owner deferral');
+        $admin=$compare('for a different viewer',2,'admin');
+        preparedReplyCheck('Shared index preserves personal holds without applying them to other viewers',
+            $owner[509]['deferral']['defer_until']===$now+600 && $admin[509]['deferral']['defer_until']===0);
+        $pdo->mutate("INSERT INTO lead_tasks VALUES(1,102,1,'open','".$utc($now+60)."');
+            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            VALUES(2001,508,'inbound','customer','Готовы бронировать','".$utc($now-10)."','telegram',".$stamp($now-10).")");
+        $reopened=$compare('after a new task and new inbound, before refresh');
+        $compare('for the team after a new task and new inbound, before refresh',2,'admin');
+        preparedReplyCheck('A task and a turn revive quiet rows immediately even with unchanged conversation timestamps',
+            !array_diff([102,508],$liveIds()) && $reopened[102]['task_id']===1 && $reopened[508]['latest_message_id']===2001
+            && $reopened[509]['deferral']['defer_until']===$now+600 && $pdo->sourceWriteAttempts===0 && $pdo->cacheWrites===0);
+        $pdo->mutate("UPDATE conversations SET status='closed' WHERE id=103;
+            UPDATE manager3_idea_index SET next_check_unix=$now WHERE conversation_id=104");
+        preparedReplyCheck('Expiry is live at the exact boundary and a closed conversation leaves the live set',
+            in_array(104,$liveIds(),true) && !in_array(103,$liveIds(),true));
+        $refresh();
+        $live=Manager3IdeaIndex::liveIds($pdo,2,'admin',$now,$stats);
+        preparedReplyCheck('Closed scores are removed and expiring rows are re-evaluated',
+            $count()===408 && $stats['index_rows']===408 && $stats['index_forecasted']===408
+            && $stats['index_live']+$stats['index_skipped']===408 && !in_array(104,$live,true));
+        $compare('after re-evaluation and closure',2,'admin');
+    } finally {
+        $pdo->mutate('DROP TABLE IF EXISTS manager3_idea_index');
+        if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,
+            modeled_conversion_profile_sources, modeled_conversion_profiles_state');
+    }
+})();

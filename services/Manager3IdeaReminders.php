@@ -26,8 +26,7 @@ final class Manager3IdeaReminders
         }
         if (!$quiet) return [];
         try {
-            // Reuse the same verified sends. The forecast can value recent offers
-            // outside the reminder window without creating any contact action.
+            // Reuse the same verified sends. A forecast never grants permission to contact.
             $forecast=$estimates!==null;
             $contacts = Manager3IdeaOutreach::read($pdo,$actor,$quiet,$now,$forecast ? 0 : self::DAY,$forecast);
             $eligible = array_intersect_key($quiet, $contacts);
@@ -49,7 +48,9 @@ final class Manager3IdeaReminders
             }
             if ($forecast && isset($contacts[$id]['package_rub']) && ($row['lead_outcome'] ?? null)!=='won'
                 && ($row['lead_stage_key'] ?? null)!=='won' && empty($bookings[$id]['active']) && empty($bookings[$id]['confirmed'])) {
-                $estimates[$id]=self::package($row,$contacts[$id]);
+                $candidate=$work[$id]['task_id']===null && !isset($bookings[$id]) && !isset($offers[$id])
+                    && !empty($contacts[$id]['selection_sent']) && empty($contacts[$id]['contact_blocked']);
+                $estimates[$id]=self::package($row,$contacts[$id],$candidate);
             }
             if (!empty($contacts[$id]['contact_blocked']) || $work[$id]['task_id']!==null || $contacts[$id]['last_touch']>$now-self::DAY) continue;
             $entry = self::choose($row, $contacts[$id], $bookings[$id] ?? [], $offers[$id] ?? null, $today, $now);
@@ -122,10 +123,46 @@ final class Manager3IdeaReminders
         return null;
     }
 
-    private static function package(array $row,array $contact): array
+    private static function package(array $row,array $contact,bool $candidate=false): array
     {
-        return ['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
+        $package=['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
             'options'=>$contact['options'] ?? [],'estimate_only'=>!empty($contact['estimate_only'])];
+        if ($candidate && !$package['estimate_only'] && $package['options']) $package['potential']=true;
+        return $package;
+    }
+
+    /** Last resort for quiet conversations only. The caller has already checked
+     * operational work, the owner's calendar and delivery issues. Neither an old
+     * price nor a matching historical offer is a reason to interrupt the manager. */
+    public static function potential(array $row,array $work,?array $forecast,?array $estimate,bool $settled,int $now): ?array
+    {
+        if ($settled || empty($estimate['potential']) || ($estimate['estimate_only'] ?? true) || empty($estimate['options'])
+            || ($estimate['id'] ?? null)!==(int)$row['latest_message_id'] || $row['status']!=='manager'
+            || !in_array($row['lead_outcome'],[null,'open'],true) || in_array($row['lead_stage_key'],['won','lost','booking'],true)
+            || $work['restricted'] || $work['needed'] || $work['task_id']!==null || !empty($work['new_handoff'])) return null;
+
+        $last=$estimate['at'] ?? null;
+        $input=$work['evidence'] ?? [];
+        if (!is_int($last) || !is_int($input['at'] ?? null) || $input['at']<$now-Manager3IdeaValue::ACTIVITY_WINDOW
+            || $input['at']>$last || ($input['id'] ?? 0)<1 || $input['id']>=$estimate['id']
+            || !in_array($input['interest'] ?? null,[null,'request','offer','booking'],true)
+            || !empty($input['trip']['unresolved']) || ($input['end'] ?? PHP_INT_MAX)<=$now) return null;
+
+        if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['priced']) || empty($forecast['contextual'])
+            || ($forecast['fit'] ?? null)!=='match' || ($forecast['days'] ?? 0)<1
+            || ($forecast['value_rub'] ?? 0)<=Manager3IdeaValue::general()['value_rub']
+            || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
+            || !empty($forecast['aged']) || !empty($forecast['behavioural']) || !empty($forecast['history_only'])) return null;
+
+        // Keep the normal day 1–7 calendar intact. Earlier internal checks
+        // require both imminent departure and time for the customer to reply.
+        $quiet=$now-$last;
+        if ($quiet<6*3600 || ($quiet<self::DAY && $forecast['days']>7)
+            || ($quiet>=self::DAY && $quiet<7*self::DAY)) return null;
+        foreach ($estimate['options'] as $option) {
+            if (($option['departure'] ?? 0)>$now) return self::review($row,['last_touch'=>$last]);
+        }
+        return null;
     }
 
     /** A check of our own answer, not a contact reminder. No earlier price,
@@ -196,7 +233,7 @@ final class Manager3IdeaReminders
                 continue;
             }
             if ($estimates!==null && isset($contact['package_rub'])) {
-                $estimates[$id]=self::package($eligible[$id],$contact);
+                $estimates[$id]=self::package($eligible[$id],$contact,$actor!==null && $work[$id]['task_id']===null);
             }
             if (!empty($contact['estimate_only']) || $work[$id]['task_id']!==null || $contact['last_touch']>$now-self::DAY || $contact['last_touch']<=$now-7*self::DAY) continue;
             $out[$id]=self::review($eligible[$id],$contact);
