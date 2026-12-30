@@ -2303,7 +2303,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const salesChecks={
     checkout:['Проверить, оформлена ли бронь','Турист спрашивал о покупке'],
     origin:['Сверить город вылета','Варианты не подходят по городу вылета'],
-    party:['Сверить состав группы','В расчёте меньше взрослых']
+    party:['Сверить состав группы','В расчёте меньше взрослых'],
+    date:['Сверить дату вылета','В подборке другие даты']
   };
   function smartReason({reason,at,since,day,longWait,offerAt,departureSoon}) {
     if (offerAt) return 'С '+briefTime(offerAt)+' МСК нет ответа на предложение';
@@ -2861,7 +2862,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         clearRows();
         if (!selected) chat.replaceChildren();
         notice.textContent=ideas?'Загружаем идеи…':'Загружаем диалоги…';
-        if (!busy) updateFeed(true);
+        // A list read withdraws the previous admission until it completes.
+        // Supersede that read without waiting for the tab we just left.
+        // reader.list aborts its predecessor and rejects late completions.
+        if (busy) reader.list('all',undefined,ideas);
+        else updateFeed(true);
         return;
       }
       visible.clear();

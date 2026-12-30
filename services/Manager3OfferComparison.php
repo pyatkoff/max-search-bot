@@ -392,7 +392,7 @@ final class Manager3OfferComparison
         $ask=Manager3TripFit::request($text,$at);
         $place=Manager3TripFit::destination($text);
         if (!$legacy && !$place && preg_match('~\A(?:в |на )?(нячанг|фукуок|хайнань)(?: (?:с )?\d{1,2}\.\d\d(?:\.(?:20)?\d\d)?(?: на (?:одного|двоих|троих))?)?[.!]?\z~iu',$text,$m)) {
-            $ask+=self::islandOrResort($m[1]);
+            $ask+=Manager3TripFit::islandOrResort($m[1]);
         }
         if ($place!==null) $ask+=self::place($text,$place);
         $origin=TravelNames::origin($text);
@@ -416,18 +416,6 @@ final class Manager3OfferComparison
     {
         $region=self::resort($text);
         return ['destination'=>$country]+($region ? ['resort'=>$region] : []);
-    }
-
-    private static function islandOrResort(string $name): array
-    {
-        $name=mb_strtolower($name,'UTF-8');
-        return match($name) {
-            'нячанг','фукуок'=>['destination'=>'Вьетнам','resort'=>$name],
-            'хайнань'=>['destination'=>'Китай','resort'=>$name],
-            'сочи'=>['destination'=>'Россия','resort'=>$name],
-            'коломбо'=>['destination'=>'Шри-Ланка','resort'=>$name],
-            default=>[],
-        };
     }
 
     private static function thanks(string $text): bool
@@ -550,7 +538,7 @@ final class Manager3OfferComparison
             }
             if (preg_match('~\A([\pL-]+) (?=(?:с )?\d)~iu',$text,$m)) {
                 $country=Manager3TripFit::destination($m[1]);
-                $route=$country ? self::place($m[1],$country) : self::islandOrResort($m[1]);
+                $route=$country ? self::place($m[1],$country) : Manager3TripFit::islandOrResort($m[1]);
                 if ($route) {
                     $place+=$route;
                     $text=substr($text,strlen($m[0]));
@@ -749,7 +737,7 @@ final class Manager3OfferComparison
             } elseif (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) return null;
             if ($field==='country') {
                 $country=Manager3TripFit::destination($text);
-                $place=$country ? self::place($text,$country) : ($legacy ? [] : self::islandOrResort($text));
+                $place=$country ? self::place($text,$country) : ($legacy ? [] : Manager3TripFit::islandOrResort($text));
                 if (!$place || (isset($out['destination']) && $out['destination']!==$place['destination'])) return null;
                 if (!$legacy && array_diff_assoc(array_intersect_key($place,$out),$out)) return null;
                 $out+=$place;

@@ -3346,7 +3346,7 @@ function corePage(app,origin) {
   `,app,origin],{cwd:root,encoding:'utf8'}));
 }
 
-async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas}={}) {
+async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие даты?',messageAge=5000,denyFollowUp=false,question,nextQuestion,inbox,release,shellWait,attachments,prepared=false,ghostId,watch=false,diagnostics=false,smartIdeas,onIdeas}={}) {
   const origin='https://manager.invalid';
   const {html,assets}=corePage(release?.app??'',origin);
   const files=new Map();
@@ -3380,6 +3380,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(req.url()!==origin+'/manager/manager3-read.php')return route.abort();
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
+    if (action==='ideas' && onIdeas) await onIdeas();
     if (action==='attachment' && attachments) {
       const {message_id,attachment,revision}=req.postDataJSON();
       expect([conversation_id,message_id,revision]).toEqual([7,size,attachments[attachment].revision]);
@@ -3787,15 +3788,36 @@ base('Manager3 Ideas delivery checks jump to the loaded subset across a long pag
   expect(errors).toEqual([]);
 });
 
+base('Manager3 switches away from a delayed initial Ideas read before it completes',async({page})=>{
+  let release,started;
+  const waiting=new Promise(resolve=>{release=resolve});
+  const fetching=new Promise(resolve=>{started=resolve});
+  const row={id:7,display_name:'Открытые диалоги',channel:'telegram',project_key:'anytour',
+    priority_reason:'recent',next_action:'reply'};
+  const ready=openCoreInbox(page,null,{smartIdeas:{conversations:[{...row,display_name:'Устаревшая идея',
+    idea:{action:'reply',reason:'waiting',ghost:false}}]},inbox:{conversations:[row]},
+    onIdeas:()=>{started();return waiting}});
+  await fetching;
+  try {
+    await page.locator('.m3-nav [data-view="dialogues"]').click();
+    await expect(page.locator('.m3in-row')).toContainText('Открытые диалоги',{timeout:2500});
+  } finally {release()}
+  const {calls,errors}=await ready;
+  await expect(page.locator('.m3in-row')).toContainText('Открытые диалоги');
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas','inbox']);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas sales checks explain what to verify without offering a reply',async({page})=>{
   await page.clock.install();
   const conversations=[
     ['checkout','check_booking','Порядок оформления отправила.'],
     ['origin','check_offer','Отправила варианты вылета.'],
-    ['party','check_offer','Пересчитала стоимость тура.']
+    ['party','check_offer','Пересчитала стоимость тура.'],
+    ['date','check_offer','Подборка на другую дату.']
   ].map(([sales_check,action,last_preview_text],i)=>({id:7+i,display_name:'Гость '+i,channel:'telegram',
     project_key:'anytour',priority_reason:'recent',next_action:'review',last_preview_text,
-    idea:{action,reason:'review',ghost:false,sales_check}}));
+    idea:{action,reason:'review',ghost:false,...(sales_check==='date'?{date_conflict:true}:{sales_check})}}));
   const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations}});
   const card=page.locator('.m3in-first');
   await expect(card).toContainText('Проверить, оформлена ли бронь');
@@ -3805,14 +3827,14 @@ base('Manager3 Ideas sales checks explain what to verify without offering a repl
   for (const width of [1440,768,430,390]) {
     await page.setViewportSize({width,height:680});
     await expect(entries.locator('.m3in-action')).toHaveText([
-      'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы']);
+      'Проверить, оформлена ли бронь','Сверить город вылета','Сверить состав группы','Сверить дату вылета']);
     await expect(entries.locator('.m3in-date')).toHaveText([
-      'Турист спрашивал о покупке','Варианты не подходят по городу вылета','В расчёте меньше взрослых']);
+      'Турист спрашивал о покупке','Варианты не подходят по городу вылета','В расчёте меньше взрослых','В подборке другие даты']);
     await expect(entries.locator('.m3in-reply,.m3in-ready,.m3in-decide')).toHaveCount(0);
     await bounded(page);
   }
   await entries.last().locator('.m3in-more').click();
-  await expect(page.locator('.m3in-sheet')).toContainText('Сверить состав группы · В расчёте меньше взрослых');
+  await expect(page.locator('.m3in-sheet')).toContainText('Сверить дату вылета · В подборке другие даты');
   await expect(page.locator('.m3in-sheet .m3in-decide')).toHaveCount(0);
   expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
   expect(errors).toEqual([]);

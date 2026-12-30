@@ -55,6 +55,25 @@ foreach ([$leaving(null),$leaving(-1),$leaving(1,['target'=>$today+86400]),
 }
 priorityCheck($higher($rank(null,10,['support'=>true,'ready_to_book'=>true],15),$booking), 'support beats another signal and a deadline');
 priorityCheck($higher($rank(9000,20,['ready_to_book'=>true]),$rank(1000,90,['ready_to_book'=>true])), 'profit orders purchase decisions');
+// A bound questionnaire ends with the bot's dispatch. There may be no
+// direct reply shortcut and a short answer is not itself a purchase signal.
+$firstRequest=static function(int $wait, bool $first=true, bool $confirmed=true, array $signal=[])use($now) {
+    $time=$now-$wait-1;
+    return Manager3IdeaFeed::rank(['id'=>88,'manager_id'=>2,'first_reply'=>$first],
+        ['task_id'=>null,'needed'=>true,'restricted'=>false,'promise'=>false,'since'=>$time+1,'due'=>null],
+        $signal+['input_at'=>$time,'form_dispatch'=>['id'=>90],
+            'evidence'=>['id'=>90,'at'=>$time,'interest'=>null]],$now,550,true,$confirmed);
+};
+$unanswered=$firstRequest(19*3600);
+priorityCheck($unanswered['sort'][1]===-1 && $unanswered['idea']['action']==='prepare_selection'
+    && $unanswered['turn']===null && !$unanswered['idea']['ghost']
+    && $higher($unanswered,$rank(25000,480)) && $higher($booking,$unanswered),
+    'a current verified first request needs a reply ahead of routine follow-ups');
+foreach ([$firstRequest(899),$firstRequest(3600,false),$firstRequest(3600,true,false),
+    $firstRequest(86400),$firstRequest(3600,true,true,['next_action'=>'no_contact']),
+    $firstRequest(3600,true,true,['form_dispatch'=>['id'=>91]])] as $entry) {
+    priorityCheck($entry['sort'][1]!==-1,'no boost from short, stale, unbound or already answered forms');
+}
 $week = 7 * 86400;
 priorityCheck($rank(null,0,[],$week,false)===null,'week-old promise cannot be a standalone idea');
 priorityCheck($rank(null,8*86400,[],$week)===null,'same historical input cannot revive a week-old promise');

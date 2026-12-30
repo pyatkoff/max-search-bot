@@ -639,9 +639,9 @@ test('delivery checks stay outside the legacy idea shape and open a transcript w
 });
 
 test('sales checks are closed review summaries without reply, Ghost or deferral',async()=>{
-  const checks=[['checkout','check_booking'],['origin','check_offer'],['party','check_offer']];
+  const checks=[['checkout','check_booking'],['origin','check_offer'],['party','check_offer'],['date','check_offer']];
   const reviews=checks.map(([sales_check,action],i)=>({...row(i+1),next_action:'review',
-    priority_reason:'recent',idea:{action,reason:'review',ghost:false,sales_check}}));
+    priority_reason:'recent',idea:{action,reason:'review',ghost:false,...(sales_check==='date'?{date_conflict:true}:{sales_check})}}));
   let page=reviews;
   const f=fixture({ideas:()=>({...list(),conversations:page})});
   assert.equal(await f.reader.list('all',undefined,true),true);
@@ -653,7 +653,7 @@ test('sales checks are closed review summaries without reply, Ghost or deferral'
     assert.ok(!item.latest && !item.freshQuestion && !item.deferral);
     const valid=reviews[i];
     for (const patch of [{action:i?'check_booking':'check_offer'},{action:'reply'},{reason:'waiting'},
-      {ghost:true},{ghost:0},{sales_check:null},{sales_check:['origin']},{sales_check:'unknown'},
+      {ghost:true},{ghost:0},{sales_check:null},{sales_check:['origin']},{sales_check:'unknown'},{date_conflict:false},{date_conflict:1},
       {offer_at:'2026-12-20T08:03:00Z'},{backlog:true},{long_wait:true},{profit:true},{draft:'PRIVATE'}]) {
       page=[{...valid,idea:{...valid.idea,...patch}}];
       assert.equal(await f.reader.refreshIdeas(assert.fail),false);
