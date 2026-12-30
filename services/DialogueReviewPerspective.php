@@ -40,7 +40,7 @@ trait DialogueReviewPerspective
         if (count($audit)!==count($ids)) self::fail('source_changed');
         $allowed=[
             'before'=>['individual','excluded','no_input','clock','blocked','receipt','profile','other'],
-            'after'=>['individual','excluded','general','exchange','customer','outbound','activity','history','request','stage','handoff'],
+            'after'=>['individual','excluded','general','exchange','customer','outbound','activity','history','request','stage','handoff','contact','assigned','inquiry','entry','attempt'],
             'priority'=>['sale','both','urgent','service','deferred','backlog','quiet','excluded','decision','checkout','request','review'],
         ];
         $result=[];

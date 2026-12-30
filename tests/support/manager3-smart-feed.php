@@ -359,13 +359,27 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         INSERT INTO lead_tasks VALUES(611,611,1,'open','".$utc($now+100)."')");
     $testCards=static fn(int $at)=>array_column(Manager3IdeaFeed::page($pdo,1,'manager',$utc($at)),null,'id');
     $today=$testCards($now);
+    $midnight=strtotime('2026-12-20 21:00:00 UTC');
+    $nextDay=$testCards($midnight);
+    $lastSecond=$testCards($midnight+$day-1);
+    $expired=$testCards($midnight+$day);
+    $checkOnly=static fn(?array $card,string $lane='sale'):bool=>($card['idea']??null)===['action'=>'check_booking','reason'=>'review',
+        'ghost'=>false,'sales_check'=>'checkout'] && $card['idea_next']==='review' && $card['idea_lane']===$lane
+        && $card['turn']===null && $card['task_id']===null && $card['due']===null && !isset($card['deferral'])
+        && $card['sort'][0]===2;
     preparedReplyCheck('Decision survives a verified quote or a cleared question as a private review until Moscow midnight',
         ($today[601]['idea']['sales_check']??null)==='decision' && ($today[605]['idea']['sales_check']??null)==='decision'
         && $today[605]['turn']===null && $today[605]['idea_next']==='review' && !$today[605]['idea']['ghost']
-        && !isset($today[605]['deferral']) && !isset($testCards(strtotime('2026-12-20 21:00:00 UTC'))[605]));
+        && !isset($today[605]['deferral']) && ($testCards($midnight-1)[605]['idea']['sales_check']??null)==='decision');
+    preparedReplyCheck('Cleared and quoted decisions get one Moscow day for an internal booking check without reopening a reply',
+        $checkOnly($nextDay[605]??null) && $checkOnly($lastSecond[605]??null) && !isset($expired[605])
+        && $checkOnly($nextDay[601]??null) && $checkOnly($lastSecond[601]??null) && !isset($expired[601]['idea']['sales_check'])
+        && $nextDay[605]['sort']===array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($midnight)),null,'id')[605]['sort']);
+    $excluded=static fn(array $cards):bool=>
+        !array_intersect([602,603,604,609,610,611],array_keys(array_filter($cards,static fn($r)=>isset($r['idea']['sales_check']))))
+        && $cards[611]['idea_next']==='task';
     preparedReplyCheck('No new decision check after conditional language, sale, delivery failure or task',
-        !array_intersect([602,603,604,609,610,611],array_keys(array_filter($today,static fn($r)=>isset($r['idea']['sales_check']))))
-        && $today[611]['idea_next']==='task');
+        $excluded($today) && $excluded($nextDay));
     preparedReplyCheck('New dates, budget and essential flight requirements after an offer survive manual disposition without reopening a reply',
         ($today[606]['idea']['sales_check']??null)==='changes' && ($today[612]['idea']['sales_check']??null)==='changes'
         && ($today[613]['idea']['sales_check']??null)==='changes' && !isset($today[614]));
@@ -375,6 +389,51 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $why=Manager3IdeaFeed::explain($pdo,1,[601,603,609,614,901],$now);
     preparedReplyCheck('Private reasons follow the card, CRM and unavailable scope without leaking a foreign ID',
         $why[601]==='active' && $why[603]==='booking_record' && $why[609]==='closed_stage' && !isset($why[901]));
+    // No answer or resolution yet. Preserve the urgency of an active
+    // pending turn independently from the next day's internal check.
+    foreach ([643,644,645,646,647,648] as $cid) {
+        $seed($cid,'working',$cid===645?6:1,$cid===645?'В воскресенье забронирую':'Завтра хочу забронировать тур');
+        $pdo->mutate("DELETE FROM messages WHERE id=".($cid*100+1));
+    }
+    $picture=$pdo->quote($stamp($now-$day-60,['attachments'=>[['type'=>'image']]]));
+    $pdo->mutate("INSERT INTO messages VALUES
+        (64401,644,'inbound','customer','📎 Фото','".$utc($now-$day-60)."','telegram',$picture,'guest644','pic'),
+        (64601,646,'inbound','customer','Уже не надо','".$utc($now-$day-60)."','telegram',$picture,'guest646','pic');
+        INSERT INTO manager_send_attempts(conversation_id,state) VALUES(648,'pending')");
+    $booking(647,'Вылет 30.12.2026');
+    foreach ([1=>'manager',2=>'admin'] as $actor=>$role) {
+        $cards=static fn(int $at)=>array_column(Manager3IdeaFeed::page($pdo,$actor,$role,$utc($at)),null,'id');
+        $before=$cards($midnight-1);
+        $after=$cards($midnight);
+        $last=$cards($midnight+$day-1);
+        $later=$cards($midnight+$day);
+        foreach ([643,644,645] as $cid) {
+            $lane=$cid===645?'sale':'both';
+            preparedReplyCheck("Pending decision $cid keeps a bounded internal check for $role without granting a reply",
+                ($before[$cid]['idea']['reason']??null)==='booking'
+                && $checkOnly($after[$cid]??null,$lane) && $checkOnly($last[$cid]??null,$lane)
+                && !isset($later[$cid]['idea']['sales_check']) && ($later[$cid]['idea']['reason']??null)!=='booking'
+                && ($cid===645?!empty($later[$cid]['idea']['backlog']):($later[$cid]['idea_next']??null)==='reply'));
+        }
+        preparedReplyCheck("A reversal, a booking record or an uncertain send blocks pending follow-up for $role",
+            !isset($after[646]['idea']['sales_check']) && !isset($after[647]['idea']['sales_check'])
+            && !isset($after[648]['idea']['sales_check']));
+        if ($actor===1) $ownerChecks=$after;
+        else foreach ([643,644,645] as $cid) preparedReplyCheck("Pending check $cid uses one sales key for both roles",
+            $after[$cid]['sort']===$ownerChecks[$cid]['sort']);
+    }
+    $message=$pdo->query('SELECT '.Manager3InboxSnapshot::messageColumns($pdo).',
+        NULL AS next_deadline FROM messages m WHERE m.id=64300')->fetch(PDO::FETCH_ASSOC);
+    [$question]=Manager3InboxSnapshot::deferral(1,'manager',$ownerChecks[643]+$message,null,$midnight-60);
+    $pdo->mutate("CREATE TEMPORARY TABLE manager3_idea_deferrals(manager_id INTEGER,conversation_id INTEGER,
+        question_hash CHAR(64),revision INTEGER,until_utc INTEGER,PRIMARY KEY(manager_id,conversation_id));
+        INSERT INTO manager3_idea_deferrals VALUES(1,643,'$question',1,".($midnight+600).")");
+    $held=$testCards($midnight)[643];
+    preparedReplyCheck('An existing personal hold crosses midnight and expires into the internal check only for its owner',
+        ($held['deferral']['defer_until']??null)===$midnight+600 && $held['sort']===$ownerChecks[643]['sort']
+        && $checkOnly($cards($midnight)[643]??null,'both') && $checkOnly($testCards($midnight+600)[643]??null,'both'));
+    $pdo->mutate("DROP TABLE manager3_idea_deferrals");
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 643 AND 648");
     // The booking day belongs to the customer's original turn. A later
     // adjoining photo and the delivered price must not move that boundary.
     $seed(615,'working',1,'Подскажите, что есть?',null,$selection);
@@ -430,7 +489,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && $again[619]['idea_next']==='review' && $again[619]['sort'][0]>$again[615]['sort'][0]
         && !array_intersect([621,622,623],array_keys(array_filter($again,static fn($r)=>($r['idea']['sales_check']??null)==='terms'))));
     preparedReplyCheck('A booking decision survives the attached photo and confirmed price until the named day ends',
-        ($again[615]['idea']['sales_check']??null)==='decision' && !isset($testCards($now+12*3600)[615]['idea']['sales_check']));
+        ($again[615]['idea']['sales_check']??null)==='decision' && $checkOnly($testCards($midnight)[615]??null)
+        && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
     $ackStamp=$pdo->quote($stamp($answerAt+60));
     $pdo->mutate("INSERT INTO messages VALUES(61504,615,'inbound','customer','Спасибо!','".$utc($answerAt+60)."',
         'telegram',$ackStamp,'guest615','thanks')");
@@ -439,13 +499,26 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('A thank-you after a verified quote keeps an explicit booking day as a sales check only',
         ($decision['idea']['sales_check']??null)==='decision' && $decision['idea_lane']==='sale'
         && $decision['idea_next']==='review' && $decision['turn']===null && !$decision['idea']['ghost']
-        && $decision['sort']===$other['sort'] && !isset($testCards($now+12*3600)[615]['idea']['sales_check']));
+        && $decision['sort']===$other['sort'] && $checkOnly($testCards($midnight)[615]??null)
+        && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
+    preparedReplyCheck('The last second of follow-up is still measured from the named weekday, even after an acknowledgement',
+        $checkOnly($testCards($midnight+$day-1)[615]??null));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($midnight+$day))." WHERE id=61504");
+    preparedReplyCheck('A late acknowledgement cannot revive the expired booking day',
+        !isset($testCards($midnight+$day+60)[615]['idea']['sales_check']));
+    $pdo->mutate("UPDATE messages SET metadata_json=$ackStamp WHERE id=61504;
+        INSERT INTO manager_send_attempts(conversation_id,state) VALUES(615,'pending')");
+    preparedReplyCheck('An uncertain delivery blocks a next-day booking check despite the previous receipt',
+        !isset($testCards($midnight)[615]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=615");
     $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=61503");
-    preparedReplyCheck('No booking check through a missing receipt',!isset($testCards($now)[615]['idea']['sales_check']));
+    preparedReplyCheck('No booking check through a missing receipt',!isset($testCards($now)[615]['idea']['sales_check'])
+        && !isset($testCards($midnight)[615]['idea']['sales_check']));
     $pdo->mutate("UPDATE messages SET external_message_id='price' WHERE id=61503;
         UPDATE messages SET text='Спасибо, подумаем' WHERE id=61504");
     preparedReplyCheck('A pause after a dated quote cannot inherit the earlier decision',
-        !isset($testCards($now)[615]['idea']['sales_check']));
+        !isset($testCards($now)[615]['idea']['sales_check'])
+        && !isset($testCards($midnight)[615]['idea']['sales_check']));
     $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');

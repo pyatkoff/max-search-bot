@@ -32,13 +32,28 @@ final class Manager3SalesChecks
     }
 
     /** Source records and exact clocks are discarded within the batch. */
-    public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders): array
+    public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders,array $inputs): array
     {
-        $allowed=[];
+        $allowed=$pendingDays=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
-            $ack=($w['evidence']['interest']??null)==='courtesy' && ($w['evidence']['at']??0)>$now-self::DAY;
-            if (($w['needed'] && !$ack) || $w['restricted'] || !$row['manager_id']
+            // A named weekday may be six days ahead. Allow the same verified
+            // exchange through that day and the following Moscow day at most.
+            $ack=($w['evidence']['interest']??null)==='courtesy' && ($w['evidence']['at']??0)>$now-8*self::DAY;
+            if ($w['needed'] && !$ack) {
+                // A genuine unanswered turn keeps its own service clock.
+                // Re-read only an exact, dated input on the day after it was due.
+                $input=$inputs[$row['id']]??[];
+                $day=$input['booking_day']??null;
+                if ($day===null || $now<$day+self::DAY || $now>=$day+2*self::DAY
+                    || ($input['input_id']??null)!==$row['latest_message_id']
+                    || ($input['input_id']??null)!==($w['evidence']['id']??0)
+                    || ($input['input_at']??null)!==($w['evidence']['at']??0)
+                    || !in_array($w['series_reason']??null,[null,'booking'],true)
+                    || ($input['next_action']??null)==='no_contact') continue;
+                $pendingDays[$row['id']]=$day;
+            }
+            if ($w['restricted'] || !$row['manager_id']
                 || !$row['customer_channel_id'] || $row['status']!=='manager'
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
@@ -105,6 +120,11 @@ final class Manager3SalesChecks
                 if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
                 if (($evidence['interest']??null)==='courtesy' && ($kept=self::acknowledgedDecision($row,$list,$evidence,$now))) {
                     $out[$id]=$kept+['acknowledged'=>true];
+                    continue;
+                }
+                if (isset($pendingDays[$id])) {
+                    $pending=self::review($row,$list,$evidence,false,$now,$reason,$pendingDays[$id]);
+                    if (!empty($pending['follow_up'])) $out[$id]=$pending;
                     continue;
                 }
                 if ($work[$id]['needed']) continue;
@@ -209,7 +229,8 @@ final class Manager3SalesChecks
         return ['kind'=>'terms','at'=>$q[0],'priority'=>2]+($selected?['selected'=>true]:[]);
     }
 
-    private static function review(array $row,array $list,array $evidence,bool $manual,int $now,?string &$reason): ?array
+    private static function review(array $row,array $list,array $evidence,bool $manual,int $now,?string &$reason,
+        ?int $pendingDay=null): ?array
     {
         $last=$list[0];
         $sent=$last['sender_type']==='manager';
@@ -218,7 +239,9 @@ final class Manager3SalesChecks
         foreach ($list as $i=>$m) if ((int)$m['mid']===$evidence['id']) { $pos=$i;break; }
         if ($pos===null || !($input=self::clean($list[$pos],$now)) || $input[0]!==$at
             || ($input[1]['type']??'message')!=='message') return null;
-        if ($sent) {
+        if ($pendingDay!==null) {
+            if ($pos!==0 || $last['sender_type']!=='customer' || $last['direction']!=='inbound') return null;
+        } elseif ($sent) {
             $reason='no_receipt';
             if (!$pos || $last['direction']!=='outbound' || (string)$last['sender_id']!==(string)$row['manager_id']
                 || !trim((string)$last['external_message_id']) || !$last['body'] || !($reply=self::clean($last,$now))
@@ -243,7 +266,11 @@ final class Manager3SalesChecks
         $intent=Manager3IdeaSignals::timedIntent($text,$meta,$stamp);
         if ($intent['support']) return null;
         $day=$intent['booking_day']??null;
-        if ($day!==null && $now<$day+self::DAY && $pos<=1) {
+        if ($pendingDay!==null && $day!==$pendingDay) return null;
+        if ($day!==null && $now<$day+2*self::DAY && $pos<=1) {
+            // The original customer text fixes both boundaries. Only the
+            // internal check survives midnight, never a new booking date.
+            if ($now>=$day+self::DAY) return ['kind'=>'decision','at'=>$stamp,'priority'=>2,'follow_up'=>true];
             return ['kind'=>'decision','at'=>$stamp,'priority'=>$now>=$day?0:1];
         }
         if ($photo) return null;
@@ -396,8 +423,8 @@ final class Manager3SalesChecks
 
     public static function card(array $check,int $id,int $value): array
     {
-        $kind=$check['kind'];
-        $decision=$kind==='decision';
+        $decision=$check['kind']==='decision';
+        $kind=$decision && !empty($check['follow_up'])?'checkout':$check['kind'];
         return ['idea'=>['action'=>$decision?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$kind],
             'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null,'sales_review'=>true,
             'sort'=>[$decision?1:5,$check['priority'],-$value,-$check['at'],1,PHP_INT_MAX,1,1,1,$id]];

@@ -144,20 +144,33 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $writes=$pdo->cacheWrites;
     $owner=$page(1);
     $admin=$page(2);
+    $midnight=(new DateTimeImmutable('@'.($now-3700)))->setTimezone(new DateTimeZone('Europe/Moscow'))
+        ->setTime(0,0)->modify('+2 days')->getTimestamp()-$now;
     preparedReplyCheck('A private reply hold after a quote cannot hide a separate dated internal booking check',
         ($owner['idea']['sales_check']??null)==='decision' && $owner['idea_lane']==='sale'
         && $owner['sort']===$admin['sort'] && $owner['sort']===$before['sort']
         && $owner['idea_next']==='review' && $owner['turn']===null && !$owner['idea']['ghost']
-        && !isset($owner['deferral']) && !isset($page(1,2*86400)['idea']['sales_check'])
+        && !isset($owner['deferral']) && ($page(1,$midnight-1)['idea']['sales_check']??null)==='decision'
+        && (Manager3IdeaSignals::read($pdo,1,$rows)[101]['next_action']??null)==='no_contact'
+        && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);
+    $following=$page(1,$midnight);
+    $global=$page(2,$midnight);
+    preparedReplyCheck('Both roles keep the internal check for exactly the next Moscow day while the private reply hold stays intact',
+        ($following['idea']['sales_check']??null)==='checkout' && $following['idea_lane']==='sale'
+        && $following['idea']===$global['idea'] && $following['sort']===$global['sort']
+        && $following['idea_next']==='review' && $following['turn']===null && !$following['idea']['ghost']
+        && !isset($following['deferral']) && ($page(1,$midnight+86399)['idea']['sales_check']??null)==='checkout'
+        && !isset($page(1,$midnight+86400)['idea']['sales_check']) && !isset($page(2,$midnight+86400)['idea']['sales_check'])
         && (Manager3IdeaSignals::read($pdo,1,$rows)[101]['next_action']??null)==='no_contact'
         && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);
     $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=4");
     preparedReplyCheck('An unverified quote cannot promote a thank-you held by the owner',
-        !empty($page(1)['idea']['backlog']) && !empty($page(2)['idea']['backlog']));
+        !empty($page(1)['idea']['backlog']) && !empty($page(2)['idea']['backlog'])
+        && !empty($page(1,$midnight)['idea']['backlog']) && !empty($page(2,$midnight)['idea']['backlog']));
     $pdo->mutate("UPDATE messages SET external_message_id='quote' WHERE id=4;
         UPDATE messages SET text='Больше не пишите' WHERE id=5");
     preparedReplyCheck('An explicit refusal after the same price still blocks both projections',
-        $page(1)===null && $page(2)===null);
+        $page(1)===null && $page(2)===null && $page(1,$midnight)===null && $page(2,$midnight)===null);
 })();
 
 (static function():void {
@@ -168,7 +181,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         INSERT INTO customer_channels VALUES(101,10,'anytour','telegram','guest','room');
         UPDATE conversations SET customer_channel_id=101,external_chat_id='room';
         DELETE FROM messages;
-        DELETE FROM conversation_events;");
+        DELETE FROM conversation_events; ALTER TABLE conversation_events ADD COLUMN actor_id VARCHAR(40);");
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     try {
         if ($mysql) $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/066_modeled_conversion_profiles.sql'));
@@ -188,21 +201,57 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         };
         $base=Manager3IdeaValue::general();
         preparedReplyCheck('Dates alone are not behavioural evidence',$read()===[$base,'no_input']);
-        $pdo->mutate("INSERT INTO conversation_events VALUES(1,101,'waiting_manager','customer','{}','2026-10-19 10:01:00')");
+        $pdo->mutate("CREATE TABLE manager_assignments(id INTEGER PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,
+            assignment_type VARCHAR(32),assigned_at VARCHAR(19),released_at VARCHAR(19));
+            INSERT INTO manager_assignments VALUES(1,101,1,'manual','2026-10-19 10:01:00',NULL)");
+        preparedReplyCheck('A unique dated assignment supports only an operational estimate',
+            ($read()[0]['refinement']??null)==='assigned' && $read()[0]['value_rub']<$base['value_rub']);
+        $pdo->mutate("INSERT INTO manager_assignments VALUES(2,101,2,'manual','2026-10-19 10:05:00',NULL)");
+        preparedReplyCheck('Conflicting owners cannot support a forecast',$read()[0]===$base);
+        $pdo->mutate("UPDATE manager_assignments SET released_at='2026-10-19 10:06:00'");
+        preparedReplyCheck('An inactive assignment never counts as engagement',$read()[0]===$base);
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at) VALUES(1,101,'waiting_manager','customer','{}','2026-10-19 10:01:00')");
         [$value,$before]=$read();
         preparedReplyCheck('A verified handoff survives an empty message import as a low-confidence estimate only',
             $before==='no_input' && ($value['refinement']??null)==='history' && $value['history_only']
             && $value['value_rub']<$base['value_rub'] && $value['value_rub']>$read(14*86400)[0]['value_rub']
             && !isset($value['priced']) && !isset($value['confirmed_request']));
-        $pdo->mutate("INSERT INTO conversation_events VALUES(2,101,'manager_taken','manager','{}','2026-10-19 10:02:00')");
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at) VALUES(2,101,'manager_taken','manager','{}','2026-10-19 10:02:00')");
         preparedReplyCheck('Confirmed pickup differentiates an untouched handoff without inferring delivery',
             $read()[0]['value_rub']>$value['value_rub'] && $read()[0]['value_rub']<$base['value_rub']);
+        $item=['id'=>101,'status'=>'manager','customer_id'=>10,'manager_id'=>1,'customer_channel_id'=>101,
+            'channel'=>'telegram','profile_id'=>null,'stage'=>'new','excluded'=>false,'source_id'=>0,
+            'input_id'=>null,'inbound_id'=>null,'input_at'=>null,'latest_message_id'=>null,'last_channel'=>null];
+        $direct=static fn(array $item,array $data=[],array $signals=[])=>Manager3LeadActivity::refine(
+            $pdo,[101=>$item],$signals,[101=>$data+$base],$now)[101]??null;
+        $detail=['offer_status'=>'unverified','offer_gap'=>'clock','sent_fit'=>'none'];
+        preparedReplyCheck('Optional comparison fields cannot switch off the same CRM estimate in a private audit',
+            $direct($item,$detail)==$detail+$direct($item));
+        $pdo->mutate("INSERT INTO messages VALUES (17,101,'inbound','customer','Добрый день','2026-10-19 10:03:00','telegram','{}','guest','arrived')");
+        $item=array_replace($item,['latest_message_id'=>17,'last_channel'=>'telegram','input_id'=>17,'inbound_id'=>17]);
+        $same=[101=>['input_id'=>17,'input_at'=>null,'courtesy'=>false,'sol'=>null,'ready_to_book'=>false,'support'=>false]];
+        preparedReplyCheck('Current undated queue metadata cannot mask an independently verified handoff',
+            $direct($item,[],$same)===$direct($item) && $direct($item)!==null
+            && $direct($item,[],[101=>['input_id'=>16]+$same[101]])===null);
+        $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at) VALUES(12,101,'manager_reassigned','manager','{}','2026-10-19 10:05:00')");
+        preparedReplyCheck('An assignment boundary clears previous customer and pickup activity',$direct($item)===null);
+        $pdo->mutate("INSERT INTO conversation_events VALUES(13,101,'manager_message','manager','{}','2026-10-19 10:06:00','1')");
+        $contact=$direct($item);
+        preparedReplyCheck('A recorded CRM contact after reassignment allows only a weak activity discount',
+            ($contact['refinement']??null)==='contact' && $contact['history_only'] && $contact['value_rub']<$value['value_rub']
+            && !isset($contact['priced']) && !isset($contact['confirmed_request']));
+        $pdo->mutate("INSERT INTO modeled_conversion_profile_sources
+            (project_key,source_kind,source_id,platform,customer_key,conversation_id,journal_id,source_status)
+            VALUES('anytour','message',17,'telegram','10','101',1,'scope_excluded')");
+        preparedReplyCheck('A denied subject prevents using operational history as well',$direct($item)===null);
+        $pdo->mutate("DELETE FROM modeled_conversion_profile_sources;
+            DELETE FROM messages; DELETE FROM conversation_events WHERE id>=12");
         preparedReplyCheck('No CRM refinement with an unbound signal or contact restriction',
             $read(0,[101=>[]])[0]===$base && $read(0,[101=>['restricted'=>true]])[0]===null);
         $pdo->mutate("UPDATE customer_channels SET external_chat_id='foreign'");
         preparedReplyCheck('No lifecycle estimate from an unrelated recipient',$read()[0]===$base);
         $pdo->mutate("UPDATE customer_channels SET external_chat_id='room';
-            INSERT INTO conversation_events VALUES(3,101,'tour_booking_record','manager','{}','2026-10-19 10:03:00')");
+            INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at) VALUES(3,101,'tour_booking_record','manager','{}','2026-10-19 10:03:00')");
         preparedReplyCheck('No CRM fallback across a recorded booking',$read()[0]===$base);
     } finally {
         if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,
