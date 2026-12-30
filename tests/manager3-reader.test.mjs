@@ -36,6 +36,7 @@ function fixture(options = {}) {
   const reader = createManager3Reader({
     currentSession: () => ({...session}),
     readIdeas: options.ideas,
+    readPerspective: options.perspective,
     readGhostWatch: options.watch,
     canWatch: options.canWatch,
     readInbox(input) {
@@ -769,6 +770,38 @@ test('trip Ideas preserve a Moscow calendar day and reject mismatched actions, c
     assert.equal(await f.reader.refreshIdeas(()=>applied++),false,JSON.stringify(bad));
   }
   assert.equal(applied,0);
+});
+
+test('a perspective can never be opened as an admin transcript, including an otherwise identical row',async()=>{
+  const page=ideasPage(11);
+  const f=fixture({ideas:()=>page,perspective:id=>({...page,view_manager_id:id})});
+  await f.reader.list('all',undefined,true);
+  let preview,other;
+  const read=id=>f.reader.refreshPerspective(id,v=>{preview=v.rows[0]});
+  assert.equal(await read(12),true);
+  assert.notEqual(f.rows[0],preview);
+  assert.equal(await f.reader.refreshPerspective(12,v=>{other=v.rows[0]}),true);
+  assert.equal(preview,other);
+  assert.equal(await read(13),true);
+  assert.notEqual(preview,other);
+  assert.equal(await f.reader.open(preview),false);
+  assert.deepEqual(f.calls,[]);
+  await f.reader.list('all',undefined,true);
+  assert.equal(await f.reader.open(f.rows[0]),true);
+  assert.equal(await read(12),false);
+});
+
+test('a late manager page cannot replace another perspective or the ordinary queue',async()=>{
+  const page=ideasPage(11),a=delayed();
+  const f=fixture({ideas:()=>page,perspective:id=>id===12?a.promise:{...page,view_manager_id:id}});
+  await f.reader.list('all');
+  const late=f.reader.refreshPerspective(12,assert.fail);
+  assert.equal(await f.reader.refreshPerspective(13,()=>{}),true);
+  a.resolve({...page,view_manager_id:12});
+  assert.equal(await late,false);
+  let restored;
+  assert.equal(await f.reader.refreshIdeas(v=>{restored=v.rows[0]}),true);
+  assert.equal(await f.reader.open(restored),true);
 });
 
 test('a ranked refresh preserves the active transcript and accepts only current list rows', async () => {

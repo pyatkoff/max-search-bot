@@ -76,6 +76,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const shell=el('section','m3in'), side=el('aside','m3in-side'), chat=el('section','m3in-chat');
   const nav=doc.querySelector('.m3-nav');
   let ideas=doc.body.dataset.view==='ideas';
+  let perspective=null, readPerspectives;
   const bar=el('header','m3in-bar'), title=el('h2','m3in-queue','Диалоги');
   title.hidden=ideas;
   const reload=button('m3in-refresh','Обновить',event=>{
@@ -220,6 +221,92 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const searchBox=el('div','m3in-query');
   searchBox.append(icon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'),search);
   side.append(bar,searchBox,pages,orderNotice,notice,postponed,list);
+  const perspectiveLabel='Посмотреть глазами менеджера';
+  const viewButton=button('m3in-perspective',perspectiveLabel,openPerspective);
+  viewButton.setAttribute('aria-label',perspectiveLabel);
+  viewButton.prepend(icon('M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7 M15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0'));
+  viewButton.hidden=!ideas;
+  // Keep the administrator's personal choices and drafts in their original
+  // admission. No local text, filter, button or order survives a scope change.
+  function resetPerspectivePage() {
+    stopFeed();
+    cancelHold();
+    clearChat();
+    clearRows();
+    setPagination();
+    selected=foreground=anchor=reviewFilter=null;
+    reviewOpen=foldedSearch=postponed.open=more=false;
+    search.value=selectedChannel=channelFilter.value='';
+    notice.textContent='';
+    shell.classList.remove('m3in-open');
+    side.scrollTop=list.scrollTop=0;
+  }
+  function closePerspective() {
+    if (!perspective) return;
+    perspective.controller.abort();
+    perspective.panel.remove();
+    resetPerspectivePage();
+    perspective=null;
+    viewButton.hidden=!ideas;
+    search.disabled=reload.disabled=false;
+  }
+  async function openPerspective(event) {
+    if (event.detail>1 || !ideas || perspective || !activeFeed() || !canUseList() ||
+        sheet || pendingDecision || !readPerspectives || (selected && !reader.leaveChat(selected))) return;
+    resetPerspectivePage();
+    const panel=el('div','m3in-view');
+    const controller=new AbortController();
+    const view=perspective={panel,controller,id:null};
+    const choose=el('select','m3in-view-manager');
+    choose.setAttribute('aria-label','Менеджер');
+    choose.autocomplete='off';
+    const placeholder=el('option','','Выберите менеджера');
+    placeholder.disabled=true;
+    placeholder.value='';
+    choose.append(placeholder);
+    const exit=button('m3in-view-exit','Выйти из просмотра',()=>{
+      if (perspective!==view || !activeFeed()) return;
+      closePerspective();
+      viewButton.focus({preventScroll:true});
+      loadList();
+    });
+    panel.append(el('strong','','Только просмотр'),exit,choose);
+    viewButton.hidden=search.disabled=reload.disabled=choose.disabled=true;
+    viewButton.after(panel);
+    notice.textContent='Загружаем менеджеров…';
+    exit.focus({preventScroll:true});
+    try {
+      const managers=await boundedManagerRead(controller,readPerspectives);
+      if (perspective!==view || !activeFeed()) return;
+      const counts=new Map();
+      for (const {name} of managers) counts.set(normalize(name),(counts.get(normalize(name))||0)+1);
+      for (const {id,name} of managers) {
+        const label=counts.get(normalize(name))>1 ? '№'+id+' · '+name : name;
+        const option=el('option','',label);
+        option.value=String(id);
+        choose.append(option);
+      }
+      // Some browsers preselect the first enabled option as it is appended.
+      choose.value='';
+      choose.disabled=!managers.length;
+      notice.textContent=managers.length?'':'Нет доступных менеджеров.';
+      choose.addEventListener('change',()=>{
+        if (perspective!==view || !activeFeed() || sheet) return;
+        const manager=managers.find(item=>String(item.id)===choose.value);
+        if (!manager) return revoke();
+        if (manager.id===view.id) return;
+        resetPerspectivePage();
+        view.id=manager.id;
+        choose.title=choose.selectedOptions[0].textContent;
+        notice.textContent='Загружаем идеи…';
+        reload.disabled=search.disabled=false;
+        updateFeed(true);
+      });
+      if (doc.activeElement===exit && managers.length) choose.focus({preventScroll:true});
+    } catch {
+      if (perspective===view) notice.textContent='Не удалось загрузить менеджеров. Выйдите из просмотра и попробуйте снова.';
+    }
+  }
   chat.setAttribute('aria-label','Переписка');
   chat.tabIndex=-1;
   shell.append(side,chat);
@@ -2074,7 +2161,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       explainRank(dialog,row.idea);
     }
     if (!row.queueReason && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
-    actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
+    if (!perspective) actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
           visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
       dismissPreview();
@@ -2088,7 +2175,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
-    if (ideas && !row.idea?.salesCheck && !row.idea?.backlog && !row.idea?.departureSoon) addTripShortcuts(dialog,row,item);
+    if (!perspective && ideas && !row.idea?.salesCheck && !row.idea?.backlog && !row.idea?.departureSoon) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -2159,7 +2246,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     resetDecisionsView();
     // CORE gives us at most 240 characters. On a new read an unchanged
     // prefix cannot prove that the rest of a long message is still the same.
-    for (const decision of decisions.values()) {
+    if (!perspective) for (const decision of decisions.values()) {
       if (Array.from(decision.preview).length>=240) decision.recheck=true;
     }
     queuedOpen=null;
@@ -2176,6 +2263,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     list.replaceChildren();
   }
   function wipe() {
+    closePerspective();
     stopFeed();
     setPagination();
     reviewOpen=foldedSearch=false;
@@ -2196,7 +2284,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     shell.classList.remove('m3in-open');
   }
   function openRow(row,item) {
-    if (closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
+    if (perspective || closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
     // A tap during return is an intent only. Never pass an old row to the reader.
     if (busy) {
       queuedOpen={key:draftKey(row)};
@@ -2387,7 +2475,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function canReply(row) {
     // At 240 characters the page may contain only a prefix. Never present
     // that as the complete question for the shortcut.
-    return row.action==='reply' && row.freshQuestion && row.latest && !thanksOnly(row) &&
+    return !perspective && row.action==='reply' && row.freshQuestion && row.latest && !thanksOnly(row) &&
       !['restricted','review'].includes(row.idea?.reason) &&
       row.preview.trim() && Array.from(row.preview).length<240;
   }
@@ -2448,6 +2536,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     for (const node of shell.querySelectorAll('.m3in-delay,.m3in-dismiss,.m3in-undo')) node.disabled=locked;
   }
   async function saveDecision(row,action,trigger) {
+    if (perspective) return false;
     // A snapshot requested before this write cannot confirm or undo it.
     stopFeed();
     const controller=new AbortController();
@@ -2509,7 +2598,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     } else notice.prepend(message+'Обновите список. ');
   }
   function ideaActions(parent,row,item) {
-    if (!ideas || !optional(row)) return;
+    if (perspective || !ideas || !optional(row)) return;
     const controls=el('div','m3in-decide');
     async function decide(event,minutes) {
       if (event.detail>1 || !ideas || closed || busy || pendingDecision || root.hidden || doc.hidden ||
@@ -2548,6 +2637,25 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const focused=heldKeys.get(active), summaryFocus=active===postponed.firstChild;
     const top=postponed.querySelector('.m3in-held')?.scrollTop ?? 0;
     resetDecisionsView();
+    if (perspective) {
+      // These deadlines belong to the selected manager. Never populate the
+      // administrator's decision map, arm a personal timer or offer a restore.
+      const held=lastFilter.found.filter(row=>row.deferral?.until).sort((a,b)=>a.deferral.until-b.deferral.until);
+      if (!held.length) return;
+      const entries=el('div','m3in-held');
+      for (const row of held) {
+        const entry=el('div','m3in-person');
+        const when=new Date(row.deferral.until*1000).toLocaleTimeString('ru-RU',
+          {hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
+        entry.append(el('strong','',row.name||'Без имени'),el('small','','До '+when+' МСК · '+channelLabel(row)));
+        entries.append(entry);
+      }
+      postponed.append(el('summary','','Отложенные ('+held.length+')'),entries);
+      postponed.hidden=false;
+      entries.scrollTop=top;
+      if (summaryFocus) postponed.firstChild.focus({preventScroll:true});
+      return;
+    }
     if (!ideas && reader?.supportsIdeas?.()) return;
     if (!decisions.size) return;
     const current=new Map(rows.map(row=>[draftKey(row),row]));
@@ -2646,10 +2754,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     if (!ideas || !rows[0]?.action) { chat.querySelector('.m3in-first')?.remove(); return }
     chat.replaceChildren();
-    list.querySelector('.m3in-featured')?.classList.remove('m3in-featured');
+    const previous=list.querySelector('.m3in-featured');
+    previous?.classList.remove('m3in-featured');
+    if (perspective) previous?.setAttribute('aria-pressed','false');
     const [row,item]=Array.from(visible)[index] || [];
     if (!row) return;
     item.classList.add('m3in-featured');
+    if (perspective && !mobile.matches) item.setAttribute('aria-pressed','true');
     const [action,reason]=ideaFor(row);
     const card=el('section','m3in-first');
     const person=el('div','m3in-contact');
@@ -2667,7 +2778,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const activeTotal=pagination && pagination.total-(pagination.backlog??0);
     const across=activeTotal>100 && !selectedChannel && !lastFilter?.query &&
       visible.size===Math.min(100,activeTotal-offset) &&
-      !Array.from(decisions.values()).some(d=>d.until===Infinity);
+      (perspective || !Array.from(decisions.values()).some(d=>d.until===Infinity));
     const count=across ? activeTotal : visible.size;
     const position=across ? offset+index : index;
     if (count>1) {
@@ -2690,6 +2801,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     card.append(heading,el('h2','',action),person,el('p','m3in-quote',row.preview || 'Нет текста'));
     if (row.idea?.ghost) who.append(el('span','m3in-ready','Ghost готов'));
+    if (!perspective) addCardActions(card,row,item);
+    chat.append(card);
+    if (stepBy) {
+      item.scrollIntoView({block:'nearest'});
+      focusIdea(card,row,stepBy);
+    }
+  }
+  function addCardActions(card,row,item) {
     const direct=canReply(row);
     const open=button(direct?'m3in-history-link':'m3in-primary','Открыть переписку',event=>{
       if (event.detail>1 || !chat.contains(card) || selected || busy || visible.get(row)!==item ||
@@ -2701,11 +2820,6 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     actions.append(open);
     card.append(actions);
     ideaActions(card,row,item);
-    chat.append(card);
-    if (stepBy) {
-      item.scrollIntoView({block:'nearest'});
-      focusIdea(card,row,stepBy);
-    }
   }
   function focusIdea(card,row,stepBy) {
     const title=card.querySelector('h2');
@@ -2720,6 +2834,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const item=button('m3in-row','',event=>{
       if (closed || sheet || !canUseList() || root.hidden || doc.hidden || !list.contains(item) ||
           !rows.includes(row) || (connect && !doc.hasFocus())) return;
+      if (perspective) {
+        if (mobile.matches) previewRow(row,item,item);
+        else showIdea(Array.from(visible.keys()).indexOf(row));
+        return;
+      }
       // A filter can recreate the button during a read. Track the admitted row,
       // and ignore the second click even if the first response was immediate.
       if (isSelected(row)) {
@@ -2757,7 +2876,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       item.append(meta);
     }
     item.append(el('span','m3in-preview',row.preview||'Нет текста'));
-    item.classList.toggle('m3in-has-draft',!row.deliveryCheck && hasDraft(row));
+    item.classList.toggle('m3in-has-draft',!perspective && !row.deliveryCheck && hasDraft(row));
     bindPreview(row,item);
     if (ideas && canReply(row)) item.parentElement.append(replyButton(row,item,'m3in-reply','Ответить'));
     return item;
@@ -2851,6 +2970,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const next=target.dataset.view==='ideas';
     if (next!==ideas) {
       ideas=next;
+      closePerspective();
+      viewButton.hidden=!ideas;
       reviewOpen=foldedSearch=false;
       reviewFilter=null;
       title.hidden=ideas;
@@ -2876,6 +2997,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
   }
   function actionable(row) {
+    if (perspective) return !row.deferral?.until;
     // An attachment needs a human check even when there is no text to answer.
     return (row.idea || row.action!=='review' || row.queueReason==='attachment') && !decisions.has(draftKey(row));
   }
@@ -2890,7 +3012,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       return;
     }
     // An answered or deferred chat is still searchable in the admitted list.
-    const other=ideas && q && !matches.length && (lastFilter.found.length || reader?.supportsIdeas?.()) &&
+    const other=!perspective && ideas && q && !matches.length && (lastFilter.found.length || reader?.supportsIdeas?.()) &&
       nav?.querySelector('button[data-view="dialogues"]');
     // Only check other loaded channels after a miss. Keep the current view
     // and filter until the manager explicitly asks to broaden the search.
@@ -3783,7 +3905,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       (!connect || doc.hasFocus()) && reader?.supportsIdeas?.();
   }
   function hasIdeasPage() {
-    return ideas && (pagination || rows.length) && activeFeed();
+    return ideas && (pagination || rows.length || perspective?.id) && activeFeed();
   }
   function scheduleFeed(delay=5000) {
     if (!ideas || !activeFeed()) return;
@@ -3794,7 +3916,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function takePage(view) {
     setPagination(view.pagination);
     rows=view.rows;
-    if (ideas || !reader.supportsIdeas?.()) syncDeferrals(view);
+    if (!perspective && (ideas || !reader.supportsIdeas?.())) syncDeferrals(view);
     more=view.hasMore;
     duplicates.clear();
     const seen=new Map();
@@ -3810,7 +3932,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0) {
     feedTimer=null;
-    if (!activeFeed() || feedRequest || (!switching && !ideas)) return;
+    if (!activeFeed() || feedRequest || (!switching && !ideas) || (perspective && !perspective.id)) return;
     const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered);
     if (blocked()) {
       feedTimer=page.setTimeout(()=>updateFeed(switching,target,cardStep),500);
@@ -3818,7 +3940,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     const request=feedRequest=new AbortController();
     const started=Date.now();
-    const read=ideas?reader.refreshIdeas:reader.refreshInbox;
+    const read=perspective ? reader.refreshPerspective.bind(null,perspective.id) : ideas ? reader.refreshIdeas : reader.refreshInbox;
     const ok=await read(view=>{
       if (!activeFeed() || blocked() || feedRequest!==request || (view.state==='ideas')!==ideas) return false;
       inboxCheckedAt=started;
@@ -3826,7 +3948,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (!moved && !switching && !feedStale && more===view.hasMore && rows.length===view.rows.length &&
           pagination?.total===view.pagination?.total && pagination?.deferred===view.pagination?.deferred &&
           pagination?.backlog===view.pagination?.backlog &&
-          rows.every((row,i)=>row===view.rows[i]) && !Array.from(decisions.values()).some(d=>d.until<=started)) {
+          rows.every((row,i)=>row===view.rows[i]) && (perspective || !Array.from(decisions.values()).some(d=>d.until<=started))) {
         rows=view.rows;
         if (pagination?.revision!==view.pagination?.revision ||
             pagination?.previousRevision!==view.pagination?.previousRevision) setPagination(view.pagination);
@@ -3900,7 +4022,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   let recovery=null, resumeListOnly=false, onlineAgain=false;
   let sameAdmission=()=>false;
   function listOnly() {
-    return ideas && !selected && !queuedOpen && !sheet && !switcher && !hold && !pendingDecision &&
+    return ideas && !perspective && !selected && !queuedOpen && !sheet && !switcher && !hold && !pendingDecision &&
       !Array.from(journeys.values()).some(set=>set.items.some(item=>item.draft || item.plan)) &&
       !doc.querySelector('dialog[open],.m3-menu[open]');
   }
@@ -3918,6 +4040,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       resumeListOnly=onlineAgain=false;
     }
     busy=view.state==='loading-inbox';
+    viewButton.disabled=busy || view.state==='unavailable' || view.state==='cleared';
     // Only a successful inbox read started at or after expiry releases
     // a deferred turn. A local filter or an older in-flight read cannot.
     if (busy) inboxRequestedAt=Date.now();
@@ -4032,6 +4155,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     reader=createManager3Reader({...source,present,canWatch:row=>!closed && root.isConnected &&
       !root.hidden && !doc.hidden && doc.hasFocus() && selected===row});
+    if (reader.supportsIdeas() && typeof source.readPerspectives==='function' && typeof source.readPerspective==='function') {
+      readPerspectives=source.readPerspectives;
+      side.insertBefore(viewButton,searchBox);
+    }
     unbind=bindManager3Lifetime(reader,sessionEvents,page);
     loadList();
   }
@@ -4080,7 +4207,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     else if (!doc.hidden) admitWhenActive();
   }
   function loadList(returningFrom) {
-    if (closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
+    if (perspective || closed || busy || !reader || root.hidden || doc.hidden || (connect && !doc.hasFocus())) return;
     if (pendingDecision) {
       Object.assign(pendingDecision,{refresh:true,returningFrom,selected});
       notice.textContent='Сохраняем изменение…';

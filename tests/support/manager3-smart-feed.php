@@ -28,6 +28,16 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $oversight = static fn()=>Manager3InboxSnapshot::read(static fn():int=>2,null,true)['conversations'];
     preparedReplyCheck('Admin can see a pending question without inheriting a private owner draft',
         $oversight()[0]['idea']===['action'=>'prepare_selection','reason'=>'waiting','ghost'=>false,'since'=>$iso(-600),'baseline'=>true,'contextual'=>true]);
+    $administrator=static fn():int=>2;
+    $view=Manager3InboxSnapshot::read($administrator,ideas:true,viewManager:1);
+    preparedReplyCheck('Manager perspective follows the same decision without returning text from a private draft',
+        $view['viewer_id']===2 && $view['view_manager_id']===1
+        && $view['conversations'][0]['idea']===$first['conversations'][0]['idea']
+        && !str_contains(json_encode($view,JSON_UNESCAPED_UNICODE),'синтетическая подсказка'));
+    preparedReplyCheck('Manager perspective never authorizes a dialogue read, write target or a manager as viewer',
+        Manager3InboxSnapshot::read($administrator,viewManager:1)===null
+        && Manager3InboxSnapshot::read($administrator,ideas:true,target:101,viewManager:1)===null
+        && Manager3InboxSnapshot::read($viewer,ideas:true,viewManager:1)===null);
 
     // The profiler publishes the version and its tick in the same commit.
     // Move the marker between the first read and its cutoff, even in one second.
@@ -67,6 +77,15 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $revoked=static function()use(&$retryCalls):int { return ++$retryCalls===3 ? 0 : 1; };
     preparedReplyCheck('A session lost before a retry never receives the mixed page',
         Manager3InboxSnapshot::read($revoked,null,true)===null && $retryCalls===3);
+    $pdo->beforeIdeaCandidates=$advance;
+    $retryCalls=0;
+    $changedScope=static function()use(&$retryCalls,$pdo):int {
+        if (++$retryCalls===3) $pdo->mutate("UPDATE managers SET is_active=0 WHERE id=1");
+        return 2;
+    };
+    preparedReplyCheck('A disabled manager blocks the admin perspective before retrying a changed profile',
+        Manager3InboxSnapshot::read($changedScope,ideas:true,viewManager:1)===null && $retryCalls===3);
+    $pdo->mutate("UPDATE managers SET is_active=1 WHERE id=1");
     $pdo->mutate('DROP TABLE modeled_conversion_profiles_state');
 
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json) VALUES
@@ -550,6 +569,35 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $ideas['dialogues']===[$byId[405],$byId[401],$byId[406]] && $ideas['coverage']['order']==='manager3_ideas'
         && $ideas['coverage']['positions']===[1,2,3] && !$ideas['coverage']['inventory_traversal_exhausted_within_id_fence']
         && !$ideas['has_more'] && $ideas['next_cursor']===null && !isset($ideas['manager3_ideas']));
+    // The directory is a separate, signed, current-only read. An ordinary
+    // grant must not expose the roster or turn a manager into the caller.
+    $directoryStart=$inventory['manager3_views']['start_cursor']??null;
+    preparedReplyCheck('Explicit personal review requires a separate cursor without revealing the roster',
+        is_string($directoryStart) && !isset($inventory['manager3_views']['managers']));
+    $directory=$reader->inventory(2,$family,['cursor'=>$directoryStart]);
+    $managers=$directory['manager3_views']['managers']??[];
+    preparedReplyCheck('Only current AnyTour managers are selectable without contacts or login',
+        $directory['dialogues']===[] && !$directory['has_more'] && count($managers)===1
+        && array_keys($managers[0])===['name','ideas_cursor','scope_cursor'] && $managers[0]['name']==='PRIVATE manager');
+    $personal=$managers[0]['ideas_cursor'];
+    $scope=$managers[0]['scope_cursor'];
+    $mine=static fn(string $cursor,int $limit=50)=>$reader->inventory(2,$family,['cursor'=>$cursor,'limit'=>$limit]);
+    $first=$mine($personal,2);
+    $last=$mine($first['next_cursor'],2);
+    preparedReplyCheck('Live personal review preserves manager ranks across read-only slices',
+        $first['coverage']['order']==='manager3_view' && $first['coverage']['positions']===[1,2]
+        && $first['coverage']['sections']===['active','active']
+        && $last['coverage']['positions']===[3] && !$last['has_more']
+        && [...$first['dialogues'],...$last['dialogues']]===$ideas['dialogues']);
+    $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=405");
+    $filtered=$mine($personal);
+    $outside=$mine($scope,4);
+    $others=$mine($outside['next_cursor']);
+    preparedReplyCheck('Manager inventory includes quiet eligible rows and excludes reassigned work in both lanes',
+        $filtered['dialogues']===[$byId[401],$byId[406]] && $filtered['coverage']['positions']===[1,2]
+        && $outside['coverage']['order']==='manager3_scope' && !$others['has_more']
+        && array_column([...$outside['dialogues'],...$others['dialogues']],'dialogue_id')===['408','407','406','404','403','402','401','400']);
+    $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=405");
     // Historical imports carry calendar dates without a provider timestamp or UTC offset.
     foreach ([440=>[118,'Спасибо за подборку','{}'],441=>[99,'','{"attachments":[{"type":"audio"}]}'],
         442=>[83,'Кнопка','{"type":"callback"}'],443=>[65,'Есть ли в отеле детский бассейн?','{}']] as $cid=>[$days,$text,$meta]) {
@@ -607,6 +655,30 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && $rejected(fn()=>$reader->inventory(1,$family,['cursor'=>$cursor]))
         && $rejected(fn()=>$history->inventory(2,$family,['cursor'=>$cursor]))
         && $rejected(fn()=>$future->inventory(2,$family,['cursor'=>$cursor])));
+    foreach ([$directoryStart,$personal,$scope] as $privateCursor) {
+        preparedReplyCheck('Personal inventory rejects other connections, actors, modes, cursors and expired reads',
+            $rejected(fn()=>$reader->inventory(2,str_repeat('b',32),['cursor'=>$privateCursor]))
+            && $rejected(fn()=>$reader->inventory(1,$family,['cursor'=>$privateCursor]))
+            && $rejected(fn()=>$history->inventory(2,$family,['cursor'=>$privateCursor]))
+            && $rejected(fn()=>$future->inventory(2,$family,['cursor'=>$privateCursor]))
+            && $rejected(fn()=>$mine('m3.'.substr($privateCursor,3))));
+    }
+    $pdo->mutate("UPDATE managers SET is_active=0 WHERE id=1");
+    preparedReplyCheck('A disabled manager vanishes and existing personal cursors stop working',
+        !$mine($directoryStart)['manager3_views']['managers']
+        && $rejected(fn()=>$mine($personal)) && $rejected(fn()=>$mine($scope)));
+    $pdo->mutate("UPDATE managers SET is_active=1 WHERE id=1");
+    $turns=0;
+    $during=new DialogueReviewReadService($pdo,static fn()=>$now,
+        static function()use(&$turns,$pdo,$key) {
+            if (++$turns===2) $pdo->mutate("DELETE FROM manager_projects WHERE manager_id=1");
+            return $key();
+        });
+    $closed=false;
+    try { $during->inventory(2,$family,['cursor'=>$personal]); }
+    catch (DialogueReviewReadException $e) { $closed=in_array($e->reason,['source_changed','permission_changed'],true); }
+    $pdo->mutate("INSERT INTO manager_projects VALUES(1,1)");
+    preparedReplyCheck('Manager project loss after the private read withholds the entire page',$closed && !$pdo->inTransaction());
     $seed(1,'working',1,'Подберите тур на двоих',null,str_replace('230','550',$package));
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
         VALUES(102,1,'inbound','customer','Можно оплатить?','telegram',".$pdo->quote($stamp($now-5)).")");
@@ -624,6 +696,12 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         count($ordered)>10 && array_search('422',$ordered,true)<array_search('421',$ordered,true)
         && $ten['coverage']['positions']===range(1,10)
         && array_column($ten['dialogues'],'dialogue_id')===array_slice($ordered,0,10));
+    $ownerOrder=array_map('strval',array_column(Manager3IdeaFeed::page($pdo,1,'manager',$utc($now)),'id'));
+    $personalPage=$mine($personal);
+    preparedReplyCheck('Personal panel checks below the first ten with no widening of the ordinary admin sample',
+        count($ownerOrder)>10 && array_column($personalPage['dialogues'],'dialogue_id')===$ownerOrder
+        && $personalPage['coverage']['positions']===range(1,count($ownerOrder))
+        && !$personalPage['has_more'] && $personalPage['next_cursor']===null);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 421 AND 431");
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 405 AND 408");
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json)
@@ -1004,6 +1082,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             VALUES(509,10,'anytour',0,'telegram','manager','new','open',1,'".$utc($now-180)."','".$utc($now-120)."');
             INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
             VALUES(2000,509,'inbound','customer','Какие есть варианты?','".$utc($now-120)."','telegram',".$stamp($now-120).")");
+        $pdo->mutate("ALTER TABLE conversations ADD COLUMN updated_at VARCHAR(19);
+            INSERT INTO customer_channels VALUES(509,10,'anytour','telegram','guest509','room509');
+            UPDATE conversations SET customer_channel_id=509,external_chat_id='room509' WHERE id=509");
         $partial=$compare('during initial fill');
         preparedReplyCheck('An arrival during the sweep is visible before its first refresh',
             isset($partial[509],$partial[101]) && in_array(509,$liveIds(),true));
@@ -1064,6 +1145,15 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $admin=$compare('for a different viewer',2,'admin');
         preparedReplyCheck('Shared index preserves personal holds without applying them to other viewers',
             $owner[509]['deferral']['defer_until']===$now+600 && $admin[509]['deferral']['defer_until']===0);
+        $reader=new DialogueReviewReadService($pdo,static fn()=>$now,static fn()=>str_repeat('k',32));
+        $read=static fn(?string $cursor=null)=>$reader->inventory(2,str_repeat('a',32),
+            $cursor===null?[]:['cursor'=>$cursor,'limit'=>1]);
+        $directory=$read($read()['manager3_views']['start_cursor']);
+        $view=$read($directory['manager3_views']['managers'][0]['ideas_cursor']);
+        $hold=$read($view['next_cursor']);
+        preparedReplyCheck('Personal deferral keeps a separate rank across review pages',
+            $hold['coverage']['sections']===['deferred'] && $hold['coverage']['positions']===[1]
+            && array_column($hold['dialogues'],'dialogue_id')===['509'] && !$hold['has_more']);
         $pdo->mutate("INSERT INTO lead_tasks VALUES(1,102,1,'open','".$utc($now+60)."');
             INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
             VALUES(2001,508,'inbound','customer','Готовы бронировать','".$utc($now-10)."','telegram',".$stamp($now-10).")");
