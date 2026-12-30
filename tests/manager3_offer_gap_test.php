@@ -3,6 +3,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
 require_once __DIR__.'/../services/Manager3IdeaReminders.php';
+require_once __DIR__.'/../services/Manager3IdeaInterest.php';
 
 // Synthetic conversations. Exercise the same native send, veto and option parser as the feed.
 $db=new PDO('sqlite::memory:');
@@ -64,6 +65,55 @@ foreach (['Мы живём в Самаре','Вылет из Самары?','Т�
 $timetable="\nAir Test 15 янв 02:20 Казань ➙ 11:10 Хургада\nAir Test 22 янв 04:10 Хургада ➙ 12:40 Казань";
 $stamp=$timetable."\n25.12 · 11:49";
 $second=str_replace(['Test Bay','175 000'],['North Beach & Spa','183 000'],$two);
+$spring=str_replace('15.01','10.05',$two."\n".$second."\n".$other);
+$correct=str_replace('15.01','10.03',$two);
+$date=['customer','Египет с 10 марта 2 взрослых и ребенок'];
+$updated=[['customer','Египет с 10 мая',[],2*86400],['manager',$spring,[],2*86400],
+    ['system','Заявка получена',[],13*3600],[$date[0],$date[1],[],13*3600],
+    ['manager',$timetable],['manager',$spring,['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>4,'request_event_id'=>0]]]];
+$check($updated,'date','a repeated quote is for the old month after a direct request and a flight schedule',5*3600);
+$check([['customer','На Шри-Ланку с 12.02.2027'],['manager',str_replace('Египет, Хургада','Шри-Ланка, Коломбо',$spring)]],
+    'date','a different destination and numeric request with a year');
+$current=$row+['latest_message_id'=>6,'lead_outcome'=>null];
+$review=(new ReflectionMethod(Manager3IdeaReminders::class,'salesCheck'))->invoke(null,$current,$read($updated,5*3600));
+if ($review['idea']!==['action'=>'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>'date']
+    || $review['turn']!==null || $review['idea_next']!=='review' || isset($review['package']['rub']) || isset($review['package']['options'])) {
+    throw new RuntimeException('check the departure privately without granting contact or a price');
+}
+$db->exec('ALTER TABLE conversations ADD COLUMN lead_outcome TEXT; CREATE TABLE conversation_events(conversation_id INTEGER,event_type TEXT)');
+$request=$db->query('SELECT id input_id,text input_text,metadata_json input_meta FROM messages WHERE id=4')->fetch(PDO::FETCH_ASSOC);
+$input=Manager3IdeaInterest::evidence($request);
+$estimate=static fn()=>Manager3IdeaValue::forecasts($db,[$current],[1=>['evidence'=>$input]],$now,$done,[1=>$review['package']])[1];
+$value=$estimate();
+if (($value['sales_check'] ?? null)!=='date' || ($value['fit'] ?? null)!=='mismatch' || isset($value['priced'])) {
+    throw new RuntimeException('a date mismatch survives the delivery check without pricing the wrong dates');
+}
+$db->exec("UPDATE messages SET metadata_json=json_set(metadata_json,'$._manager_reply_boundary.customer_message_id',1) WHERE id=6");
+if (isset($estimate()['sales_check'])) throw new RuntimeException('a receipt for a former request cannot prove a discrepancy');
+foreach ([$correct,$spring."\n".$correct,str_replace('10.05','11.03',$spring),
+    str_replace('Египет, Хургада','Турция, Анталья',$spring),$spring."\n✈️ из Казани → Египет",
+    $spring."\n".str_replace('RUB','USD',$correct),"Вместо марта предлагаю май\n".$spring,
+    $spring."\n🌴 Extra hotel 4*",$spring.$stamp] as $i=>$selection) {
+    $check([$date,['manager',$selection]],null,'matching, nearby, alternative or incomplete dates '.$i);
+}
+$stampedDate=['date'=>$now+10*86400,'destination'=>'Египет','count'=>2,'sent'=>$now-30,'stamped'=>true];
+if (Manager3OfferGap::detect($stampedDate,[['amount'=>100000,'departure'=>$now+70*86400,'destination'=>'Египет']],$now)!==null) {
+    throw new RuntimeException('the narrow origin-only footer exemption cannot restore missing dates');
+}
+foreach (['Египет примерно с 10 марта','Египет с 10 марта или 10 мая','Египет с 10 по 20 марта',
+    'Не Египет с 10 марта','Египет с 30 февраля','Египет с 10 мая','В Египет после 10 марта',
+    '«Египет с 10 марта»','Обратно с 10 марта','Египет с 10 декабря 2026'] as $i=>$question) {
+    $check([['customer',$question],['manager',$spring]],null,'inconclusive departure '.$i);
+}
+foreach ([['manager','Другой месяц подходит?'],['manager',$correct],['manager',$timetable,[],0,'8'],
+    ['customer','Лучше май'],['manager',$timetable,['edited_at'=>true]],['manager',$timetable."\nА если в мае?"]] as $i=>$between) {
+    $check([$date,$between,['manager',$spring]],null,'intervening message cancels the comparison '.$i);
+}
+$check([[$date[0],$date[1],[],1800],['manager',$timetable,[],181],['manager',$spring]],null,'detached timetable');
+$check([$date,['manager',$timetable],['manager',$timetable],['manager',$spring]],null,'extra deliveries prevent a date check');
+$check([['customer','Не пишите мне'],$date,['manager',$spring]],null,'no date check after an opt out');
+$check([[$date[0],$date[1],[],86400],['manager',$spring]],null,'reply too late for a new check');
+$check($updated,null,'old month discrepancy no longer urgent',3*86400);
 $stamped=$two."\n".$second.$stamp;
 $check([$no,['manager',$stamped]],'origin','all routes rejected despite a trailing chat time');
 $observed=$read([$no,['manager',$stamped]]);

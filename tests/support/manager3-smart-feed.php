@@ -687,6 +687,18 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('A late reassignment blocks the entire private response',
         $blocked && !$pdo->inTransaction() && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 409 AND 412");
+    // A cheaper departure in three days needs attention while the quote
+    // can still be used. A mismatch cannot borrow this short window.
+    $near=str_replace(['12.01','230'],['23.12','110'],$package);
+    $seed(413,'working',1,'Подберите тур в Египет с 23.12 на 7 ночей',null,$near);
+    $seed(414,'working',1,'Подберите тур в Египет с 12.01 на 7 ночей',null,$package);
+    $seed(415,'working',1,'Подберите тур в Турцию с 23.12 на 7 ночей',null,$near);
+    $seed(416,'working',1,'Подберите тур в Египет с 21.12 на 7 ночей',null,$near);
+    $urgentOffers=$read();
+    preparedReplyCheck('Short viable offer window precedes a more expensive remote trip, not a wrong route',
+        array_keys($urgentOffers)===[413,414,416,415] && isset($urgentOffers[413]['offer_at'])
+        && $urgentOffers===array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'idea','id'));
+    $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 413 AND 416");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);
         $seed(200+$left,'waiting_customer',$gap,'Вылет '.$date,$date);
@@ -1017,6 +1029,27 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             };
             preparedReplyCheck('A covering last send avoids scanning reply history for every quiet row',
                 $replaced>0 && $readCount()===0);
+            // Reuse the counters against the live paths. A personal calendar may
+            // need a row even when the tail conclusively settled the queue.
+            $one=[['id'=>105]];
+            $at=count($pdo->executed);
+            Manager3IdeaObligations::read($pdo,2,'admin',$one);
+            $obligations=$pdo->executed[$at];
+            $at=count($pdo->executed);
+            Manager3InboxPriority::evidence($pdo,$one,2,'admin',$now);
+            $inbox=$pdo->executed[$at];
+            $frontierReads=static function(string $sql,array $args)use($pdo,&$scans):array {
+                $scans=0;
+                $instrumented=str_replace('ro.metadata_json','count_reply_read(ro.metadata_json)',$sql,$count);
+                if (!$count) throw new RuntimeException('missing_reply_probe');
+                $query=$pdo->prepare($instrumented);
+                $query->execute($args);
+                $row=$query->fetch(PDO::FETCH_ASSOC);
+                return [(int)$row['needed'],$scans>0];
+            };
+            $inboxArgs=[105,$utc($now-86400),105,$utc($now)];
+            preparedReplyCheck('Both interactive lists skip the settled send history on a live row',
+                $frontierReads($obligations,[105])===[0,false] && $frontierReads($inbox,$inboxArgs)===[0,false]);
         }
         preparedReplyCheck('Old answered sales need no team re-ranking but stay eligible for personal calendars',
             count(Manager3IdeaIndex::liveIds($pdo,1,'manager',$now))===409 &&
@@ -1065,6 +1098,16 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $refresh();
         preparedReplyCheck('Both recorded and legacy replies cover earlier handoffs without invented clocks',
             !array_intersect([105,106,107,108,109],$liveIds()));
+        $ownerIds=Manager3IdeaIndex::liveIds($pdo,1,'manager',$now);
+        preparedReplyCheck('Unknown delivery clocks cannot trigger personal calendar scans',
+            !array_intersect([106,108],$ownerIds) && in_array(107,$ownerIds,true));
+        $edge=$now-Manager3IdeaValue::ACTIVITY_WINDOW;
+        $pdo->mutate("UPDATE messages SET metadata_json=".$stamp($edge)." WHERE id=1110;
+            UPDATE messages SET metadata_json=".$stamp($edge-1)." WHERE id=1111;
+            UPDATE messages SET metadata_json='{}' WHERE id=1112");
+        $teamIds=$liveIds();
+        preparedReplyCheck('A newly edited team delivery reopens exactly at the activity window',
+            in_array(110,$teamIds,true) && !array_intersect([111,112],$teamIds));
         $pdo->mutate("UPDATE messages SET metadata_json=".$through(0,0)." WHERE id=1105;
             UPDATE conversation_events SET created_at='".$utc($old+60)."' WHERE id=106;
             UPDATE messages SET metadata_json=".$through(107,0)." WHERE id=1107;
@@ -1075,6 +1118,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('A stale send boundary cannot hide an uncovered customer input or handoff',
             !array_diff([105,106,107,108,109],$liveIds()) && !array_diff([105,106,107,108,109],array_keys($changed)));
         if (!$mysql) preparedReplyCheck('An insufficient last send consults the canonical queue history',$readCount()>0);
+        if (!$mysql) preparedReplyCheck('A changed frontier reopens both lists using the full queue history',
+            $frontierReads($obligations,[105])===[1,true] && $frontierReads($inbox,$inboxArgs)===[1,true]);
     } finally {
         $pdo->mutate('DROP TABLE IF EXISTS manager3_idea_index');
         if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,

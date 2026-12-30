@@ -173,7 +173,7 @@ final class Manager3IdeaValue
                     $out[$id]['sales_check']=$package['sales_check'];
                     // This is a proved mismatch across the entire delivery.
                     // An unsuitable price cannot be borrowed for its forecast.
-                    if (in_array($package['sales_check'],['origin','party'],true)) $out[$id]['fit']='mismatch';
+                    if (in_array($package['sales_check'],['origin','party','date'],true)) $out[$id]['fit']='mismatch';
                 }
                 if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
                 if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null,$pair);
@@ -436,6 +436,12 @@ final class Manager3IdeaValue
             };
             $outside=isset($option['departure'],$trip['from'])
                 && ($option['departure']<$trip['from'] || $option['departure']>$trip['until']);
+            // Two close departures can still be different trips. Partial
+            // matches on nights or destination cannot override a known date.
+            if ($outside || !empty($trip['unresolved'])
+                || (isset($option['amount'],$trip['budget']) && $option['amount']>$trip['budget'])) {
+                $extra['offer_window_conflict']=true;
+            }
             $odds*=($outside || !empty($trip['unresolved'])) ? min(1.0,$timeFactor) : $timeFactor;
         }
         if (!empty($option['wrong_destination']) || !empty($option['wrong_party']) || !empty($option['wrong_origin'])) {
@@ -705,7 +711,7 @@ final class Manager3IdeaValue
                         // A proven constraint across the request and all of
                         // our offers is specific demand. The wrong quote
                         // supplies neither the budget nor the commission.
-                        elseif (in_array($package['sales_check'],['origin','party'],true)
+                        elseif (in_array($package['sales_check'],['origin','party','date'],true)
                             && $item['context']['interest']===null && $at>=$now-4*86400) {
                             $item['context']['interest']='request';
                         }

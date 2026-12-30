@@ -235,7 +235,14 @@ final class Manager3IdeaFeed
             && in_array($row['lead_outcome'] ?? null,[null,'open'],true)
             && !in_array($row['lead_stage_key'] ?? null,['won','lost','booking'],true);
         $priority=$week && !$imminent ? -2 : (int)($commercial && !$imminent && $age>=self::DAY && $band!==5);
-        if ($band===5 && ($bookingQuestion || $recalculate) && $valueRub>0) $priority=-1;
+        // A complete handoff can end with the bot's acknowledgement, without
+        // a reply shortcut. Protect its first staffed response while the
+        // customer is still waiting, without labelling the form a booking.
+        $firstSelection=$confirmedRequest && $bound && $interest==='request' && !empty($row['first_reply'])
+            && $waiting && $waitIntervals>0 && !$week && !isset($input['idea_preview'])
+            && in_array($row['lead_outcome'] ?? null,[null,'open'],true)
+            && !in_array($row['lead_stage_key'] ?? null,['won','lost','booking'],true);
+        if ($band===5 && ($bookingQuestion || $recalculate || $firstSelection) && $valueRub>0) $priority=-1;
         $key = [$band, $priority,
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
@@ -464,6 +471,23 @@ final class Manager3IdeaFeed
         return $checks;
     }
 
+    /** Prioritise a closing window for reviewing an existing delivery.
+     * Never infer a customer deadline, repricing or contact permission from
+     * an offer. A cheaper alternative on the wrong route cannot qualify. */
+    private static function shortOfferWindow(array $forecast,?array $package,int $now): bool
+    {
+        if (empty($forecast['priced']) || !in_array($forecast['days'] ?? null,[1,2,3],true)
+            || !empty($forecast['offer_window_conflict']) || !in_array($forecast['fit'] ?? null,['match','partial'],true)
+            || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed'])
+            || empty($package['options']) || !empty($package['estimate_only'])) return false;
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+        foreach ($package['options'] as $option) {
+            $day=$option['departure'] ?? null;
+            if (!is_int($day) || $day<=$now || $day>$today+3*self::DAY) return false;
+        }
+        return true;
+    }
+
     private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null,bool $pair=false): array
     {
         if (!$rows) return [];
@@ -528,7 +552,9 @@ final class Manager3IdeaFeed
                 }
                 if (isset($entry['idea']['offer_at'])) {
                     if (isset($settled[$id]) || !$forecast) continue;
-                    $entry['sort']=[8,-$value,$entry['sort'][1],(int)$id];
+                    $entry['sort']=self::shortOfferWindow($forecast,$packages[$id] ?? null,$now)
+                        ? [5,0,-$value,-$entry['sort'][1],1,PHP_INT_MAX,1,1,1,(int)$id]
+                        : [8,-$value,$entry['sort'][1],(int)$id];
                 }
                 if (!empty($entry['idea']['baseline']) && !empty($forecast['contextual'])) $entry['idea']['contextual']=true;
                 if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {

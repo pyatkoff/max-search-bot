@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__.'/ManagerSelectionPackagePrice.php';
+require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/TravelNames.php';
 
 /** Private current-quote check. The caller owns admission, opt-outs, receipts
@@ -96,6 +97,33 @@ final class Manager3OfferGap
         return true;
     }
 
+    /** One explicit destination and departure in the latest human message.
+     * The optional party does not establish a headcount or a child price. */
+    private static function departure(string $text,int $at): ?array
+    {
+        if (!preg_match('~\A(?:в |во |на )?([\pL-]{2,32}),? (?:вылет )?с '
+            .'(\d{1,2}(?:\.\d{2}(?:\.(?:20)?\d{2})?| \pL{3,10}(?: 20\d{2})?))'
+            .'(?:,? [1-9] взросл(?:ый|ых|ые)(?: и (?:(?:1 )?ребенок|[2-4] ребенка))?)?[.!]?\z~u',$text,$m)) return null;
+        $dates=Manager3TripFit::request($m[2],$at);
+        $country=Manager3TripFit::destination($m[1]);
+        if (!$country || !isset($dates['from']) || $dates['from']<=$at) return null;
+        return ['since'=>$at,'step'=>'request','date'=>$dates['from'],'destination'=>$country];
+    }
+
+    /** A separate flight timetable has neither a hotel nor a package price.
+     * Do not skip free text, an earlier batch, or an answer changing the dates. */
+    private static function timetable(string $body): bool
+    {
+        $lines=preg_split('~\R~u',trim($body));
+        if (count($lines)!==2) return false;
+        $time='(?:[01]\d|2[0-3]):[0-5]\d';
+        foreach ($lines as $line) {
+            if (!preg_match('~\A[\pL .-]{2,35}\h+\d{1,2}\h+(?:янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)\h+'
+                .$time.'\h+[\pL .-]{2,60}\h+➙\h+'.$time.'\h+[\pL .-]{2,60}\z~iu',trim($line))) return false;
+        }
+        return true;
+    }
+
     /** Process the already bounded history in chronological order. A new customer
      * turn clears old evidence except for the two narrow continuations below. */
     public static function observe(array &$state,array $row,int $at,array $meta): void
@@ -132,6 +160,8 @@ final class Manager3OfferGap
                 && preg_match('~\Aиз '.self::CITY.'[.!]?\z~u',$text)) {
                 $state=$previous;
                 $state['step']='route';
+            } elseif (str_contains($text,' с ')) {
+                $state=self::departure($text,$at) ?? [];
             }
             return;
         }
@@ -140,6 +170,10 @@ final class Manager3OfferGap
             || $at<$previous['since'] || $at-$previous['since']>(isset($previous['adults']) ? 7200 : 86400)
             || !in_array($previous['step'],['request','route','replacement'],true)) return;
         if ($row['mid']!==$row['latest_message_id']) {
+            if (isset($previous['date']) && !isset($previous['flight_at']) && self::timetable($body)) {
+                $state=$previous+['flight_at'=>$at];
+                return;
+            }
             // A previously delivered selection is not itself a mistake. Only a
             // subsequent explicit request for another hotel can carry the count.
             if (!isset($previous['adults']) || $previous['step']==='replacement') return;
@@ -152,6 +186,10 @@ final class Manager3OfferGap
             }
             return;
         }
+        if (isset($previous['date']) && (!str_starts_with(ltrim($body),'✈')
+            || substr_count($body,'✈')!==substr_count($body,'📅')
+            || (isset($previous['flight_at']) && $at-$previous['flight_at']>300)
+            || preg_match('~\b(?:вместо|альтернатив\pL*|другие даты|перенос\pL*)\b~iu',$body))) return;
         if (isset($previous['adults']) && preg_match('~\b(?:номер(?:а|ов)?|отдельно|раздельно|по \d|на двоих)\b~iu',$body)) return;
         $count=substr_count($body,'🔥');
         if ($count && $count===substr_count($body,'📅')) {
@@ -171,12 +209,18 @@ final class Manager3OfferGap
     {
         if (!isset($state['sent']) || $state['sent']>$now || $now-$state['sent']>=3*86400 || !$options) return null;
         $missing=$state['count']-count($options);
-        if ($missing!==0 && !($missing===1 && !empty($state['stamped']))) return null;
+        if ($missing!==0 && !($missing===1 && isset($state['origin']) && !isset($state['date'])
+            && !empty($state['stamped']))) return null;
         if (isset($state['requested'])) return self::otherCity($options,$state['requested'],$now) ? 'origin' : null;
         $count=null;
         foreach ($options as $option) {
             if (($option['departure'] ?? 0)<=$now || ($option['amount'] ?? 0)<10000) return null;
-            if (isset($state['origin'])) {
+            if (isset($state['date'])) {
+                // Allow nearby alternatives. Only flag a large shift on every
+                // complete route to the requested country, while both dates are live.
+                if ($state['date']<=$now || ($option['destination'] ?? null)!==$state['destination']
+                    || abs($option['departure']-$state['date'])<28*86400) return null;
+            } elseif (isset($state['origin'])) {
                 if (!is_string($option['origin'] ?? null)
                     || hash('sha256',self::normalized($option['origin']))!==$state['origin']) return null;
             } else {
@@ -186,6 +230,7 @@ final class Manager3OfferGap
                 $count=$quoted;
             }
         }
+        if (isset($state['date'])) return 'date';
         return isset($state['origin']) ? 'origin' : 'party';
     }
 }

@@ -11,6 +11,37 @@ final class Manager3IdeaObligations
     public const PROMISE_AGE = 7 * 86400;
     public const ACTIVE_OVERDUE = 86400;
 
+    /** A sufficient, live proof of a quiet reply queue, never a new decision.
+     * The last message s must itself cover both frontiers. Earlier sends and
+     * manual resolutions can only increase the maxima in neededSql().
+     * @return array{string,string} Last-message join and 0/1 reply decision for alias c. */
+    public static function queueSql(bool $mysql,bool $materialize): array
+    {
+        $get=static function(string $field) use ($mysql): string {
+            $boundary=ManagerReplyQueueService::SEND_BOUNDARY;
+            $json="JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END,'$.$boundary.$field')";
+            return $mysql ? "JSON_UNQUOTE($json)" : $json;
+        };
+        $version=$get('version');
+        $message=$get('customer_message_id');
+        $request=$get('request_event_id');
+        // Legacy sends cover the last message ID and handoffs through their
+        // wall time. A modern send covers only its pre-transport frontier.
+        // Check even callbacks here: extra rows merely force the full test.
+        $covered="c.status='manager' AND s.sender_type='manager' AND s.direction='outbound'
+            AND CASE WHEN $version IS NULL THEN NOT EXISTS (SELECT 1 FROM conversation_events h
+                WHERE h.conversation_id=c.id AND h.event_type='waiting_manager'
+                    AND (h.created_at IS NULL OR s.created_at IS NULL OR h.created_at>s.created_at))
+            WHEN $version=1 THEN NOT EXISTS (SELECT 1 FROM messages z WHERE z.conversation_id=c.id
+                AND z.direction='inbound' AND z.sender_type='customer' AND z.id>CAST(COALESCE($message,0) AS UNSIGNED))
+                AND NOT EXISTS (SELECT 1 FROM conversation_events h WHERE h.conversation_id=c.id
+                    AND h.event_type='waiting_manager' AND h.id>CAST(COALESCE($request,0) AS UNSIGNED))
+            ELSE 0 END";
+        $tail="LEFT JOIN messages s ON s.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)";
+        $needed=ManagerReplyQueueService::neededSql('c',$mysql,$mysql && $materialize);
+        return [$tail,"CASE WHEN $covered THEN 0 WHEN $needed THEN 1 ELSE 0 END"];
+    }
+
     /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string,activity_day?:string,new_handoff?:true}> */
     public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
     {
@@ -41,7 +72,7 @@ final class Manager3IdeaObligations
         $open = Manager3ReadAccess::openPredicate($pdo);
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         $materialize = ManagerReplyQueueService::supportsCorrelatedBoundary($pdo);
-        $needed = ManagerReplyQueueService::neededSql('c', $mysql, $mysql && $materialize);
+        [$tail,$needed]=self::queueSql($mysql,$materialize);
         $since = ManagerReplyQueueService::pendingWaitStartedSql('page', $mysql, $materialize, $mysql && $materialize);
         $suspended = ManagerDeliveryStateService::activeSuspensionSql('page');
         if (!$mysql) $suspended = str_replace('JSON_UNQUOTE(', '(', $suspended);
@@ -70,10 +101,10 @@ final class Manager3IdeaObligations
                 t.id AS task_id,t.due_at_utc,p.kind,
                 SUBSTR(m.text,1,257) AS input_text,SUBSTR(m.metadata_json,1,4097) AS input_meta
             FROM (
-                SELECT c.id,c.status,c.manager_id,CASE WHEN $needed THEN 1 ELSE 0 END AS needed,
+                SELECT c.id,c.status,c.manager_id,$needed AS needed,
                     (SELECT last_input.id FROM messages last_input WHERE last_input.conversation_id=c.id
                         AND $human ORDER BY last_input.conversation_id DESC,last_input.id DESC LIMIT 1) AS human_id
-                FROM conversations c
+                FROM conversations c $tail
                 WHERE c.id IN ($params) AND $open $owner
                 LIMIT ".count($ids)."
             ) page

@@ -478,6 +478,18 @@ valueCheck(!empty($untracked['confirmed_request']) && !empty($untracked['context
     && $untracked['source']==='baseline' && $untracked['base_rub']===10000 && !isset($untracked['priced'])
     && $untracked['days']===0 && $ranked($signals[10],$untracked)['sort'][0]===3,
     'a current unprofiled handoff can use only a complete form and its departure, never a price');
+$pdo->exec('SAVEPOINT resort_timing');
+foreach (['Нячанг','ФУКУОК','Хайнань','Нячанг или Бали','из Нячанга','не Хайнань','Город'] as $name) {
+    $pdo->prepare('UPDATE messages SET text=? WHERE id=94')->execute([$name]);
+    $currentForm=$forecast($after,$signals,$later)[10];
+    valueCheck(in_array($name,['Нячанг','ФУКУОК','Хайнань'],true)
+        ? $currentForm===$untracked : !isset($currentForm['confirmed_request']),
+        'only an exact known resort can complete the unanswered form');
+}
+$pdo->exec("UPDATE messages SET text='Нячанг' WHERE id=94; UPDATE messages SET text='Не знаю' WHERE id=92");
+valueCheck(!isset($forecast($after,$signals,$later)[10]['confirmed_request']),
+    'a resort cannot supply a missing departure city');
+$pdo->exec('ROLLBACK TO resort_timing; RELEASE resort_timing');
 // A family can complete timing and party after answering the first date
 // prompt with an unrelated place. That place cannot establish a destination.
 $pdo->exec('SAVEPOINT family_timing; DELETE FROM messages WHERE conversation_id=10 AND id<=100');
@@ -996,6 +1008,10 @@ valueCheck(($gap()['sales_check'] ?? null)==='origin' && !isset($gap()['priced']
 valueCheck(($gap('Сочи')['fit'] ?? null)==='mismatch' && ($gap(null,'party')['fit'] ?? null)==='mismatch'
     && !isset($gap(null,'checkout')['fit']) && !isset($gap('Казань')['fit']),
     'count only proven city or group mismatches, never an unverified suggestion or checkout');
+$dateGap=$gap(null,'date');
+valueCheck(($dateGap['fit'] ?? null)==='mismatch' && ($dateGap['sales_check'] ?? null)==='date'
+    && !isset($dateGap['priced']) && $dateGap['base_rub']===10000,
+    'a proved departure discrepancy marks the selection without borrowing a price');
 
 // A correctly delivered package needs the same journal guarantees as an
 // internal mismatch check, even when the semantic extractor had no turns.
@@ -1092,7 +1108,8 @@ foreach (["UPDATE messages SET external_message_id='' WHERE id=101",
     "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=100",
     "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101"] as $change) {
     $pdo->exec("SAVEPOINT invalid_pair; $change");
-    valueCheck(!isset($gap()['sales_check']) && !isset($gap('Сочи')['sales_check']),'never reuse a denied or detached reply');
+    valueCheck(!isset($gap()['sales_check']) && !isset($gap('Сочи')['sales_check'])
+        && !isset($gap(null,'date')['sales_check']),'never reuse a denied or detached reply');
     $pdo->exec('ROLLBACK TO invalid_pair; RELEASE invalid_pair');
 }
 $pdo->exec("UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=92");
@@ -1104,9 +1121,13 @@ valueCheck(!$queued(),'an explicit manual resolution still ends the pending turn
 $pdo->exec('ROLLBACK TO source_form; RELEASE source_form');
 // A lifecycle event can clear the semantic context while the observation
 // still contains every customer message. Exercise both real MAX queue proofs.
-foreach ([true,false] as $token) {
+$resortSequence=[89=>"Здравствуйте! 👋\nКогда планируете отдых? Можно указать примерные даты.",
+    90=>$future->format('d.m.'),91=>'Из какого города планируете вылет?',92=>'Казань',
+    93=>'Куда хотите поехать?',94=>'Нячанг',95=>'Сколько будет взрослых туристов?',96=>'2',
+    97=>'Будут дети? Если да — сколько?',98=>'Нет',99=>'На сколько ночей планируете поездку?',100=>'9'];
+foreach ([[true,$sequence],[false,$sequence],[true,$resortSequence],[false,$resortSequence]] as [$token,$form]) {
     $pdo->exec('SAVEPOINT observed_family');
-    $familyTail=$journalAnswers($sequence);
+    $familyTail=$journalAnswers($form);
     $pdo->exec("ALTER TABLE messages ADD COLUMN sender_id TEXT;
         ALTER TABLE messages ADD COLUMN created_at TEXT;
         CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,
@@ -1129,7 +1150,7 @@ foreach ([true,false] as $token) {
     $pdo->prepare("INSERT INTO modeled_conversion_stream_versions VALUES(88,'anytour','message',101,1,?,?)")
         ->execute([$at+3,json_encode($copy)]);
     $evidence=[];
-    foreach (range(86,100,2) as $answerId) {
+    foreach (range(array_key_first($form)+1,100,2) as $answerId) {
         $evidence[]=['kind'=>'customer_message','id'=>'message:journal:'.($answerId-70),'subject'=>$subject];
     }
     $observed=['access_status'=>'allowed','subject'=>$subject,'profile'=>['prediction_at'=>$freeze,
@@ -1140,6 +1161,12 @@ foreach ([true,false] as $token) {
     $pdo->prepare("UPDATE modeled_conversion_profile_versions SET platform='max',profile_json=? WHERE id=10")
         ->execute([json_encode($observed)]);
     $familyPage=[array_replace($waiting[0],['channel'=>'max'])];
+    if ($form===$resortSequence) {
+        $pdo->exec("UPDATE conversations SET status='manager',manager_id=7 WHERE id=10;
+            INSERT INTO conversation_events VALUES(2,10,'manager_assigned','manager','{}',NULL)");
+        $familyPage=[array_replace($after[0],['channel'=>'max'])];
+        valueCheck($queued(),'an assigned resort request still needs the first reply');
+    }
     $familyForecast=static function()use($pdo,$familyPage,$work,$familyTail,$forecast,$now):array {
         $workItems=[10=>$work+['evidence'=>$familyTail]];
         $signals=Manager3IdeaSignals::actionable($pdo,8,$familyPage,'admin',$workItems);
@@ -1148,13 +1175,13 @@ foreach ([true,false] as $token) {
     $value=$familyForecast();
     valueCheck(!empty($value['confirmed_request']) && $value['days']===17 && $value['value_rub']>$neutral['value_rub']
         && $value['source']==='baseline' && $value['base_rub']===10000 && !isset($value['priced']) && !isset($value['fit']),
-        'a journalled family retains the exact departure after a semantic barrier '.($token?'with Ghost':'with queue proof'));
+        'a journalled questionnaire retains the exact departure after a semantic barrier '.($token?'with Ghost':'with queue proof'));
     foreach (["UPDATE modeled_conversion_profile_versions SET profile_json=json_remove(profile_json,'$.profile.observation_input.evidence[4]')",
         "UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=101",
         "UPDATE modeled_conversion_stream_versions SET observed_at_unix=$now+1 WHERE source_id=101",
         "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=101",
         "UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=96",
-        "UPDATE messages SET text='другой город' WHERE id=88"] as $change) {
+        "UPDATE messages SET text='другой город' WHERE id=".($form===$resortSequence ? 92 : 88)] as $change) {
         $pdo->exec("SAVEPOINT broken_family; $change");
         valueCheck(!isset($familyForecast()['confirmed_request']),'an unverified answer or handoff cannot confirm family timing');
         $pdo->exec('ROLLBACK TO broken_family; RELEASE broken_family');

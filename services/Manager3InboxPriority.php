@@ -43,6 +43,7 @@ final class Manager3InboxPriority
         // A standalone reader can run without the operational reply service.
         // In that case show history and tasks only, never infer an unanswered turn.
         $needed = '0';
+        $tail = 'LEFT JOIN messages s ON s.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)';
         $since = $promise = $input = 'NULL';
         $links = '';
         $boundary = $latestHuman = '0';
@@ -50,7 +51,8 @@ final class Manager3InboxPriority
             require_once __DIR__.'/ManagerReplyQueueService.php';
             $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
             $materialize = ManagerReplyQueueService::supportsCorrelatedBoundary($pdo);
-            $needed = ManagerReplyQueueService::neededSql('c',$mysql,$mysql && $materialize);
+            require_once __DIR__.'/Manager3IdeaObligations.php';
+            [$tail,$needed]=Manager3IdeaObligations::queueSql($mysql,$materialize);
             $since = ManagerReplyQueueService::pendingWaitStartedSql('q',$mysql,$materialize,$mysql && $materialize);
             $boundary = ManagerReplyQueueService::answeredThroughSql('c',$mysql);
             $latestHuman = '(SELECT x.id FROM messages x WHERE x.conversation_id=c.id AND '
@@ -62,15 +64,21 @@ final class Manager3InboxPriority
                 AND p.kind IN ('send_calculation','send_selection')";
             $promise = 'MIN(CASE WHEN p.task_id IS NOT NULL THEN lt.due_at_utc END)';
         }
+        // Materialize the decision once. Only pending work uses customer
+        // frontiers. A settled row still has its actual tail and live tasks.
         $sql = "SELECT q.*,CASE WHEN q.needed=1 THEN $since END AS reply_wait_started_unix,
                 t.promised,COALESCE(t.promised,t.recent,t.oldest) AS due,
                 m.id AS message_id,m.created_at,m.direction,m.sender_type,
                 SUBSTR(m.text,1,1025) AS text,SUBSTR(m.metadata_json,1,4097) AS metadata_json
             FROM (
-                SELECT c.id,c.manager_id,c.status,CASE WHEN $needed THEN 1 ELSE 0 END AS needed,
-                    $input AS input_id,$boundary AS answered,$latestHuman AS latest_human,
-                    (SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1) AS tail_id
-                FROM conversations c WHERE c.id IN ($slots) LIMIT ".count($ids)."
+                SELECT c.*,
+                    CASE WHEN c.needed=1 THEN $input END AS input_id,
+                    CASE WHEN c.needed=1 THEN $boundary ELSE 0 END AS answered,
+                    CASE WHEN c.needed=1 THEN $latestHuman END AS latest_human
+                FROM (
+                    SELECT c.id,c.manager_id,c.status,$needed AS needed,s.id AS tail_id
+                    FROM conversations c $tail WHERE c.id IN ($slots) LIMIT ".count($ids)."
+                ) c LIMIT ".count($ids)."
             ) q
             LEFT JOIN (
                 SELECT lt.conversation_id,$promise AS promised,

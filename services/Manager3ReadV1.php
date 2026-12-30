@@ -60,7 +60,7 @@ final class Manager3ReadV1
                 'unanswered','departure_soon']);
         if (array_key_exists('sales_check',$idea)) {
             $check=$idea['sales_check'];
-            if (!in_array($check,['checkout','party','origin'],true) || $idea['reason']!=='review'
+            if (!in_array($check,['checkout','party','origin','date'],true) || $idea['reason']!=='review'
                 || $idea['action']!==($check==='checkout'?'check_booking':'check_offer')
                 || $idea['ghost']!==false || count($idea)!==4) throw new UnexpectedValueException('invalid_manager3_sales_check');
         }
@@ -232,6 +232,13 @@ final class Manager3ReadV1
                     $idea = self::idea($row['idea'] ?? null);
                     if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
+                    }
+                    // Older v1 readers reject unknown sales_check values. They
+                    // can safely show an ordinary review with no reply shortcut.
+                    if (($idea['sales_check'] ?? null)==='date') {
+                        unset($idea['sales_check']);
+                        $idea['date_conflict']=true;
+                        unset($entry['fresh_question'],$entry['latest_message_id']);
                     }
                     // Legacy readers require exactly five idea keys for an unanswered review.
                     // Keep the independent delivery marker on the row, without provider details.

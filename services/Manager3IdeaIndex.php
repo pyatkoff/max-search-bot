@@ -8,36 +8,9 @@ require_once __DIR__.'/Manager3IdeaValue.php';
 final class Manager3IdeaIndex
 {
     // Revisit even dormant rows when the scoring rules change.
-    private const VERSION=3;
+    private const VERSION=4;
     private const BATCH=200;
     private const QUIET=255;
-
-    /** A sufficient, live proof of a quiet reply queue, never a new decision.
-     * The last message s must itself cover both frontiers. Earlier sends and
-     * manual resolutions can only increase the maxima in neededSql(). */
-    private static function tailCoversQueue(bool $mysql): string
-    {
-        $get=static function(string $field) use ($mysql): string {
-            $boundary=ManagerReplyQueueService::SEND_BOUNDARY;
-            $json="JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END,'$.$boundary.$field')";
-            return $mysql ? "JSON_UNQUOTE($json)" : $json;
-        };
-        $version=$get('version');
-        $message=$get('customer_message_id');
-        $request=$get('request_event_id');
-        // Legacy sends cover the last message ID and handoffs through their
-        // wall time. A modern send covers only its pre-transport frontier.
-        // Check even callbacks here: extra rows merely force the full test.
-        return "c.status='manager' AND s.sender_type='manager' AND s.direction='outbound'
-            AND CASE WHEN $version IS NULL THEN NOT EXISTS (SELECT 1 FROM conversation_events h
-                WHERE h.conversation_id=c.id AND h.event_type='waiting_manager'
-                    AND (h.created_at IS NULL OR s.created_at IS NULL OR h.created_at>s.created_at))
-            WHEN $version=1 THEN NOT EXISTS (SELECT 1 FROM messages z WHERE z.conversation_id=c.id
-                AND z.direction='inbound' AND z.sender_type='customer' AND z.id>CAST(COALESCE($message,0) AS UNSIGNED))
-                AND NOT EXISTS (SELECT 1 FROM conversation_events h WHERE h.conversation_id=c.id
-                    AND h.event_type='waiting_manager' AND h.id>CAST(COALESCE($request,0) AS UNSIGNED))
-            ELSE 0 END";
-    }
 
     /** Only skip proven dormant rows. All sources of work remain live even when a
      * task, delivery state or calendar changes without advancing the message ID.
@@ -56,9 +29,11 @@ final class Manager3IdeaIndex
                     .RegionalRoutingScopeService::candidatePredicate($actor,'c',$params);
             }
             $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
-            $covered=self::tailCoversQueue($mysql);
-            $needed=ManagerReplyQueueService::neededSql('c',$mysql,$mysql && ManagerReplyQueueService::supportsCorrelatedBoundary($pdo));
-            $clock=ConversationRecordClock::sql('s.metadata_json',$mysql);
+            [$tail,$needed]=Manager3IdeaObligations::queueSql($mysql,ManagerReplyQueueService::supportsCorrelatedBoundary($pdo));
+            // This is a conservative candidate filter only. An absent/old
+            // timestamp cannot pass IdeaOutreach::messages. Malformed stamps
+            // may add work but are never accepted as a clock or a receipt.
+            $stamp="JSON_EXTRACT(CASE WHEN JSON_VALID(s.metadata_json) THEN s.metadata_json ELSE '{}' END,'$._recorded_clock.unix')";
             $since=$now-Manager3IdeaValue::ACTIVITY_WINDOW-1;
             $v=self::VERSION;
             // Personal reminders include long-term return visits. A team offer
@@ -72,10 +47,11 @@ final class Manager3IdeaIndex
                         WHERE e.conversation_id=c.id ORDER BY e.id DESC LIMIT 1),0)
                     OR EXISTS (SELECT 1 FROM lead_tasks t WHERE t.conversation_id=c.id AND t.status='open')
                     OR EXISTS (SELECT 1 FROM conversation_events f WHERE f.conversation_id=c.id AND f.event_type='manager_message_failed')
-                    OR (s.sender_type='manager' AND s.direction='outbound' AND (c.manager_id=$actor OR $clock>$since))
-                    THEN 1 WHEN $covered THEN 0 WHEN $needed THEN 1 ELSE 0 END AS check_live
+                    OR (s.sender_type='manager' AND s.direction='outbound'
+                        AND $stamp>CASE WHEN c.manager_id=$actor THEN 0 ELSE $since END)
+                    THEN 1 ELSE $needed END AS check_live
                 FROM conversations c LEFT JOIN manager3_idea_index i ON i.conversation_id=c.id
-                LEFT JOIN messages s ON s.id=(SELECT l.id FROM messages l WHERE l.conversation_id=c.id ORDER BY l.id DESC LIMIT 1)
+                $tail
                 WHERE $open ORDER BY c.id");
             $q->execute($params);
             $ids=[];

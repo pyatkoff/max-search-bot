@@ -150,6 +150,19 @@ final class Manager3TripFit
         return ['min_nights'=>$low,'max_nights'=>$high];
     }
 
+    /** Exact destination fields only. Never infer the destination from an origin or a fragment. */
+    public static function islandOrResort(string $name): array
+    {
+        $name=mb_strtolower($name,'UTF-8');
+        return match($name) {
+            'нячанг','фукуок'=>['destination'=>'Вьетнам','resort'=>$name],
+            'хайнань'=>['destination'=>'Китай','resort'=>$name],
+            'сочи'=>['destination'=>'Россия','resort'=>$name],
+            'коломбо'=>['destination'=>'Шри-Ланка','resort'=>$name],
+            default=>[],
+        };
+    }
+
     /** Read the entire offer message once. A missing or conflicting route invalidates the batch hint. */
     public static function destination(string $text,bool $itinerary=false): ?string
     {

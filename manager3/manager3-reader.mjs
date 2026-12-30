@@ -66,6 +66,11 @@ function tripDay(value) {
 function ideaSummary(raw) {
   const {action,reason,ghost} = raw;
   const idea = {action,reason,ghost};
+  if (Object.hasOwn(raw,'date_conflict')) {
+    requireValid(raw.date_conflict===true && Object.keys(raw).length===4 &&
+      reason==='review' && ghost===false && action==='check_offer');
+    return Object.freeze({...idea,salesCheck:'date'});
+  }
   if (Object.hasOwn(raw,'sales_check')) {
     const salesCheck=raw.sales_check;
     requireValid(Object.keys(raw).length===4 && reason==='review' && ghost===false &&

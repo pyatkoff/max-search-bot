@@ -326,14 +326,17 @@ final class Manager3TripAnswers
                 && $out['children']===$familyCount && Manager3OfferGap::cityKey($text)!==null) {
                 // The exact family sequence proves timing. It does not identify a destination, quote or fit.
                 return ['from'=>$out['from'],'until'=>$out['until']];
-            } elseif ($field==='city' && $refs!==null) {
+            } elseif ($field==='city' && ($refs!==null || $handoff)) {
                 $city=Manager3OfferGap::cityKey($text);
             } elseif ($field==='country') {
                 $country=Manager3TripFit::destination($text);
                 if ($country!==null) $out['destination']=$country;
+                elseif ($handoff) $resort=Manager3TripFit::islandOrResort($text);
             }
         }
-        // For an observed form only the exact family sequence above is extra evidence.
+        // A resort in the destination answer can confirm a complete pending
+        // request. Never treat another resort in that country as a quote match.
+        if (isset($resort['destination'],$city)) return self::confirmedDates($out+$resort);
         if ($handoff) return $refs===null ? self::confirmedDates($out) : [];
         if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;

@@ -359,7 +359,10 @@ final class Manager3IdeaOutreach
                     && empty($meta['is_forwarded']) && empty($meta['forward_origin'])
                     && empty($meta['linked_message']) && !isset($item['after_decline'])
                     && !preg_match('/\b(?:напомин\pL*|возвращаюсь|закончил\pL*|недоступ\pL*|отмен\pL*|неактуальн\pL*)\b/iu',$body)) {
-                    $options=self::options($body,$at,$now);
+                    // A standalone unpriced hotel can be an alternative. Check
+                    // the total before filtering out incomplete parser rows.
+                    $expected=isset($item['gap_state']['date']) ? ($item['gap_state']['count'] ?? null) : null;
+                    $options=self::options($body,$at,$now,false,$expected);
                     if ($options) {
                         if ($forecast) {
                             $gap=Manager3OfferGap::detect($item['gap_state'] ?? [],$options,$now);

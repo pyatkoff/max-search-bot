@@ -198,10 +198,15 @@ foreach ([[0,['action'=>'assign']+$departure],[0,['ghost'=>true]+$departure],[0,
     catch (UnexpectedValueException $expected) {}
     $app->page=$original;
 }
-foreach (['origin','party','checkout'] as $check) {
+foreach (['origin','party','checkout','date'] as $check) {
     $item=['action'=>$check==='checkout'?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$check];
     $app->page['conversations'][1]['idea']=$item;
-    if ($read($app,true)[0]['conversations'][1]['idea']!==$item) throw new LogicException('sales check lost');
+    $wire=$item;
+    if ($check==='date') {
+        unset($wire['sales_check']);
+        $wire['date_conflict']=true;
+    }
+    if ($read($app,true)[0]['conversations'][1]['idea']!==$wire) throw new LogicException('sales check lost');
     foreach ([['sales_check'=>'other'],['sales_check'=>null],['action'=>'reply'],['reason'=>'urgent'],['ghost'=>true],
         ['backlog'=>true],['offer_at'=>$offer['offer_at']],['profit'=>true],['long_wait'=>true]] as $bad) {
         $app->page['conversations'][1]['idea']=$bad+$item;
