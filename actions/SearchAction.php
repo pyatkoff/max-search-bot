@@ -7,6 +7,14 @@ class SearchAction
 {
     public static function plan(array $tripState, array $context = []): array
     {
+        if (isset($context['chat_id'], $tripState['destination']['country_id'])
+            && empty($tripState['destination']['region']) && empty($tripState['destination']['resort'])
+            && is_callable([DestinationResolver::class, 'summaryResort'])) {
+            $resort = DestinationResolver::summaryResort($context['chat_id'], (int)$tripState['destination']['country_id']);
+            if ($resort !== '' && DestinationResolver::standaloneResortCountry($resort) === ($tripState['destination']['country'] ?? null)) {
+                $tripState['destination']['resort'] = $resort;
+            }
+        }
         $request = SearchRequestBuilder::fromTripState($tripState);
         $providerPlan = IntegrationRegistry::searchProvider()->build($request, $context);
         return [

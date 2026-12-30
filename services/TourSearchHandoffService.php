@@ -93,4 +93,12 @@ final class TourSearchHandoffService
             return '';
         }
     }
+
+    /** Search3 accepts tomorrow through the following 180 days. Do not silently substitute dates. */
+    public static function inResortWindow($date, ?DateTimeImmutable $today = null): bool
+    {
+        $first = ($today ?? new DateTimeImmutable('today', new DateTimeZone('Europe/Kaliningrad')))->modify('+1 day');
+        $day = self::dateValue($date);
+        return $day >= $first->format('Y-m-d') && $day <= $first->modify('+180 days')->format('Y-m-d');
+    }
 }

@@ -79,7 +79,7 @@ class MaxSearchApi extends MaxSearchBase
         static::funnelLog($chatID,'show_tours');
         $model = TourResultsService::build($chatID,(string)$name);
         $sent = DialogueView::tourResults($chatID,$model);
-        if($sent) static::linkSentYclid($chatID);
+        if($sent && !empty($model['claim_url'])) static::linkSentYclid($chatID);
         return (string)($model['claim_url'] ?? '');
     }
     public static function showFinishButtons($chatID,$name=''){ return static::showToursChoice($chatID,$name); }
@@ -133,13 +133,17 @@ class MaxSearchApi extends MaxSearchBase
 
     public static function saveClaim($chatID,$savedData){
         $code=ClaimCodeGenerator::generate(10);
-        ClaimRepository::create((int)ProjectConfig::get('leads.claim_hl',static::$claimHL),$chatID,(array)$savedData,static::statusMap(),$code);
+        $status=static::statusMap();
+        $created=ClaimRepository::create((int)ProjectConfig::get('leads.claim_hl',static::$claimHL),$chatID,(array)$savedData,$status,$code);
+        if ($created && is_callable([DestinationResolver::class,'bindClaim'])) {
+            DestinationResolver::bindClaim($chatID,(int)($savedData[$status['country']] ?? 0),$code);
+        }
         return ProjectConfig::claimUrl($code,static::getLatestYclid($chatID));
     }
     public static function getLatestClaimLink($chatID){
         $claim=static::getLastClaimForChat($chatID);
         if(!is_array($claim)||!$claim)return '';
-        return ProjectConfig::searchUrlFromClaim($claim,(string)static::getLatestYclid($chatID));
+        return TourResultsService::returnUrl($chatID,$claim);
     }
     public static function getLastClaimForChat($chatID){ return ClaimRepository::latestForChat((int)ProjectConfig::get('leads.claim_hl',static::$claimHL),$chatID); }
     public static function getClaimByCode($code){ return ClaimRepository::byCode((int)ProjectConfig::get('leads.claim_hl',static::$claimHL),$code); }

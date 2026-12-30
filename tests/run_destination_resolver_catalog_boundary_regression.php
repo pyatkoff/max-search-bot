@@ -101,6 +101,16 @@ try {
         $checks['not a standalone destination answer: '.$otherText] = DestinationResolver::resortAnswer($otherText) === null;
     }
     MaxSearchApi::$reportOnly = false;
+    $pdo->exec("INSERT INTO catalog_regions VALUES (155,41,'Кемер',1),(156,41,'Кемер',1),(157,42,'Кемер',1),(158,41,'Кемер Центр',1)");
+    $ambiguous = DestinationResolver::resolveAndStore($chatId, 'Турция, Кемер', destinationAnswer:true);
+    $checks['homonyms cannot choose a region, retain a previous hotel or take the first subregion'] =
+        ($ambiguous['region_id'] ?? -1) === 0 && ($ambiguous['hotel_id'] ?? -1) === 0
+        && ($ambiguous['country_id'] ?? 0) === 41;
+    $pdo->exec('UPDATE catalog_regions SET is_active=0 WHERE id=155');
+    $single = DestinationResolver::resolveAndStore($chatId, 'Кемер Турция', destinationAnswer:true);
+    $checks['only the exact active region in the named country qualifies'] =
+        ($single['region_id'] ?? 0) === 156 && ($single['country_id'] ?? 0) === 41;
+    $before = DestinationResolver::getStored($chatId);
     $hint = DestinationResolver::resortAnswer('На Bali!');
     $pdo->exec("INSERT INTO catalog_countries VALUES (43,'Индонезия',1)");
     $pdo->exec("INSERT INTO catalog_regions VALUES (152,42,'Бали',1),(153,43,'о. Бали',0)");
