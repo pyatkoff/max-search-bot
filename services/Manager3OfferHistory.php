@@ -14,7 +14,7 @@ final class Manager3OfferHistory
     /** @param array<int,array> $current current authorized conversations from Manager3IdeaValue
      *  @return array<int,array> one outcome per detected selection, no text or identities
      */
-    public static function read(PDO $pdo,array $current,int $now): array
+    public static function read(PDO $pdo,array $current,int $now,bool $legacy=false,?array &$evidence=null): array
     {
         if (!$current || count($current)>200 || $pdo->inTransaction()) return [];
         $allowed=[];
@@ -31,6 +31,7 @@ final class Manager3OfferHistory
         $scopes=Manager3DialogueActivity::scopes($pdo,array_intersect_key($allowed,$hints),$mysql,$now,$markers);
         foreach (array_diff_key($markers,$scopes) as $id=>$_) {
             if ($hints[$id]['offer_id']) {
+                if ($evidence!==null) $evidence['reason'][$id]='scope';
                 $out[$id]=['status'=>'unverified','fresh'=>false,'offer_id'=>(int)$hints[$id]['offer_id'],
                     'latest_id'=>(int)$allowed[$id]['latest_message_id']];
             }
@@ -39,16 +40,17 @@ final class Manager3OfferHistory
             $published=$links=[];
             foreach (Manager3DialogueActivity::recent($pdo,$page,$mysql,true) as $id=>$rows) {
                 if (!isset($page[$id])) continue;
-                $result=self::review($page[$id],$hints[$id],$rows,$now,$published,$links);
+                $result=self::review($page[$id],$hints[$id],$rows,$now,$published,$links,$legacy,$evidence);
                 if ($result) $out[$id]=$result;
             }
-            if ($links) self::applySnapshots($pdo,$links,$out,$now);
+            if ($links) self::applySnapshots($pdo,$links,$out,$now,$legacy,$evidence);
             if ($published) {
                 require_once __DIR__.'/Manager3PublishedOffers.php';
                 foreach (Manager3PublishedOffers::read($pdo,$published) as $id=>$options) {
                     $turns=$published[$id]['turns'];
                     $turns[$published[$id]['index']]['options']=$options;
-                    $out[$id]=self::compare($turns,$published[$id]['index'],$now)+$out[$id];
+                    $out[$id]=self::compare($turns,$published[$id]['index'],$now,$legacy,null,$reason)+$out[$id];
+                    if ($evidence!==null) $evidence['reason'][$id]=$reason;
                 }
             }
         }
@@ -58,7 +60,7 @@ final class Manager3OfferHistory
     /** One existence check per page. For hits only, the canonical reader
      * verifies the original private observation against the exact send.
      * Never refresh a selection link or trust its current remote contents. */
-    private static function applySnapshots(PDO $pdo,array $links,array &$out,int $now): void
+    private static function applySnapshots(PDO $pdo,array $links,array &$out,int $now,bool $legacy,?array &$evidence): void
     {
         $marks=implode(',',array_fill(0,count($links),'?'));
         try {
@@ -84,7 +86,9 @@ final class Manager3OfferHistory
             $options=Manager3OfferComparison::snapshotOptions($snapshot);
             if (!$options) continue;
             $turns[$index]['options']=$options;
-            $out[$id]=self::compare($turns,$index,$now,$snapshot['observed_at_unix'])+$out[$id];
+            if ($evidence!==null) $evidence[$id]='snapshot';
+            $out[$id]=self::compare($turns,$index,$now,$legacy,$snapshot['observed_at_unix'],$reason)+$out[$id];
+            if ($evidence!==null) $evidence['reason'][$id]=$reason;
         }
     }
 
@@ -124,7 +128,7 @@ final class Manager3OfferHistory
         return $out;
     }
 
-    private static function review(array $item,array $hint,array $rows,int $now,array &$published,array &$links): array
+    private static function review(array $item,array $hint,array $rows,int $now,array &$published,array &$links,bool $legacy,?array &$evidence): array
     {
         ksort($rows,SORT_NUMERIC);
         $latest=(int)$item['latest_message_id'];
@@ -175,9 +179,16 @@ final class Manager3OfferHistory
             return ['status'=>'changed']+$base;
         }
         if ($offer<$first || !empty($item['receipt_failed']) || $item['channel']==='website') {
+            if ($evidence!==null) $evidence['reason'][$item['id']]=$offer<$first ? 'history_window'
+                : (!empty($item['receipt_failed']) ? 'receipt' : 'scope');
             return ['status'=>'unverified']+$base;
         }
+        if ($evidence!==null && $turns[$index]['verified']) {
+            $evidence[$item['id']]=isset($cards[$index]) ? 'cards'
+                : (ManagerSentSelectionPage::eligible($turns[$index]['text']) ? 'link' : 'text');
+        }
         if (isset($cards[$index])) {
+            if ($evidence!==null) $evidence['reason'][$item['id']]='cards';
             // A card ordinal is meaningful only across one uninterrupted,
             // fully delivered publication, with the original reply frontier.
             $publication=$cards[$index]['tour_selection'] ?? null;
@@ -195,25 +206,32 @@ final class Manager3OfferHistory
             }
             return ['status'=>'unverified']+$base;
         }
-        if ($turns[$index]['verified'] && ManagerSentSelectionPage::eligible($turns[$index]['text'])
-            && !(str_contains($turns[$index]['text'],'🔥') && str_contains($turns[$index]['text'],'📅'))) {
+        $link=$turns[$index]['verified'] && ManagerSentSelectionPage::eligible($turns[$index]['text']);
+        if ($legacy && $link && !(str_contains($turns[$index]['text'],'🔥') && str_contains($turns[$index]['text'],'📅'))) {
             $links[$offer]=[(int)$item['id'],$turns,$index];
             return ['status'=>'no_options']+$base;
         }
-        $result=self::compare($turns,$index,$now);
+        $result=self::compare($turns,$index,$now,$legacy,null,$reason);
+        if (!$legacy && $link) {
+            if (($result['status'] ?? '')==='no_options') $links[$offer]=[(int)$item['id'],$turns,$index];
+            if ($evidence!==null && (($result['status'] ?? '')!=='no_options'
+                || preg_match('~🔥|📅|₽|\bRUB\b|\bруб~iu',$turns[$index]['text']))) $evidence[$item['id']]='text';
+        }
+        if ($evidence!==null && $reason==='calendar') $evidence[$item['id']]='calendar';
+        if ($evidence!==null && $reason!==null) $evidence['reason'][$item['id']]=$reason;
         return ($result ?: ['status'=>'unverified'])+$base;
     }
 
     /** A later change may invalidate the live offer without making the
      * original delivery unknowable. Replay only the authorized prefix.
      * Never pass a historical fit to the live odds or the observation job. */
-    private static function compare(array $turns,int $index,int $now,?int $observed=null): array
+    private static function compare(array $turns,int $index,int $now,bool $legacy,?int $observed=null,?string &$reason=null): array
     {
-        $result=Manager3OfferComparison::evaluate($turns,$now);
+        $result=Manager3OfferComparison::evaluate($turns,$now,$legacy,$reason);
         $offer=$turns[$index];
         if ($offer['verified'] && $offer['at']!==null && $offer['at']<=$now
             && in_array($result['status'] ?? null,['expired','changed','unverified'],true)) {
-            $atSend=Manager3OfferComparison::evaluate(array_slice($turns,0,$index+1),$observed ?? $offer['at']);
+            $atSend=Manager3OfferComparison::evaluate(array_slice($turns,0,$index+1),$observed ?? $offer['at'],$legacy);
             if (($atSend['status'] ?? null)==='compared' && $atSend['offer_id']===$offer['id']) {
                 $result['sent_fit']=$atSend['fit'];
             }

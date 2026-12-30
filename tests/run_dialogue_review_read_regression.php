@@ -161,6 +161,14 @@ function dialogueReviewReadRegression(PDO $pdo):int
         $check($firstInventory['coverage']['change_hint_is_complete_edit_revision']===false
             &&$firstInventory['coverage']['semantic_review_complete']===false,'inventory_does_not_claim_edit_or_semantic_completeness');
         $newestStart=$firstInventory['newest_open']['start_cursor']??null;
+        $offerStart=$firstInventory['manager3_offers']['start_cursor']??null;
+        $check(is_string($offerStart)&&str_starts_with($offerStart,'mo.')&&!isset($firstInventory['dialogues'][0]['offer_review']),
+            'offer_audit_requires_a_separate_signed_cursor');
+        $reject(fn()=>$service->inventory(1,$connection,['cursor'=>'m3.'.substr($offerStart,3)]),'stale_cursor');
+        $reject(fn()=>$service->inventory(1,$connection,['cursor'=>'mo.'.$newestStart]),'stale_cursor');
+        $reject(fn()=>$service->inventory(1,$connection,['cursor'=>substr($offerStart,3)]),'stale_cursor');
+        $reject(fn()=>$service->inventory(1,str_repeat('d',32),['cursor'=>$offerStart]),'stale_cursor');
+        $reject(fn()=>$service->inventory(3,$connection,['cursor'=>$offerStart]),'stale_cursor');
         $check(is_string($newestStart)&&$firstInventory['newest_open']['order']==='conversation_id_desc'
             &&$firstInventory['newest_open']['latest_activity_inventory']===false
             &&$firstInventory['newest_open']['all_today_coverage']===false,'ordinary_inventory_advertises_bounded_newest_open_start');
@@ -191,6 +199,10 @@ function dialogueReviewReadRegression(PDO $pdo):int
             &&in_array('13',array_column($historicalInventory['dialogues'],'dialogue_id'),true),
             'historical_inventory_retains_closed_scope_without_newest_descriptor');
         $reject(fn()=>$historical->inventory(1,$connection,['cursor'=>$newestStart]),'stale_cursor');
+        $check(!isset($historicalInventory['manager3_offers']),'retained_does_not_advertise_live_offer_audit');
+        $reject(fn()=>$historical->inventory(1,$connection,['cursor'=>$offerStart]),'stale_cursor');
+        $forecast=new DialogueReviewReadService($pdo,$clock,$provider,historyAudit:true,forecastReview:true);
+        $reject(fn()=>$forecast->inventory(1,$connection,['cursor'=>$offerStart]),'stale_cursor');
         $full=$service->context(1,$connection,['dialogue_ref'=>$refs['10'],'limit'=>100]);
         $byId=array_column($full['messages'],null,'message_id');
         $check(count($full['messages'])===8&&!$full['has_more']&&$full['next_cursor']===null,'complete_small_text_history');
@@ -374,6 +386,7 @@ function dialogueReviewReadRegression(PDO $pdo):int
             $reject(fn()=>$service->inventory(1,$connection,['cursor'=>$sign($forged)]),'stale_cursor');
         }
         $now+=DialogueReviewReadService::CURSOR_TTL+1;
+        $reject(fn()=>$service->inventory(1,$connection,['cursor'=>$offerStart]),'stale_cursor');
         $reject(fn()=>$service->context(1,$connection,['dialogue_ref'=>$refs['10']]),'stale_cursor');
         $reject(fn()=>$service->inventory(1,$connection,['cursor'=>$newestStart]),'stale_cursor');$now-=DialogueReviewReadService::CURSOR_TTL+1;
         $key=str_repeat('z',32);$reject(fn()=>$service->context(1,$connection,['dialogue_ref'=>$refs['10']]),'stale_cursor');

@@ -35,10 +35,10 @@ final class Manager3IdeaValue
      * @param array<int,true>|null $settled Only verified known outcomes and observed payment holds.
      * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true}>
      */
-    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null): array
+    public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null,bool $pair=false): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps);
+        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps,$pair);
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -89,7 +89,7 @@ final class Manager3IdeaValue
     }
 
     private static function project(PDO $pdo, array $rows, array $inputs, int $now, bool $cover, ?array &$settled=null,
-        array $packages=[],?array &$gaps=null): array
+        array $packages=[],?array &$gaps=null,bool $pair=false): array
     {
         if ($gaps!==null) $gaps=[];
         if (!$rows || $pdo->inTransaction()) return [];
@@ -176,7 +176,7 @@ final class Manager3IdeaValue
                     if (in_array($package['sales_check'],['origin','party'],true)) $out[$id]['fit']='mismatch';
                 }
                 if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
-                if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null);
+                if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null,$pair);
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
                 if ($gaps!==null) {
@@ -204,7 +204,7 @@ final class Manager3IdeaValue
      * A historical delivery never supplies a price, deadline, task or receipt.
      * Only the private inventory needs the reason a comparison was unavailable.
      */
-    private static function attachOffers(PDO $pdo,array $current,array $inputs,array &$out,int $now,bool $audit): void
+    private static function attachOffers(PDO $pdo,array $current,array $inputs,array &$out,int $now,bool $audit,bool $pair): void
     {
         $check=[];
         foreach ($current as $id=>$item) {
@@ -216,7 +216,26 @@ final class Manager3IdeaValue
         if (!$check) return;
         require_once __DIR__.'/Manager3OfferHistory.php';
         try {
-            $history=Manager3OfferHistory::read($pdo,$check,$now);
+            $evidence=$pair ? [] : null;
+            $history=Manager3OfferHistory::read($pdo,$check,$now,false,$evidence);
+            if ($pair) {
+                $before=Manager3OfferHistory::read($pdo,$check,$now,true);
+                foreach ($history as $id=>$row) {
+                    $old=$before[$id] ?? [];
+                    if (($old['offer_id'] ?? null)!==$row['offer_id'] || $old['latest_id']!==$row['latest_id'])
+                        throw new Manager3IdeaChanged();
+                    $out[$id]['before_fit']=$old['fit'] ?? $old['status'];
+                    $out[$id]['before_sent_fit']=$old['sent_fit'] ?? 'none';
+                    $out[$id]['offer_evidence']=$evidence[$id] ?? 'unknown';
+                    $out[$id]['offer_reason']=match(true) {
+                        ($row['gap'] ?? null)==='date'=>'date_change',
+                        $row['status']==='no_options' && ($evidence[$id] ?? '')==='link'=>'no_snapshot',
+                        $row['status']==='unverified'=>$evidence['reason'][$id] ?? 'unverified',
+                        default=>$row['status'],
+                    };
+                }
+                if (array_diff_key($before,$history)) throw new Manager3IdeaChanged();
+            }
         } catch (Throwable $unavailable) {
             // An optional sales check must never take down the reply queue
             // or imply that no offers exist when the reader failed.

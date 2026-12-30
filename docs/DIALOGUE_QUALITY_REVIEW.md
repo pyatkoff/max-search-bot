@@ -158,6 +158,29 @@ This tests current server ordering. Screen continuity requires a separate
 browser check. Keep transcripts, individual assessments and private identifiers
 out of diagnostics and repository records.
 
+### Review recent Manager3 selections
+
+Only a current administrator with both the existing current-dialogue grant and
+Manager3 access can follow `manager3_offers.start_cursor` on
+`list_current_dialogues`. Start from a fresh inventory and follow the signed
+`next_cursor` while `has_more` is true, even on an empty page. Each request
+can return at most 50 native, authorized rows in ascending dialogue ID order.
+The initial upper ID is fixed. The 14-day window and eligibility are evaluated
+on each request, so verify revisions before comparing reads.
+
+The private `offer_review` object contains only six categories. `before` and
+`after` compare the previous and current rules on the same present evidence.
+`prior_before` and `prior_after` describe evidence limited to delivery.
+`evidence` distinguishes a link, a local snapshot, native cards, text, a
+date-and-night-only comparison or an unknown source. A calendar check needs
+an explicit stay in each alternative. Only a single variant meeting both
+constraints gives partial agreement. A calendar check cannot boost odds.
+The comparison never treats the additional flight night as a hotel night. `reason` gives a fixed code for a comparison or the reason
+it could not be completed. The projection reads bounded history internally and never
+returns text, URLs, draft contents, prices or probabilities. It does not open
+links. A current replay cannot establish the exact historical membership of
+an earlier aggregate. No review row belongs in public diagnostics.
+
 ## Hourly reporting
 
 Activate exactly one private reporting schedule after the existing connection

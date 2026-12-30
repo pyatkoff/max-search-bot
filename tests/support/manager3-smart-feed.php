@@ -610,6 +610,48 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         array_keys($fit)===[412,411,410,409] && $fit===$read()
         && array_column($audit['dialogues'],'dialogue_id')===['412','411','410','409']
         && array_keys($fit[412])===['action','reason','ghost','offer_at']);
+    $offers=$reader->inventory(2,$family)['manager3_offers']['start_cursor'];
+    $pageCursor=$offers;$reviews=[];$passes=0;
+    do{
+        $page=$reader->inventory(2,$family,['cursor'=>$pageCursor,'limit'=>2]);
+        $pageCursor=$page['next_cursor'];
+        preparedReplyCheck('A separate offer review page respects the requested bound and live grant',
+            $page['coverage']['order']==='manager3_offers' && $page['returned']<=2
+            && $page['has_more']===($pageCursor!==null) && !$page['coverage']['transcripts_returned']
+            && !isset($page['manager3_offers']) && !isset($page['manager3_ideas']) && $page['external_fetches']===0);
+        foreach($page['dialogues']as$row){
+            $check=$row['offer_review'];$id=$row['dialogue_id'];
+            preparedReplyCheck('Offer review is a fixed text-free projection, distinct from private scoring',
+                !isset($reviews[$id]) && count($check)===6 && isset($check['before'],$check['after'],
+                    $check['prior_before'],$check['prior_after'],$check['evidence']) && $check['reason']==='compared'
+                && !isset($row['external_user_id']) && !isset($row['value_rub']) && !isset($row['text']));
+            $reviews[$id]=$check['after'];
+        }
+        if(++$passes>10)throw new RuntimeException('offer_cursor_loop');
+    }while($pageCursor!==null);
+    preparedReplyCheck('Offer review is in ID order, matches conditions on one variant and respects earlier fences',
+        $reviews===[409=>'mismatch',410=>'match',411=>'partial',412=>'match'] && $passes>=2
+        && $reader->inventory(2,$family,['cursor'=>$inventory['manager3_offers']['start_cursor']])['dialogues']===[]
+        && $rejected(fn()=>$history->inventory(2,$family,['cursor'=>$offers]))
+        && $rejected(fn()=>$future->inventory(2,$family,['cursor'=>$offers]))
+        && $rejected(fn()=>$reader->inventory(1,$family,['cursor'=>$offers])));
+    $pdo->mutate("UPDATE messages SET text='Понял, спасибо' WHERE id=40901");
+    $gap=$reader->inventory(2,$family,['cursor'=>$offers,'limit'=>1]);
+    preparedReplyCheck('An empty page without a selection still advances to the next eligible dialogue',
+        $gap['dialogues']===[] && $gap['has_more'] && $gap['next_cursor']!==null
+        && array_column($reader->inventory(2,$family,['cursor'=>$gap['next_cursor'],'limit'=>1])['dialogues'],'dialogue_id')===['410']);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote(str_replace(['Египет','230'],['Турция','800'],$soon))." WHERE id=40901");
+    $calls=0;
+    $moved=new DialogueReviewReadService($pdo,static fn()=>$now,static function()use(&$calls,$pdo,$key){
+        if(++$calls===2)$pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=409");
+        return $key();
+    });
+    $blocked=false;
+    try { $moved->inventory(2,$family,['cursor'=>$offers]); }
+    catch(DialogueReviewReadException $e){ $blocked=$e->reason==='source_changed'; }
+    $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=409");
+    preparedReplyCheck('A late reassignment blocks the entire private response',
+        $blocked && !$pdo->inTransaction() && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 409 AND 412");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);

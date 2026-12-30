@@ -242,4 +242,86 @@ $run([$limit,$linked(['offers'=>[$costly,$pageOption]]+$page),['customer','Пе�
 $run([$direct,['manager','Вариант',['verified'=>true,'offer'=>true,'options'=>Manager3OfferComparison::snapshotOptions($page)]]],'unverified');
 if (Manager3OfferComparison::snapshotOptions(['ordinal_safe'=>true]+$duplicate)!==[]
     || str_contains(json_encode($linked($page)), '678912')) throw new RuntimeException('unsafe page projection');
+// Two independently verified fields on a single option can explain
+// partial coverage. A thin comparison must never reweight the lead.
+$run([['customer','Из Казани 12 января'],$quote],'compared','partial');
+$run([['customer','Египет из Казани'],$quote],'compared','partial');
+$run([['customer','Из Казани'],$quote],'no_request');
+$run([['customer','Нас 2 взрослых'],$quote],'no_request');
+$run([['customer','Нас 2 взрослых без детей'],$quote],'no_request');
+$run([['customer','Из Казани 12 января',['verified'=>false]],$quote],'unverified');
+$run([['customer','Из Казани 12 января',['questionnaire_only'=>true]],$quote],'unverified');
+$run([['customer','Из Казани 12 января'],$quote,['customer','Передумали']],'changed');
+$sparse=['amount'=>100000,'departure'=>strtotime('2027-01-12 00:00:00 Europe/Moscow'),'nights'=>7,'destination'=>null];
+$published=static fn(array ...$options):array=>['manager','Подборка',['offer'=>true,'verified'=>true,'options'=>$options]];
+$city=['city_key'=>Manager3OfferGap::cityKey('Казань')];
+$destination=['destination'=>'Египет'];
+$routeOnly=['customer','В Египет из Казани'];
+$run([$routeOnly,$published($city+$sparse,$destination+$sparse)],'no_request');
+$run([$routeOnly,$published($city+$destination+$sparse)],'compared','partial');
+$run([$routeOnly,$published($city+$sparse,['departure'=>strtotime('2026-12-11 00:00:00 Europe/Moscow')]+$city+$destination+$sparse)],'no_options');
+$run([$routeOnly,$published($city+$sparse,$city+$destination+$sparse),['customer','Первый вариант']],'no_request');
+$run([$routeOnly,$published($city+$sparse,$city+$destination+$sparse),['customer','Второй вариант']],'compared','partial');
+$legacy=Manager3OfferComparison::evaluate([
+    ['id'=>1,'role'=>'customer','text'=>'Из Казани 12 января','at'=>$now-180],
+    ['id'=>2,'role'=>'manager','text'=>$body,'at'=>$now-100]],$now,true);
+if (($legacy['status'] ?? '')!=='no_request') throw new RuntimeException('legacy comparison changed');
+$answers=static function(array $params) use($qa): array {
+    $rows=[];
+    foreach ($params as $field=>$value) {
+        $rows[]=['ai',$qa[$field] ?? 'Сколько лет детям?'];
+        $rows[]=['customer',$value,['questionnaire_only'=>true]];
+    }
+    return $rows;
+};
+$base=['date'=>'12.01.27г','city'=>'Казань','adults'=>'2','children'=>'Нет'];
+$short=$answers($base);
+$run([...$short,$quote],'compared','partial');
+$run([...$short,$quote,['customer','Спасибо!',['questionnaire_only'=>true]],$cheaper],'compared','partial');
+$run([...$short,$quote,['customer','Спасибо!',['questionnaire_only'=>true]]],'compared','partial');
+$run([...$short,$quote,['customer','Спасибо, теперь нужны другие даты',['questionnaire_only'=>true]]],'unverified');
+$run([...$short,['customer','Спасибо',['questionnaire_only'=>true,'verified'=>false]],$quote],'unverified');
+$run([...$short,['customer','3*. 4*.',['questionnaire_only'=>true]],$quote],'compared','partial');
+$run([...$answers(['date'=>'Январь 2027']+$base),$quote],'compared','partial');
+$run([...$answers(['date'=>'Январь 2026']+$base),$quote],'unverified');
+$run([...$answers(['date'=>'12 - 21 января']+$base),$quote],'compared','partial');
+$run([...$answers(['date'=>'31-34 января']+$base),$quote],'unverified');
+$run([...$answers(['date'=>'12.01.27г','city'=>'Казань','country'=>'Египет','adults'=>'1и 1ребёнок 7','nights'=>'6_7']),$quote],'compared','mismatch',true);
+$run([...$answers(['date'=>'12.01.27г','city'=>'Казань','country'=>'Египет','adults'=>'1и 1ребёнок 21','nights'=>'6_7']),$quote],'unverified');
+$run([...$answers(['country'=>'Фукуок','nights'=>'6_7']+$base),$quote],'compared','mismatch',true);
+$run([...$answers(['city'=>'Н.Новгород','country'=>'Египет','nights'=>'6_7']+$base),$quote],'compared','mismatch',true);
+$run([...$answers(['date'=>'Египет с 12 по 21 января,1 взрослый и 1 ребёнок 6 лет','city'=>'Казань','nights'=>'7']),$quote],'compared','mismatch',true);
+$run([...$answers(['date'=>'12,13 января на 6-7 ночей к теплому морю 1 вз и 1 реб 6 лет','city'=>'Казань','country'=>'Египет']),$quote],'compared','mismatch',true);
+$run([['customer','Египет с 12 по 21 января,1 взрослый и 1 ребёнок 6 лет'],$quote],'compared','mismatch',true);
+$run([['customer','Нячанг с 12.01 на двоих'],$quote],'compared','mismatch',true);
+$run([['customer','Из Казани'],['customer','Вылет с 11,01 в любой день до 15.01'],$quote],'compared','partial');
+$run([['customer','Из Казани'],['customer','Вылет с 16,01 в любой день до 15.01'],$quote],'no_request');
+$period[1]=['customer','12-21 января'];
+$period[3]=['customer','Вылететь 12 января вернуться 21 января'];
+$period[5]=['customer','Не принципиально'];
+$run([...$period,$quote],'compared','match',true);
+$run([...$period,$cheaper],'compared','partial',true);
+$period[3]=['customer','Вылететь 12 января вернуться 22 января'];
+$run([...$period,$quote],'unverified');
+$compact="12.01, 7н, Palm Hotel 4*, AI - Все включено, 120 000 RUB\nПодробнее здесь: ".$url;
+$run([$ask,['manager',$compact]],'compared','partial');
+$run([$ask,['manager',$compact],['customer','Первый вариант']],'changed');
+$run([$ask,['manager',str_replace('12.01','31.02',$compact)]],'no_options');
+$run([$ask,['manager',"нет мест\n".$compact]],'no_options');
+$run([$ask,['manager',$compact."\n🔥 170 000 RUB"]],'no_options');
+$simple="🌴 Palm 4*\n📅 12.01 на 7+1 ночей\n🔥 170 000 RUB";
+$run([$ask,['manager',$simple]],'compared','partial');
+$run([$ask,['manager',str_replace('7+1','8',$simple)."\n".str_replace('12.01','13.01',$simple)]],'compared','mismatch');
+$run([$ask,['manager',$simple."\n📅 15.01 на 7 ночей"]],'no_options');
+$run([$ask,['manager',$simple." за человека"]],'no_options');
+$run([['customer','Казань 12 января'],['manager',$simple]],'no_request');
+$run([$ask,['manager',"🏩 Отель: Palm\n✈️ Вылет: 12.01\n🌛 Ночей: 7\n🛬 Обратно: 19.01\n🔥 Цена: 170 000 RUB за тур"]],'compared','partial');
+$period[2]=['ai','Вам нужно вылететь 12.01.2027 и вернуться 21.01.2027 или можно вылететь в любой день с 12.01.2027 по 21.01.2027?'];
+$period[3]=['customer','В любой день'];
+$run([...$period,$cheaper],'compared','match',true);
+$period[2][1]=str_replace('21.01','20.01',$period[2][1]);
+$run([...$period,$cheaper],'unverified');
+$run([...$answers(['date'=>'12,01,2027','city'=>'Казань','adults'=>'1и 1ребенок 14лет','nights'=>'от 6 до 8']),$quote],'compared','mismatch');
+$run([...$answers(['date'=>'Январь']+$base),['ai',$qa['date']],['customer','12.01.27'],$quote],'compared','partial');
+$run([...$answers(['date'=>'Январь']+$base),['ai',$qa['date']],['customer','12.02.27'],$quote],'unverified');
 echo "OK $n offer comparisons\n";
