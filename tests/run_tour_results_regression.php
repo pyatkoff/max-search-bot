@@ -41,6 +41,11 @@ ProjectConfig::resetForTests(['id'=>'test','search'=>['base_domain'=>'https://pu
 $model = TourResultsService::build(-123, 'Pavel');
 $canonical = 'https://public-search.test/poisk-turov/?from=1&country=4&dateFrom=2026-09-15&dateTo=2026-09-15&daysFrom=9&daysTill=11&count_people=3&child_count=2&child_age%5B%5D=5&child_age%5B%5D=8&stars=4&food=7&yclid=777';
 trCheck('claim url canonicalized with full collected search fields',$model['claim_url'],$canonical);
+$today=new DateTimeImmutable('2026-12-30');
+foreach ([0=>false,1=>true,181=>true,182=>false] as $days=>$inside) {
+    trCheck('resort handoff respects Search3 date boundary +'.$days,
+        TourSearchHandoffService::inResortWindow($today->modify("+$days days"),$today),$inside);
+}
 trCheck('site button label',$model['buttons'][0][0]['text'],'🔥 Посмотреть на сайте');
 trCheck('manager button label',$model['buttons'][1][0]['text'],'👩‍💼 Подобрать тур с менеджером');
 trCheck('manager callback',$model['buttons'][1][0]['callback_data'],'manager_after_tours');

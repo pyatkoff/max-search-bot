@@ -1571,6 +1571,11 @@ PHP
                         DestinationResolver::claimResort($chat,['UF_CODE'=>'previous']+$claim),
                         DestinationResolver::claimResort($chat,['UF_CHAT_ID'=>0]+$claim)],[true,'','']);
                     MaxSearchApi::$needs[$chat][73]=(new DateTimeImmutable('+220 days'))->format('d.m.Y');
+                    DialogueView::check($chat);
+                    $late=end($sent);
+                    $check("$platform $name summary offers manager or edit for a date outside the website window",
+                        [str_contains($late['text'],$name),str_contains($late['text'],'вне периода'),count($late['buttons'])],
+                        [true,true,2]);
                     MaxSearchApi::$previewChat=$chat;
                     $outside=TourResultsService::build($chat);
                     MaxSearchApi::$previewChat=null;

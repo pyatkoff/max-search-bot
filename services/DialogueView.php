@@ -291,11 +291,15 @@ class DialogueView
         $summaryData[MaxSearchApi::$statusDate] = null;
         $summary = MaxSearchApi::formatSavedData($summaryData);
         $summary = SearchDateSummary::replaceDateLine($summary, $selectedDate);
+        $outsideWindow = false;
         if (isset(MaxSearchApi::$statusContryChoose, $savedData[MaxSearchApi::$statusContryChoose])
             && is_callable([DestinationResolver::class, 'summaryResort'])) {
             $resort = DestinationResolver::summaryResort($chatId, (int)$savedData[MaxSearchApi::$statusContryChoose]);
             if ($resort !== '') {
-                $summary[] = "Курорт — $resort. Перед поиском на сайте проверьте его в фильтрах.";
+                $outsideWindow = !TourSearchHandoffService::inResortWindow($selectedDate);
+                $summary[] = $outsideWindow
+                    ? "Курорт — $resort. Дата вне периода поиска на сайте. Менеджер может проверить туры на эту дату."
+                    : "Курорт — $resort. На сайте проверьте его в фильтрах.";
             }
         }
         $choice = class_exists('PendingMonthStore', false) ? PendingMonthStore::currentChoice($chatId, $selectedDate) : null;
@@ -311,6 +315,7 @@ class DialogueView
             ButtonFactory::row(ButtonFactory::callback('👩‍💼 Подобрать с менеджером',CallbackGeneration::wrap('manager_request',$generation))),
             ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры',CallbackGeneration::wrap('edit_params',$generation)))
         );
+        if ($outsideWindow) array_shift($buttons);
         $text = "✅ <b>Готово! Проверьте параметры</b>\n\n" . implode("\n", $summary) . "\n\nЧто удобнее дальше?";
         $metadata = TripSummaryProjection::metadata($summary);
         if (isset(MaxSearchApi::$statusContryChoose,$savedData[MaxSearchApi::$statusContryChoose])
