@@ -529,7 +529,7 @@ final class Manager3IdeaFeed
         // Full-inventory checks and the offline evaluator cover every dialogue.
         // On interactive reads price all possible actions before pagination,
         // without rereading profiles of chats with nothing to show.
-        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons);
+        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons,$reminders);
         $candidates=$audit || $reasons!==null ? $rows : array_filter($rows,static fn(array $r)=>
             isset($sales[$r['id']]) ||
             !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']])

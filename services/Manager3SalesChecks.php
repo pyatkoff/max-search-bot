@@ -32,7 +32,7 @@ final class Manager3SalesChecks
     }
 
     /** Source records and exact clocks are discarded within the batch. */
-    public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons): array
+    public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders): array
     {
         $allowed=[];
         foreach ($rows as $row) {
@@ -42,7 +42,8 @@ final class Manager3SalesChecks
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
                 || in_array($row['lead_stage_key'],['booking','won','lost'],true)
-                || ($w['evidence']['at']??0)<=$now-30*self::DAY || $w['evidence']['at']>$now
+                || (!isset($reminders[$row['id']]['idea']['offer_at']) && ($w['evidence']['at']??0)<=$now-30*self::DAY)
+                || ($w['evidence']['at']??0)>$now
                 || in_array($w['evidence']['interest'],['decline','pause'],true)) continue;
             $allowed[$row['id']]=$row;
         }
@@ -87,7 +88,20 @@ final class Manager3SalesChecks
                     continue;
                 }
                 $resolution=json_decode($tail['resolution']??'',true,32)['current']??[];
-                $evidence=$work[$id]['evidence'];
+                // A delivered selection is already visible. If form navigation
+                // displaced the old human turn, refine only its existing review
+                // using the sender's own substitution, never a button as consent.
+                $offered=$reminders[$id]['idea']['offer_at']??null;
+                if ($offered && $tail['sender_type']==='manager' && $tail['direction']==='outbound'
+                    && (string)$tail['sender_id']===(string)$row['manager_id'] && trim((string)$tail['external_message_id'])
+                    && ($delivery=self::clean($tail,$now)) && gmdate('Y-m-d\TH:i:s\Z',$delivery[0])===$offered
+                    && $now-$delivery[0]>=1800 && $now-$delivery[0]<=14*self::DAY
+                    && empty($delivery[1]['attachments']) && ($delivery[1]['type']??'message')==='message'
+                    && !self::stopped($delivery[2]) && Manager3OfferComparison::declaredChange($tail['body'])) {
+                    $out[$id]=['kind'=>'changes','at'=>$delivery[0],'priority'=>0];
+                }
+                $evidence=$work[$id]['evidence']??null;
+                if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
                 $manual=is_int($resolution['through_message_id']??null) && $resolution['through_message_id']>=$evidence['id'];
                 $reason=$manual?'manual':null;
                 $signal=self::review($row,$list,$evidence,$manual,$now,$reason);
@@ -215,8 +229,23 @@ final class Manager3SalesChecks
         if ($age>=1800 && Manager3OfferComparison::declaredChange($last['body'])) {
             return ['kind'=>'changes','at'=>$at,'priority'=>0];
         }
-        if ($pos!==1 || $age<self::DAY || !Manager3OfferComparison::candidate($last['body'])) return null;
+        if ($pos!==1 || $age<self::DAY) return null;
         $departure=self::future($text,$at,$now);
+        // Asking for cheaper alternatives with new, imminent dates can
+        // outlive a generic answer about the price floor. Require the exact
+        // preceding selection. No quoted amount or consent is carried over.
+        if ($departure!==null && $departure<=7 && $age<7*self::DAY
+            && preg_match('~\b(?:дешевле|подешевле)\b~iu',$text)
+            && !preg_match('~[«»"“”>]|https?:|\b(?:не|нет|если|может|возможно|позже|подума\pL*)\b~iu',$text)
+            && preg_match('~^(?:это )?нижняя граница (?:бюджета|цены)(?: для выбранного направления)?[.!]?$~iuD',$reply[2])
+            && ($prior=$list[2]??null) && $prior['sender_type']==='manager' && $prior['direction']==='outbound'
+            && (string)$prior['sender_id']===(string)$row['manager_id'] && trim((string)$prior['external_message_id'])
+            && ($proposal=self::clean($prior,$now)) && $proposal[0]<=$at && $at-$proposal[0]<=self::DAY
+            && ($proposal[1]['type']??'message')==='message' && empty($proposal[1]['attachments'])
+            && !self::stopped($proposal[2]) && Manager3OfferComparison::candidate((string)$prior['body'])) {
+            return ['kind'=>'changes','at'=>$at,'priority'=>0];
+        }
+        if (!Manager3OfferComparison::candidate($last['body'])) return null;
         $budget=self::budget($text);
         if ($budget===null && preg_match('~\b(?:ещ[её]|друг\pL*|вместо|лучше|поменя\pL*)\b~iu',$text)) {
             foreach (array_slice($list,2) as $m) {
@@ -236,6 +265,8 @@ final class Manager3SalesChecks
                 if (!$o['amount']) { $prices=[];break; }
                 $prices[]=$o['amount'];
             }
+            if (!$prices && $departure!==null && self::budgetReview($last['body'],$reply[0],$now,$budget,$departure))
+                return ['kind'=>'opportunity','at'=>$at,'priority'=>-1];
             if ($prices && min($prices)>$budget*1.05) return ['kind'=>'changes','at'=>$at,'priority'=>0];
             if ($prices && $departure!==null && $departure<=21 && min($prices)<=$budget*1.05)
                 return ['kind'=>'opportunity','at'=>$at,'priority'=>-1];
@@ -246,6 +277,41 @@ final class Manager3SalesChecks
             && preg_match('~\b(?:стоимость|стоит|стоить|цен[ау]|вылет|подберите)\b~iu',$text))
             return ['kind'=>'opportunity','at'=>$at,'priority'=>-2];
         return null;
+    }
+
+    /** The preliminary budget paragraph contains "если" and "от", both
+     * ambiguous in prices. Admit only complete hotel/date/total blocks after
+     * that exact introduction. Never relax the shared package parser. */
+    private static function budgetReview(string $body,int $sent,int $now,int $budget,int $departure): bool
+    {
+        $text=preg_replace('~\h+~u',' ',trim($body))??'';
+        $start='~\A(?:Направляю варианты с минимальной стоимостью на данный момент\. '
+            .'Это нижняя граница бюджета для выбранного направления\. )?'
+            .'Если рассматриваете только этот бюджет, можем отталкиваться от этих вариантов: *\R\s*(?=🌴)~iu';
+        $blocks=preg_replace($start,'',$text,1,$removed);
+        if (!$removed || !$blocks || $departure>21) return false;
+        if (ManagerSentSelectionPage::eligible($body)) {
+            $blocks=preg_replace('~\s+Подробнее здесь: https?://(?:www\.)?qui-quo\.ru/[a-z0-9]{4}-[a-z0-9]{4}\z~iu','',$blocks);
+        }
+        $lines=preg_split('~\s*\R\s*~u',$blocks,-1,PREG_SPLIT_NO_EMPTY);
+        if (!$lines || count($lines)%3!==0 || count($lines)>90) return false;
+        foreach ($lines as $i=>$line) {
+            $pattern=match($i%3) {
+                0=>'~^🌴 [\pL\pM\d .&’\'()/-]{2,96} [1-5][*★⭐]$~uD',
+                1=>'~^📅 \d\d\.\d\d на [1-9]\d?(?:\+[1-3])? ноч(?:ь|и|ей)$~uD',
+                2=>'~^🔥 [1-9][\d ]{4,9} (?:RUB|₽)$~uD',
+            };
+            if (!preg_match($pattern,$line)) return false;
+        }
+        $offers=ManagerSelectionPackagePrice::parse($blocks);
+        if (count($offers)*3!==count($lines)) return false;
+        $close=false;
+        foreach ($offers as $o) {
+            if (!$o['amount'] || !$o['date_from'] || !$o['nights']) return false;
+            $days=self::future('с '.$o['date_from'],$sent,$now);
+            if ($days!==null && $days<=21 && abs($days-$departure)<=3 && $o['amount']<=$budget*1.05) $close=true;
+        }
+        return $close;
     }
 
     private static function future(string $text,int $at,int $now): ?int
