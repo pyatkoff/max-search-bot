@@ -509,6 +509,40 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 633 AND 636");
 
 
+    // A confirmed offer, a short clarification and a buying question may
+    // outlive the 48-hour checkout window. Never reuse the previous amount.
+    $later=$now-3*$day;
+    $buy='Как мне забронировать?';
+    $terms='Отправлю договор и ссылку на оплату.';
+    $deposit='25 % для бронирования, остаток до поездки.';
+    foreach ([637,638,639,640,641,642] as $cid) {
+        $direct=$cid<=638;
+        $seed($cid,'offer_sent',3,$direct?'Вариант понравился. А как оплата, сколько нужно на бронь?':$buy,null,
+            $direct?($cid===638?'Скидка 25 % для путешествия.':$deposit):$terms);
+        $at=$later-1200;
+        $receipt=$cid===640?'':'verified';
+        $pdo->mutate("INSERT INTO messages VALUES(".($cid*100-3).",$cid,'outbound','manager',".$pdo->quote($selection).",
+            '".$utc($at)."','telegram',".$pdo->quote($stamp($at)).",'1','$receipt')");
+        if (!$direct) {
+            $question=$cid===641?'Нам не подходит.':'Это рядом с морем?';
+            $sender=$cid===642?2:1;
+            $pdo->mutate("INSERT INTO messages VALUES
+                (".($cid*100-2).",$cid,'inbound','customer','$question','".$utc($at+60)."','telegram',".$pdo->quote($stamp($at+60)).",'guest$cid','detail'),
+                (".($cid*100-1).",$cid,'outbound','manager','До пляжа 100 метров.','".$utc($at+120)."','telegram',".$pdo->quote($stamp($at+120)).",'$sender','answer')");
+        }
+    }
+    $laterCards=$testCards($now);
+    $teamCards=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
+    foreach ([637,639] as $cid) {
+        preparedReplyCheck('A verified deposit or a booking question after a short clarification remains reviewable '.$cid,
+            ($laterCards[$cid]['idea']['sales_check']??null)==='terms' && $laterCards[$cid]['idea_next']==='review'
+            && $laterCards[$cid]['idea_lane']==='sale' && $laterCards[$cid]['turn']===null
+            && $laterCards[$cid]['sort']===$teamCards[$cid]['sort']);
+    }
+    preparedReplyCheck('Do not cross a missing receipt, a refusal, a different manager or an unrelated percentage',
+        !array_intersect([638,640,641,642],array_keys(array_filter($laterCards,static fn($r)=>isset($r['idea']['sales_check'])))));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 637 AND 642");
+
     // A failed first response is a supervisor check only. A manual disposition
     // stays resolved, and a fresh question keeps its existing priority.
     $failure=static fn(int $at,string $category='unknown')=>$pdo->quote($stamp($at,[
