@@ -328,6 +328,119 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $offers===[401=>['action'=>'check_offer','reason'=>'review','ghost'=>false,
             'offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$now-$day)]] && $offers===$supervisor);
 
+    // Synthetic calendar, recent changes and independent manager scope.
+    $seed(601,'offer_sent',1,'Завтра хочу забронировать тур',null,$selection);
+    $seed(602,'offer_sent',1,'Если всё устроит, завтра хочу забронировать тур',null,$selection);
+    $seed(603,'offer_sent',1,'Завтра хочу забронировать тур',null,$selection);
+    $booking(603,'Вылет 30.12.2026');
+    $seed(604,'offer_sent',1,'Завтра хочу забронировать тур',null,'Бронь подтверждена');
+    $seed(605,'offer_sent',2,'Когда можно вылететь?',null,$selection);
+    $seed(606,'working',10,'Подберите поездку',null,$selection);
+    $seed(607,'offer_sent',3,'Тур на двоих с 23 декабря. Сколько будет стоить?',null,$selection);
+    $seed(608,'offer_sent',3,'Подберите с 10 января. Бюджет 200 тыс. на двоих',null,"🌴 Sunset Bay 4*\n📅 10.01 на 10 ночей\n🔥 201 000 RUB");
+    $seed(609,'offer_sent',1,'Завтра хочу забронировать тур',null,$selection);
+    $seed(610,'offer_sent',1,'Завтра хочу забронировать тур',null,$selection);
+    $seed(611,'offer_sent',1,'Завтра хочу забронировать тур',null,$selection);
+    $seed(612,'working',2,'Нас двое',null,$selection);
+    $seed(613,'working',2,'Нас двое',null,$selection);
+    $seed(614,'working',2,'Нас двое',null,$selection);
+    foreach ([605=>'Завтра хочу забронировать тур',606=>'Теперь нам нужен выезд после 25.01',
+        612=>'Новый бюджет до 145 тысяч рублей',613=>'Теперь нужен только прямой перелёт',614=>'Спасибо, мы подумаем'] as $cid=>$text) {
+        $at=$now-($cid===606?8:1)*$day;
+        $event=$pdo->quote($stamp($at+20,['current'=>['through_request_event_id'=>0,'through_message_id'=>$cid*100+2]]));
+        $pdo->mutate("INSERT INTO messages VALUES(".($cid*100+2).",$cid,'inbound','customer',".$pdo->quote($text).",
+            '".$utc($at)."','telegram',".$pdo->quote($stamp($at)).",'guest$cid','new$cid');
+            INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+                VALUES(".(4000+$cid).",$cid,'manager_reply_queue','manager',1,$event)");
+    }
+    $pdo->mutate("UPDATE conversations SET lead_stage_key='won' WHERE id=609;
+        UPDATE messages SET external_message_id='' WHERE id=61001;
+        INSERT INTO lead_tasks VALUES(611,611,1,'open','".$utc($now+100)."')");
+    $testCards=static fn(int $at)=>array_column(Manager3IdeaFeed::page($pdo,1,'manager',$utc($at)),null,'id');
+    $today=$testCards($now);
+    preparedReplyCheck('Decision survives a verified quote or a cleared question as a private review until Moscow midnight',
+        ($today[601]['idea']['sales_check']??null)==='decision' && ($today[605]['idea']['sales_check']??null)==='decision'
+        && $today[605]['turn']===null && $today[605]['idea_next']==='review' && !$today[605]['idea']['ghost']
+        && !isset($today[605]['deferral']) && !isset($testCards(strtotime('2026-12-20 21:00:00 UTC'))[605]));
+    preparedReplyCheck('No new decision check after conditional language, sale, delivery failure or task',
+        !array_intersect([602,603,604,609,610,611],array_keys(array_filter($today,static fn($r)=>isset($r['idea']['sales_check']))))
+        && $today[611]['idea_next']==='task');
+    preparedReplyCheck('New dates, budget and essential flight requirements after an offer survive manual disposition without reopening a reply',
+        ($today[606]['idea']['sales_check']??null)==='changes' && ($today[612]['idea']['sales_check']??null)==='changes'
+        && ($today[613]['idea']['sales_check']??null)==='changes' && !isset($today[614]));
+    preparedReplyCheck('Review upcoming date and a concrete budget with priced options without representing them as bookings',
+        ($today[607]['idea']['sales_check']??null)==='opportunity' && ($today[608]['idea']['sales_check']??null)==='opportunity'
+        && $today[601]['sort'][0]<$today[607]['sort'][0] && $today[607]['sort'][0]<=$today[608]['sort'][0]);
+    $why=Manager3IdeaFeed::explain($pdo,1,[601,603,609,614,901],$now);
+    preparedReplyCheck('Private reasons follow the card, CRM and unavailable scope without leaking a foreign ID',
+        $why[601]==='active' && $why[603]==='booking_record' && $why[609]==='closed_stage' && !isset($why[901]));
+    // The booking day belongs to the customer's original turn. A later
+    // adjoining photo and the delivered price must not move that boundary.
+    $seed(615,'working',1,'Подскажите, что есть?',null,$selection);
+    $answerAt=$now-600;
+    $inputAt=$now-25*3600;
+    $photoMeta=$pdo->quote($stamp($inputAt+30,['attachments'=>[['type'=>'photo']]]));
+    $answerMeta=$pdo->quote($stamp($answerAt,[ManagerReplyQueueService::SEND_BOUNDARY=>
+        ['version'=>1,'customer_message_id'=>61502,'request_event_id'=>0]]));
+    $pdo->mutate("UPDATE messages SET text='Нравится этот отель. В воскресенье забронирую. Нужен прямой рейс.',
+        metadata_json=".$pdo->quote($stamp($inputAt))." WHERE id=61500;
+        DELETE FROM messages WHERE id=61501;
+        INSERT INTO messages VALUES
+            (61502,615,'inbound','customer','📎 Фото','".$utc($inputAt+30)."','telegram',$photoMeta,'guest615','pic'),
+            (61503,615,'outbound','manager','Прямой рейс, стоимость 160 000 RUB','".$utc($answerAt)."','telegram',$answerMeta,'1','price')");
+    $seed(616,'working',18,'С 14 января по 20 января');
+    $handoff=$now-18*$day;
+    $done=$pdo->quote($stamp($handoff+15,['current'=>['through_request_event_id'=>4616,'through_message_id'=>61606]]));
+    $pdo->mutate("DELETE FROM messages WHERE id=61601;
+        INSERT INTO messages VALUES
+            (61602,616,'inbound','customer','Казань','".$utc($handoff-90)."','telegram',".$pdo->quote($stamp($handoff-90)).",'guest616','city'),
+            (61603,616,'inbound','customer','2','".$utc($handoff-60)."','telegram',".$pdo->quote($stamp($handoff-60)).",'guest616','party'),
+            (61604,616,'inbound','customer','Нет','".$utc($handoff-30)."','telegram',".$pdo->quote($stamp($handoff-30)).",'guest616','children'),
+            (61605,616,'outbound','ai','Заявка передана','".$utc($handoff)."','telegram',".$pdo->quote($stamp($handoff)).",'','bot');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+            VALUES(4616,616,'waiting_manager','customer',NULL,'{}'),(4617,616,'manager_reply_queue','manager',1,$done)");
+    $seed(617,'working',1,'С 14 февраля на 8 ночей',null,'Варианты https://qui-quo.ru/AA11-BB22. '
+        .'По датам вылета: к сожалению, 14 февраля вылетов нет. Ближайший доступный вариант — 13 февраля, '
+        .'но туров на 8 ночей также нет, доступны варианты на 9 ночей.');
+    $seed(618,'working',10,'Ещё есть хорошие отели с пляжем?',null,
+        "Если готовы рассмотреть увеличение бюджета, могу предложить следующие отели:\n🌴 Blue Resort 4 — 162 300 ₽\n📅 Вылет 14.01, 7 ночей.");
+    $pdo->mutate("INSERT INTO messages VALUES(61799,618,'inbound','customer','Бюджет 110-140','".$utc($now-10*$day-500)."',
+        'telegram',".$pdo->quote($stamp($now-10*$day-500)).",'guest618','budget')");
+    foreach ([619=>'Как происходит оплата при раннем бронировании?',620=>'Бронирую первый раз. Как всё происходит?',
+        621=>'Всё оплатили. Как получить договор?',622=>'Как происходит оплата?',623=>'Как происходит оплата?'] as $cid=>$question) {
+        $age=$cid===623?16:3;
+        $seed($cid,'offer_sent',$age,$question,null,'Для оформления договора нужна предоплата 25%.');
+        if ($cid===622) continue;
+        $offered=$now-$age*$day-600;
+        $pdo->mutate("INSERT INTO messages VALUES(".($cid*100-1).",$cid,'outbound','manager',".$pdo->quote($selection).",
+            '".$utc($offered)."','telegram',".$pdo->quote($stamp($offered)).",'1','proposal$cid')");
+    }
+    $latest=$now-3*$day+60;
+    $ack=$pdo->quote($stamp($latest+15,['current'=>['through_request_event_id'=>0,'through_message_id'=>61902]]));
+    $pdo->mutate("INSERT INTO messages VALUES(61902,619,'inbound','customer','👌','".$utc($latest)."','telegram',
+        ".$pdo->quote($stamp($latest)).",'guest619','ack');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+        VALUES(4619,619,'manager_reply_queue','manager',1,$ack)");
+    $again=$testCards($now);
+    preparedReplyCheck('Explicit proposed budget increase on unpriced options is a review, not a quoted amount',
+        ($again[618]['idea']['sales_check']??null)==='changes');
+    preparedReplyCheck('Customer payment questions tied to a selection remain a non-urgent check after terms, including a simple acknowledgement',
+        ($again[619]['idea']['sales_check']??null)==='terms' && ($again[620]['idea']['sales_check']??null)==='terms'
+        && $again[619]['idea_next']==='review' && $again[619]['sort'][0]>$again[615]['sort'][0]
+        && !array_intersect([621,622,623],array_keys(array_filter($again,static fn($r)=>($r['idea']['sales_check']??null)==='terms'))));
+    preparedReplyCheck('A booking decision survives the attached photo and confirmed price until the named day ends',
+        ($again[615]['idea']['sales_check']??null)==='decision' && !isset($testCards($now+12*3600)[615]['idea']['sales_check']));
+    preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
+        ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
+    preparedReplyCheck('A stated substitution needs review even without an archived price',
+        ($again[617]['idea']['sales_check']??null)==='changes');
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($inputAt+30,['attachments'=>'invalid']))." WHERE id=61502;
+        INSERT INTO messages VALUES(61606,616,'outbound','manager','На связи','".$utc($now)."','telegram',".$pdo->quote($stamp($now)).",'1','done')");
+    $after=$testCards($now);
+    preparedReplyCheck('Corrupt attachment metadata and a new first send remove old checks without breaking adjacent rows',
+        !isset($after[615]['idea']['sales_check']) && !isset($after[616]['idea']['sales_check']) && isset($after[617]));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 601 AND 623");
+
     // A failed first response is a supervisor check only. A manual disposition
     // stays resolved, and a fresh question keeps its existing priority.
     $failure=static fn(int $at,string $category='unknown')=>$pdo->quote($stamp($at,[
@@ -586,7 +699,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $last=$mine($first['next_cursor'],2);
     preparedReplyCheck('Live personal review preserves manager ranks across read-only slices',
         $first['coverage']['order']==='manager3_view' && $first['coverage']['positions']===[1,2]
-        && $first['coverage']['sections']===['active','active']
+        && $first['coverage']['sections']===['active','active'] && $first['coverage']['sales_checks']===['','']
         && $last['coverage']['positions']===[3] && !$last['has_more']
         && [...$first['dialogues'],...$last['dialogues']]===$ideas['dialogues']);
     $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=405");
@@ -597,6 +710,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $filtered['dialogues']===[$byId[401],$byId[406]] && $filtered['coverage']['positions']===[1,2]
         && $outside['coverage']['order']==='manager3_scope' && !$others['has_more']
         && array_column([...$outside['dialogues'],...$others['dialogues']],'dialogue_id')===['408','407','406','404','403','402','401','400']);
+    preparedReplyCheck('Only the manager scope includes actual ranks and exclusion reasons',
+        !isset($filtered['dialogues'][0]['idea_reason']) && count(array_column($outside['dialogues'],'idea_reason'))===4
+        && array_column($outside['dialogues'],'idea_reason','dialogue_id')[406]==='active');
     $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=405");
     // Historical imports carry calendar dates without a provider timestamp or UTC offset.
     foreach ([440=>[118,'Спасибо за подборку','{}'],441=>[99,'','{"attachments":[{"type":"audio"}]}'],

@@ -6,6 +6,7 @@ require_once __DIR__.'/Manager3IdeaObligations.php';
 require_once __DIR__.'/Manager3IdeaSignals.php';
 require_once __DIR__.'/Manager3IdeaReminders.php';
 require_once __DIR__.'/Manager3IdeaOrder.php';
+require_once __DIR__.'/Manager3SalesChecks.php';
 require_once __DIR__.'/Manager3ForecastCalibration.php';
 
 /** A concurrent edit is transient. It must not revoke the current chat's session. */
@@ -14,6 +15,9 @@ final class Manager3IdeaChanged extends RuntimeException {}
 /** Read-time projection only. Neither generating nor accepting a draft resolves a turn. */
 final class Manager3IdeaFeed
 {
+    public const EXPLANATIONS = ['active','backlog','deferred','restricted','settled','declined','waiting_customer',
+        'no_action','unassigned','stale_promise','manual','no_message','no_contact','closed_stage','recent_offer','quiet','unavailable',
+        'booking_record','no_clock','no_receipt','pending_send'];
     private const BATCH = 200;
     private const SOON = 15 * 60;
     private const WAIT_RISK = 5 * 60;
@@ -243,6 +247,10 @@ final class Manager3IdeaFeed
             && in_array($row['lead_outcome'] ?? null,[null,'open'],true)
             && !in_array($row['lead_stage_key'] ?? null,['won','lost','booking'],true);
         if ($band===5 && ($bookingQuestion || $recalculate || $firstSelection) && $valueRub>0) $priority=-1;
+        // A button-only handoff is still real work with a protected wait.
+        // A baseline score for a click alone cannot outrank concrete requests.
+        if ($band===5 && !$assigned && !$confirmedRequest && !$urgent && !$booking
+            && $interest===null && !$evidence && !$turn) $priority=1;
         $key = [$band, $priority,
             $commercial ? -($sortValue ?? 0) : 0,
             $useTask ? ($at ?? PHP_INT_MAX) : ($since ?? PHP_INT_MAX), $first ? 0 : 1,
@@ -444,9 +452,11 @@ final class Manager3IdeaFeed
                             OR (a.state='confirmed' AND a.updated_at IS NULL)))");
             $query->execute(array_keys($page));
             $result=$query->fetchAll(PDO::FETCH_ASSOC);
-        } catch (PDOException) {
-            // An unavailable attempt ledger cannot authorize even a delivery flag.
-            return [];
+        } catch (PDOException $error) {
+            // A legacy database without this ledger cannot authorize even a delivery flag.
+            if (($error->getCode()==='42S02' && str_contains($error->getMessage(),'manager_send_attempts'))
+                || str_contains($error->getMessage(),'no such table: manager_send_attempts')) return [];
+            throw $error;
         }
         $checks=[];
         foreach ($result as $r) {
@@ -492,7 +502,22 @@ final class Manager3IdeaFeed
         return true;
     }
 
-    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration, ?Closure $audit=null,bool $pair=false): array
+    /** The caller admits the administrator separately. Never manufacture a reason for a hidden row. */
+    public static function explain(PDO $pdo,int $actor,array $ids,int $now): array
+    {
+        if (!$ids) return [];
+        if ($pdo!==ConversationDb::connection() || $pdo->inTransaction() || $now<1 || count($ids)>self::BATCH
+            || ProjectConfig::projectId()!=='anytour' || Manager3ReadAccess::role($actor)!=='manager') throw new Manager3IdeaChanged();
+        $rows=self::candidates($pdo,$actor,'manager',0,$ids);
+        $visible=ManagerConversationAccessPolicy::visibleRows($actor,$rows);
+        $reasons=[];
+        self::ranked($pdo,$actor,'manager',$visible,$now,Manager3ForecastCalibration::current($pdo,$now),reasons:$reasons);
+        if (Manager3ReadAccess::role($actor)!=='manager') throw new Manager3IdeaChanged();
+        return $reasons;
+    }
+
+    private static function ranked(PDO $pdo, int $actor, string $role, array $rows, int $now, array $calibration,
+        ?Closure $audit=null,bool $pair=false,?array &$reasons=null): array
     {
         if (!$rows) return [];
         $work = Manager3IdeaObligations::read($pdo, $actor, $role, $rows, $now);
@@ -504,7 +529,9 @@ final class Manager3IdeaFeed
         // Full-inventory checks and the offline evaluator cover every dialogue.
         // On interactive reads price all possible actions before pagination,
         // without rereading profiles of chats with nothing to show.
-        $candidates=$audit ? $rows : array_filter($rows,static fn(array $r)=>
+        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons);
+        $candidates=$audit || $reasons!==null ? $rows : array_filter($rows,static fn(array $r)=>
+            isset($sales[$r['id']]) ||
             !empty($work[$r['id']]['needed']) || isset($work[$r['id']]['task_id']) || isset($reminders[$r['id']])
             || !empty($estimates[$r['id']]['potential']));
         $packages=$estimates;
@@ -542,11 +569,17 @@ final class Manager3IdeaFeed
                 && ($inputs[$id]['sol']['reason_code'] ?? '')!=='support') {
                 $entry=Manager3IdeaReminders::potential($row,$work[$id],$forecast,$estimates[$id] ?? null,isset($settled[$id]),$now);
             }
+            $checkSale=isset($sales[$id],$forecast) && !isset($settled[$id])
+                && empty($inputs[$id]['support']) && ($inputs[$id]['sol']['reason_code'] ?? '')!=='support'
+                && ($inputs[$id]['next_action'] ?? '')!=='no_contact' ? $sales[$id] : null;
+            if ($checkSale && ($entry===null || isset($entry['idea']['offer_at']) || $checkSale['kind']==='decision')) {
+                $entry=Manager3SalesChecks::card($checkSale,$id,$value);
+            }
             if ($entry !== null) {
                 if (!empty($entry['idea']['backlog']) && $work[$id]['needed'] && !$work[$id]['restricted']) {
                     $entry['idea']['unanswered']=true;
                 }
-                if (isset($entry['idea']['sales_check'])) {
+                if (isset($entry['idea']['sales_check']) && !isset($entry['sales_review'])) {
                     $check=$entry['idea']['sales_check'];
                     if (isset($settled[$id]) || ($forecast['sales_check'] ?? null)!==$check) continue;
                     // Same-length keys as a live question. Keep open booking
@@ -572,6 +605,16 @@ final class Manager3IdeaFeed
         }
         require_once __DIR__.'/Manager3InboxSnapshot.php';
         $entries = Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
+        if ($reasons!==null) {
+            foreach ($rows as $item) {
+                $id=(int)$item['id'];
+                $reasons[$id]=Manager3SalesChecks::reason($item,$work[$id],$inputs[$id]??[],isset($settled[$id]),$now,$reasons[$id]??null);
+            }
+            foreach ($entries as $entry) {
+                $reasons[$entry['id']]=!empty($entry['deferral']['defer_until'])?'deferred':
+                    (!empty($entry['idea']['backlog'])?'backlog':'active');
+            }
+        }
         if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps);
         return $entries;
     }

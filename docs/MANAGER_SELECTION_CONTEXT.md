@@ -76,7 +76,9 @@ runs only after recording an AnyTour manager send over MAX or Telegram. It
 registers one best-effort attempt on web request shutdown. The dedicated CLI
 worker needs PHP exec, /usr/bin/php, /usr/bin/timeout, proc_open for pinned DNS,
 cURL and the applied `manager_sent_selection_snapshots` migration. It never
-reads an older backlog. A missing migration, busy slot, access change, test
+reads an older backlog. The detached worker can wait up to one second for
+one of four deterministic MySQL slots before checking source eligibility
+and freshness. A missing migration, still-busy slot, access change, test
 conversation or delivery older than 60 seconds causes a miss. An unsuccessful
 observation cannot block, resend or modify the original message.
 
@@ -87,7 +89,17 @@ complete pages of up to 12 unambiguous options are eligible. The first
 observation is permanently bound to the exact original message, author, receipt,
 conversation and recording time. The stored projection contains selected
 typed fields without URLs, raw HTML or conversation text. Deleting the message
-also deletes its projection.
+also deletes its projection. Length limits on descriptive fields excluded
+from the observation (operator, flights and location) do not discard an
+otherwise complete page. An abbreviated start date requires an explicit
+year in the range. A missing date stays unknown.
+
+For Manager3, explicit alternative dates in a verified manager delivery can
+document a calendar conflict when the customer independently requested
+the unavailable date. On a snapshot missing a date, an origin, duration
+and party confirmed on the same variant can support a partial comparison.
+Neither observation is evidence of a current package price or agreement
+to the proposed change.
 
 Authorized read-only consumers call `ManagerSentSelectionSnapshot::forMessage`
 with the original stored text, message clock and forecast cutoff. Missing or

@@ -131,6 +131,9 @@ final class Manager3IdeaObligations
                 'promise'=>in_array($row['kind'], ['send_selection','send_calculation'], true),
                 'task_id'=>$row['task_id'] === null ? null : (int)$row['task_id'],
             ];
+            if (!$reply && $row['input_id'] && ConversationRecordClock::read($row['input_meta'])===null) {
+                $out[(int)$row['id']]['unknown_clock']=true;
+            }
             if ($actor!==null && $role==='admin' && $row['suspended'] && !$declined) {
                 $out[(int)$row['id']]['suspended']=true;
             }

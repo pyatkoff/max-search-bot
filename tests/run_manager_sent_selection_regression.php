@@ -13,9 +13,16 @@ function sentSelectionCheck(bool $ok, string $test): void
 
 foreach (['HOST','NAME','USER','PASS'] as $name) define('CONVERSATION_DB_'.$name, 'fixture');
 (new ReflectionProperty(ProjectConfig::class,'config'))->setValue(null, ['id'=>'anytour','brand'=>['name'=>'AnyTour']]);
-$pdo = new PDO('sqlite::memory:', null, null, [
+$pdo = new class('sqlite::memory:', null, null, [
     PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC
-]);
+]) extends PDO {
+    public bool $mysqlSlot=false;
+    public function getAttribute(int $attribute): mixed
+    {
+        if ($attribute===PDO::ATTR_DRIVER_NAME && $this->mysqlSlot) return 'mysql';
+        return parent::getAttribute($attribute);
+    }
+};
 (new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null, $pdo);
 $pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
 $pdo->exec("PRAGMA foreign_keys=ON;
@@ -78,6 +85,27 @@ sentSelectionCheck(($first['offers'][0]['hotel'] ?? '') === 'Synthetic Hotel'
     && $first['observed_at_unix'] >= $row['created_at_unix'], 'private normalized observation bound to recording');
 sentSelectionCheck(!$observe($id,$binding) && $calls === 1 && $read($pdo,$row,time())===$first,
     'duplicate attempt cannot re-read or replace a snapshot');
+// Simulate the advisory lock only. The existing snapshot must still be
+// rechecked under that lock before any network call, including after a wait.
+$pdo->sqliteCreateFunction('DATABASE',static fn():string=>'fixture');
+$pdo->mysqlSlot=true;
+$slot='sent_selection:'.substr(hash('sha256','fixture'),0,24).':'.($id%4);
+foreach ([1,0] as $available) {
+    $actions=[];
+    $pdo->sqliteCreateFunction('GET_LOCK',static function(string $name,int $seconds) use (&$actions,$available):int {
+        $actions[]=['wait',$name,$seconds];
+        return $available;
+    },2);
+    $pdo->sqliteCreateFunction('RELEASE_LOCK',static function(string $name) use (&$actions):int {
+        $actions[]=['release',$name];
+        return 1;
+    },1);
+    $expected=[['wait',$slot,1]];
+    if ($available) $expected[]=['release',$slot];
+    sentSelectionCheck(!$observe($id,$binding) && $calls===1 && $actions===$expected,
+        'bounded slot wait cannot read twice or release a busy slot');
+}
+$pdo->mysqlSlot=false;
 $at = $row['created_at_unix'];
 $cut = $first['observed_at_unix'];
 $readOne = static fn()=>ManagerSentSelectionSnapshot::forMessage($pdo,17,$id,$text,$at,$cut);

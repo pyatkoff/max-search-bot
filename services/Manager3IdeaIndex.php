@@ -8,7 +8,7 @@ require_once __DIR__.'/Manager3IdeaValue.php';
 final class Manager3IdeaIndex
 {
     // Revisit even dormant rows when the scoring rules change.
-    private const VERSION=4;
+    private const VERSION=5;
     private const BATCH=200;
     private const QUIET=255;
 
@@ -47,6 +47,7 @@ final class Manager3IdeaIndex
                         WHERE e.conversation_id=c.id ORDER BY e.id DESC LIMIT 1),0)
                     OR EXISTS (SELECT 1 FROM lead_tasks t WHERE t.conversation_id=c.id AND t.status='open')
                     OR EXISTS (SELECT 1 FROM conversation_events f WHERE f.conversation_id=c.id AND f.event_type='manager_message_failed')
+                    OR (c.status='manager' AND s.sender_type<>'manager' AND $stamp>($now-30*86400))
                     OR (s.sender_type='manager' AND s.direction='outbound'
                         AND $stamp>CASE WHEN c.manager_id=$actor THEN 0 ELSE $since END)
                     THEN 1 ELSE $needed END AS check_live

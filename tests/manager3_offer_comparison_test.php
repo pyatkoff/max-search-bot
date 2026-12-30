@@ -350,4 +350,73 @@ $window=[['ai',$qa['date']],['customer','12.01.2027-21.01.2027'],$askAgain,['cus
 $run([...$window,['customer','Можно вылететь в любой день с 12.01.2027 по 21.01.2027'],$quote],'compared','match',true);
 $run([...$window,['customer','Можно вылететь в любой день с 12.01.2027 по 22.01.2027'],$quote],'unverified');
 $run([...$window,['customer','Даты поездки'],$quote],'unverified');
+// A manager's explicit calendar substitution is evidence even when the
+// external page has no usable snapshot. Never infer a price or a live match.
+$move=$url."\nПо датам вылета: к сожалению, 14 февраля вылетов нет. Ближайший доступный вариант — 13 февраля, "
+    .'но туров на 8 ночей также нет, доступны варианты на 9 ночей.';
+$shortStay=$url."\nОбратите внимание: к сожалению, вариантов с возвращением 16-го числа нет. "
+    .'На данный момент доступны только туры продолжительностью 5 ночей с возвращением 13-го числа.';
+$askMove=['customer','Из Казани с 14 февраля на 8 ночей'];
+$nightsRetry=['ai','Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».'];
+$days=$answers(['date'=>'14.02.2027','city'=>'Казань','country'=>'Тайланд- Паттайя','adults'=>'2 взр','nights'=>'На 9 дней']);
+$confirmed=['customer','8',['questionnaire_only'=>true]];
+$nightForm=$answers(['date'=>'14.02.2027','city'=>'Казань','country'=>'Египет','adults'=>'2','nights'=>'8']);
+$run([...$nightForm,['manager',$move]],'compared','mismatch');
+$run([...$nightForm,$quote],'unverified');
+$run([...$days,$nightsRetry,$confirmed,['manager',$move]],'compared','mismatch');
+$run([...$days,$nightsRetry,['customer','9',['questionnaire_only'=>true]],['manager',$move]],'no_options');
+$run([...$days,$nightsRetry,['customer','8',['verified'=>false]],['manager',$move]],'unverified');
+$run([...$days,$nightsRetry,$confirmed,$quote],'unverified');
+$run([$nightsRetry,$confirmed,['manager',$move]],'unverified');
+$firstCity=['ai','Вы указали два города вылета. Какой из них взять для первого подбора?'];
+$choices=$answers(['date'=>'12.01.2027-15.01.2027 вылет','city'=>'Казань или Москва']);
+$rest=$answers(['country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'7']);
+$run([...$choices,$firstCity,['customer','Казань'],...$rest,$quote],'compared','match',true);
+$run([...$choices,$firstCity,['customer','Уфа'],...$rest,$quote],'unverified');
+$run([...$choices,$firstCity,['customer','Казань',['verified'=>false]],...$rest,$quote],'unverified');
+$directChange=$url."\nНа 14 февраля вылетов нет. Предлагаю вылет 13 февраля на 9 ночей.";
+$run([$askMove,['manager',$directChange]],'compared','mismatch');
+$run([['customer','С 13 по 15 февраля на 8 ночей'],['manager',$directChange]],'no_options');
+$run([$askMove,['manager',$move]],'compared','mismatch');
+$run([$askMove,['manager',$move],['customer','Теперь в Турцию']],'changed');
+$run([$askMove,['manager',$move,['verified'=>false]]],'unverified');
+$run([$askMove,['manager',$move],['customer','Второй вариант']],'changed');
+$run([['customer','С 17 февраля на 8 ночей'],['manager',$move]],'no_options');
+$run([['customer','С 13 по 15 февраля на 8 ночей'],['manager',$move]],'no_options');
+$run([['customer','С 14 февраля на 7 ночей'],['manager',$move]],'no_options');
+$stay=[['ai','Когда планируете отдых? Можно указать примерные даты.'],['customer','С 8.01.2027 по 16.01.2027']];
+$run([...$stay,['manager',$shortStay]],'compared','mismatch');
+$run([...$stay,['manager',str_replace('16-го','18-го',$shortStay)]],'no_options');
+foreach ([$move,$shortStay] as $change) {
+    if (!Manager3OfferComparison::declaredChange($change)) throw new RuntimeException('missed date substitution');
+    foreach (['Если '.$change,$change.'?',str_replace($url,'',$change),$change.' Уже забронировали.',
+        $change.' Еще варианты: '.$url,'«'.$change.'»'] as $unsafe) {
+        if (Manager3OfferComparison::declaredChange($unsafe)) throw new RuntimeException('ambiguous date substitution');
+    }
+}
+foreach ([str_replace('14 февраля','13 февраля',$move),str_replace('14 февраля','31 февраля',$move),
+    str_replace('16-го','13-го',$shortStay)] as $unsafe) {
+    if (Manager3OfferComparison::declaredChange($unsafe)) throw new RuntimeException('invalid substitution');
+}
+$run([['customer','Сколько стоит тур со 12-ого января?'],['customer','На 7 ночей'],$quote],'compared','match',true);
+// A request for two people does not tell us whether either is a child.
+$two=['customer','Сколько будет стоить тур на двоих со 12-ого января?'];
+$run([$two,$linked($page)],'compared','partial');
+$run([$two,$linked(['offers'=>[['adults'=>1,'children'=>1]+$pageOption]]+$page)],'compared','partial');
+$run([$two,$linked(['offers'=>[['adults'=>3]+$pageOption]]+$page)],'compared','mismatch');
+$run([$two,$linked(['offers'=>[['date_from'=>null]+$pageOption]]+$page)],'no_options');
+$run([$two,$quote],'compared','partial');
+$run([$two,['customer','На 7 ночей'],$quote],'compared','partial');
+// A strict form can verify the departure city, duration and party on one
+// undated imported variant. Such a partial check never modifies the odds.
+$thai=$answers(['date'=>'С 12 января','city'=>'Казань','country'=>'Тай','adults'=>'2','children'=>'Нет','nights'=>'7']);
+$thin=['date_from'=>null]+$pageOption;
+$atPage=['observed_at_unix'=>$now-1000+count($thai)*10,'offers'=>[$thin]]+$page;
+$run([...$thai,$linked($atPage)],'compared','partial');
+$run([...$thai,$linked(['offers'=>[['adults'=>null,'children'=>null]+$thin]]+$atPage)],'no_options');
+$run([...$thai,$linked(['offers'=>[['adults'=>3]+$thin]]+$atPage)],'no_options');
+$run([...$thai,$linked(['offers'=>[['nights'=>6]+$thin]]+$atPage)],'no_options');
+$run([...$thai,$linked(['offers'=>[['departure'=>'Москва']+$thin]]+$atPage)],'no_options');
+$run([...$thai,$linked(['offers'=>[['hotel'=>'Other Palm','adults'=>3]+$thin,['nights'=>6]+$thin]]+$atPage)],'no_options');
+$run([...$thai,$linked($atPage),['customer','А если на другие даты?']],'changed');
 echo "OK $n offer comparisons\n";

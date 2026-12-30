@@ -34,12 +34,15 @@ final class ManagerSelectionPageParser
                 if ($hotel === '') { $p->truncated = true; continue; }
                 $price = $p->field($variant, 'price', 180);
                 if ($uncertainPrice) $price = '';
-                $offer = ['hotel'=>$hotel, 'location'=>$p->field($card, 'country', 140),
+                $offer = ['hotel'=>$hotel, 'location'=>$strict ? '' : $p->field($card, 'country', 140),
                     'departure_city'=>$p->field($variant, 'depcity', 140),
                     'dates_text'=>$p->field($variant, 'dates', 180), 'nights_text'=>$p->field($variant, 'nights', 100),
                     'meal'=>$p->field($variant, 'board', 140), 'room_and_travellers'=>$p->field($variant, 'room', 240),
                     'price_text'=>$price, 'price_amount'=>null, 'currency'=>null, 'price_basis'=>null,
-                    'operator_text'=>$p->field($variant, 'touroperator', 140), 'flights'=>[]];
+                    'operator_text'=>$strict ? '' : $p->field($variant, 'touroperator', 140), 'flights'=>[]];
+                // The worker never stores descriptive flight and operator text.
+                // Long labels must not mark an otherwise complete page as truncated.
+                if ($strict) { $offers[]=$offer; continue; }
                 if (preg_match('/\A([0-9][0-9 ]*(?:[.,][0-9]{1,2})?)\s*(RUB|EUR|USD|руб\.?|₽|€)\z/iu', $price, $m)) {
                     $offer['price_amount'] = str_replace([' ', ','], ['', '.'], trim($m[1]));
                     $offer['currency'] = preg_match('/\A(?:RUB|руб\.?|₽)\z/iu',$m[2]) ? 'RUB'

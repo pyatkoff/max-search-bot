@@ -56,6 +56,7 @@ foreach ([$legacy,$app] as $old) {
 }
 $extension = new class($app->page) extends IdeasLegacyPort {
     public function canSelectManager(): bool { return true; }
+    public function perspectiveReason(string $csrf,string $binding,int $manager,int $id): array { return $this->page; }
     public function ideas(string $csrf,string $binding,int $page=1): array { throw new LogicException(); }
     public function perspective(string $csrf,string $binding,?int $manager,int $page): array { return $this->page; }
 };
@@ -70,6 +71,22 @@ $directory=['ok'=>true,'viewer_id'=>7,'managers'=>[['id'=>8,'name'=>'Test']]];
 $extension->page=$directory+['secret'=>true];
 $extension->page['managers'][0]['login']='private';
 if ($perspective($extension,null)!==$directory) throw new RuntimeException('unexpected manager directory fields');
+$explain=static fn($port)=>Manager3ReadV1::perspectiveReason($port,'test',str_repeat('a',64),8,101);
+try { $explain($app); throw new LogicException('old port cannot explain'); }
+catch (Manager3ReadDenied $e) { if ($e->getCode()!==400) throw $e; }
+$answer=['ok'=>true,'viewer_id'=>7,'view_manager_id'=>8,'conversation_id'=>101,'reason'=>'waiting_customer'];
+$extension->page=$answer+['draft'=>'PRIVATE','amount'=>123456];
+if ($explain($extension)!==$answer) throw new LogicException('private reason fields');
+foreach (['booking_record','no_clock','no_receipt','pending_send'] as $reason) {
+    $extension->page=['reason'=>$reason]+$answer;
+    if ($explain($extension)!==$extension->page) throw new LogicException('lost explanation');
+}
+foreach ([['ok'=>false],['viewer_id'=>8],['viewer_id'=>'7'],['view_manager_id'=>9],['conversation_id'=>102],
+    ['reason'=>'PRIVATE'],['reason'=>null],['reason'=>[]]] as $wrong) {
+    $extension->page=$wrong+$answer;
+    try { $explain($extension); throw new LogicException('malformed reason accepted'); }
+    catch (UnexpectedValueException $expected) {}
+}
 $invalid = [null, [], ['action'=>'reply'], ['action'=>'raw']+$idea, ['reason'=>'hidden']+$idea,
     ['ghost'=>1]+$idea, ['at'=>'2027-02-29T09:00:00Z']+$idea, ['since'=>null]+$idea,
     ['since'=>'2028-02-29 10:00:00']+$idea, ['at'=>'2028-02-29T24:00:00Z']+$idea];
@@ -219,13 +236,25 @@ foreach ([[0,['action'=>'assign']+$departure],[0,['ghost'=>true]+$departure],[0,
     catch (UnexpectedValueException $expected) {}
     $app->page=$original;
 }
-foreach (['origin','party','checkout','date'] as $check) {
-    $item=['action'=>$check==='checkout'?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$check];
+$newChecks=['decision','changes','opportunity','first_check','terms'];
+foreach (['origin','party','checkout','date',...$newChecks] as $check) {
+    $item=['action'=>in_array($check,['checkout','decision'],true)?'check_booking':'check_offer',
+        'reason'=>'review','ghost'=>false,'sales_check'=>$check];
     $app->page['conversations'][1]['idea']=$item;
     $wire=$item;
     if ($check==='date') {
         unset($wire['sales_check']);
         $wire['date_conflict']=true;
+    }
+    if (in_array($check,$newChecks,true)) {
+        $extension->page=$app->page+['view_manager_id'=>8];
+        $new=Manager3ReadV1::read($app,'test',str_repeat('a',64),null,null,'',ideas:true,salesChecks:true)[0];
+        $view=Manager3ReadV1::perspective($extension,'test',str_repeat('a',64),8,1,salesChecks:true);
+        if ($new['conversations'][1]['idea']!==$item || $view['conversations'][1]['idea']!==$item)
+            throw new LogicException('opted-in check lost');
+        unset($wire['sales_check']);
+        if ($perspective($extension,8)['conversations'][1]['idea']!==$wire)
+            throw new LogicException('old perspective cannot read new check');
     }
     if ($read($app,true)[0]['conversations'][1]['idea']!==$wire) throw new LogicException('sales check lost');
     foreach ([['sales_check'=>'other'],['sales_check'=>null],['action'=>'reply'],['reason'=>'urgent'],['ghost'=>true],

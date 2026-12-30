@@ -22,10 +22,11 @@ final class ManagerSentSelectionWorker
             ProjectAccessService::initializeReadOnly();
             $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
             // Limit parallel page reads without holding SQL transactions or delivery locks.
-            // A given message always maps to the same slot. A busy slot is a miss.
+            // Queue briefly on the same slot in the detached worker. Recheck
+            // duplicates, freshness and permissions after obtaining it.
             if ($mysql) {
                 $slot = 'sent_selection:'.substr(hash('sha256', (string)$pdo->query('SELECT DATABASE()')->fetchColumn()),0,24).':'.($id % 4);
-                $q = $pdo->prepare('SELECT GET_LOCK(?,0)');
+                $q = $pdo->prepare('SELECT GET_LOCK(?,1)');
                 $q->execute([$slot]);
                 if ((string)$q->fetchColumn() !== '1') return false;
                 $q->closeCursor();

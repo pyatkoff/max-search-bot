@@ -21,6 +21,14 @@ channel filters apply to the page on screen. Conversation opening, draft tools,
 replies and changes to deferrals are unavailable. «Выйти из просмотра» clears
 the selection and reloads the administrator’s list.
 
+Use «Проверить диалог по номеру» under the selected manager’s name to check
+a conversation even when it is missing from this page or the entire feed.
+Enter its number and press Enter or «Проверить». The panel shows the time
+of the check in Moscow and where the idea is listed or why it was excluded.
+An inaccessible number and a missing number give the same answer.
+Checking a number keeps the list, page and filters in place. Changing the
+number clears the answer. Switching managers also clears the number.
+
 ## Dialogue priority
 
 A Telegram restart stored as a plain `/start` message, optionally followed by a launch token, is a service command. Both pages keep the outstanding question and its original wait. The restart cannot trigger a new Sol assessment or revive an answered question.

@@ -192,6 +192,17 @@ $link=$asOf($observed);
 $check(($link['fit'] ?? null)==='match' && $link['offer_id']===99 && $link['fresh'],'bare link uses confirmed trip facts');
 $check(!array_diff_key($link,$all[10]),'no page contents in the fit projection');
 $noFit=static fn(array $r)=>($r['offer_id'] ?? null)===99 && !isset($r['fit']) && !isset($r['sent_fit']) && empty($r['fresh']);
+$db->exec('SAVEPOINT shifted; DELETE FROM manager_sent_selection_snapshots');
+$db->prepare("UPDATE messages SET text=? WHERE id=99")->execute([
+    $url."\nНа 12 января вылетов нет. Предлагаю вылет 13 января на 7 ночей."]);
+$evidence=[];
+$changed=Manager3OfferHistory::read($db,[10=>['latest_message_id'=>99]+$current[10]],$now,false,$evidence)[10];
+$check(($changed['status'] ?? '')==='compared' && ($changed['fit'] ?? '')==='mismatch'
+    && !$changed['fresh'] && ($evidence[10] ?? '')==='calendar' && !array_diff_key($changed,$all[10]),
+    'missing snapshot still permits a private calendar conflict check, never a live price');
+$db->exec("UPDATE messages SET text='/start' WHERE id=98");
+$check($noFit($asOf($now)),'the manager cannot supply the customer side of the date comparison');
+$db->exec('ROLLBACK TO shifted; RELEASE shifted');
 $check($noFit($asOf($observed-1)),'future observations cannot explain past forecasts');
 $db->exec('SAVEPOINT reply');
 $db->prepare("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,metadata_json,sender_id,external_message_id)

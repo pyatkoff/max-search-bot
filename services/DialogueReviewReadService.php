@@ -58,7 +58,7 @@ final class DialogueReviewReadService
                 $ids=array_column($cards,'id');
                 $native=$ids?array_column($this->nativeRows(' AND c.id IN ('.implode(',',array_fill(0,count($ids),'?')).')',
                     $ids,count($ids)),null,'id'):[];
-                $rows=$positions=$tails=$reviews=$sections=[];
+                $rows=$positions=$tails=$reviews=$sections=$checks=[];
                 foreach($cards as$i=>$card){
                     $row=$native[$card['id']]??null;
                     if(!$row){
@@ -73,7 +73,10 @@ final class DialogueReviewReadService
                         continue;
                     }
                     $positions[]=$view['positions'][$i]??($i+1);
-                    if($view!==null)$sections[]=$view['sections'][$i];
+                    if($view!==null){
+                        $sections[]=$view['sections'][$i];
+                        $checks[]=$view['checks'][$i];
+                    }
                     $tails[$row['id']]=(string)($card['latest_message_id']??'0');
                     if($offers!==null)$reviews[$row['id']]=self::offerReview($card['offer_review']??null);
                 }
@@ -97,6 +100,11 @@ final class DialogueReviewReadService
                 ];
                 if($this->forecastReview)$dialogues[count($dialogues)-1]['saved_profile_ref']=isset($row['review_profile_id'])?hash('sha256','intake_profile_v1:'.$row['review_profile_id']):null;
                 if($offers!==null)$dialogues[count($dialogues)-1]['offer_review']=$reviews[$id];
+                if(($view['lane']??null)==='scope'){
+                    $reason=$view['reasons'][$id]??null;
+                    if(!in_array($reason,Manager3IdeaFeed::EXPLANATIONS,true))self::fail('source_changed');
+                    $dialogues[count($dialogues)-1]['idea_reason']=$reason;
+                }
                 $after=$id;
             }
             if($offers!==null){
@@ -132,9 +140,10 @@ final class DialogueReviewReadService
                     $result['coverage']['order']='manager3_directory';
                     $result['manager3_views']=['managers'=>$view['managers']];
                 }elseif($view['lane']==='scope'){
-                    $result['coverage']['order']='manager3_scope';
+                    $result['coverage']+=['order'=>'manager3_scope','transcripts_returned'=>false];
+                    $result['coverage']['transcripts_read']=!empty($cards);
                 }else{
-                    $result['coverage']+=['order'=>'manager3_view','positions'=>$positions,'sections'=>$sections];
+                    $result['coverage']+=['order'=>'manager3_view','positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks];
                 }
             }elseif($offers!==null){
                 $result['coverage']+=['order'=>'manager3_offers','window_days'=>14,'transcripts_returned'=>false];
