@@ -186,6 +186,11 @@ reads. Restart if a source changes, access changes or a cursor expires.
   `profile` or `other`).
 * `after` gives the current category. Track `general` and `excluded` separately
   from `individual` and estimates supported by dialogue evidence.
+  A verified start or navigation can produce `entry`. A separately verified
+  customer turn can produce `inquiry` without authenticating an earlier
+  exchange. Assignment, contact and attempt describe CRM activity only.
+  An attempt does not prove delivery. None of these labels grants contact
+  permission or supplies a trip price, departure or sale.
 * `priority` identifies the commercial or operational category. To check a
   sales rank use `all_cursor` and match the dialogue and activity markers.
 

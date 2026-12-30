@@ -194,8 +194,10 @@ final class Manager3IdeaValue
                     }
                 }
                 // Save the original reason for audit before the deeper pass.
-                if ($cover) $out=Manager3DialogueActivity::supplement($pdo,$current,$inputs,$out,$now)+$out;
-                if ($cover) $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
+                if ($cover) {
+                    $out=Manager3DialogueActivity::supplement($pdo,$current,$inputs,$out,$now,$crmChecks)+$out;
+                    $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now,$crmChecks)+$out;
+                }
             } catch (PDOException $ignored) {
                 // Incomplete or unavailable analytical storage is not a zero or an invitation
                 // to substitute another forecast for a known profile.

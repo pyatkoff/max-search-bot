@@ -509,4 +509,217 @@ activityCheck(count(array_column($batch,'refinement'))===65 && $batch[77]===$neu
     && $db->calls<=10,'the deeper pass runs by pages without treating a stop or incident as sales evidence');
 $db->exec("ROLLBACK TO batch; RELEASE batch");
 
+// An independently authenticated inbound remains evidence of that person
+// alone. A missing send receipt cannot date it, deliver it, or add a price.
+$db->exec("SAVEPOINT partial;
+    DELETE FROM messages WHERE conversation_id=11");
+$inMeta=['type'=>'message','source_key'=>'telegram:default'];
+$message->execute([4000,11,'inbound','customer','Можно подробнее об этом туре?',$record($inMeta,$peer),'user11','entry']);
+$attemptMeta=['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>4000,'request_event_id'=>0]];
+$message->execute([4001,11,'outbound','manager','Отель 200 000 ₽',$record($attemptMeta,$peer+120),'7',null]);
+$hint=[11=>['evidence'=>['id'=>4000,'at'=>$peer,'interest'=>null,'trip'=>[]]]];
+$alone=static fn(array $signals=[],int $elapsed=0)=>$forecast($load(11,11),$signals,$elapsed)[11]??null;
+$independent=$alone($hint);
+activityCheck(($independent['refinement']??null)==='inquiry' && $independent['history_only']
+    && $independent['probability']>0 && $independent['probability']<$neutral['probability']
+    && !isset($independent['priced']) && !isset($independent['confirmed_request'])
+    && $alone()===$independent && $alone($hint,86400)['probability']<$independent['probability'],
+    'a missing receipt cannot erase the separately verified inbound or promote the outbound');
+$db->prepare("UPDATE messages SET metadata_json=?,text='По другой цене' WHERE id=4001")
+    ->execute([$record($attemptMeta,$now-20)]);
+activityCheck($alone($hint)===$independent,'the unanswered customer keeps their own clock and no price');
+foreach ([
+    "UPDATE messages SET sender_id='8' WHERE id=4001",
+    "UPDATE messages SET sender_id='user12' WHERE id=4000",
+    "UPDATE messages SET external_message_id=NULL WHERE id=4000",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$._manager_reply_boundary.customer_message_id',3999) WHERE id=4001",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=4000",
+    "UPDATE messages SET text='Не пишите мне' WHERE id=4000",
+    "UPDATE messages SET text='Не можем заселиться' WHERE id=4000",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',4000,'telegram','11','11',88,'scope_excluded')",
+    "INSERT INTO conversation_events(conversation_id,event_type) VALUES(11,'tour_booking_record')",
+] as $change) {
+    $db->exec('SAVEPOINT missing; '.$change);
+    activityCheck($alone($hint)===$neutral,'a refused, broken or unrelated input stays neutral: '.$change);
+    $db->exec('ROLLBACK TO missing; RELEASE missing');
+}
+$db->exec('DELETE FROM messages WHERE id=4001');
+$message->execute([4002,11,'inbound','customer','/start campaign',$record($inMeta,$now-500),'user11','start']);
+$entry=$alone();
+activityCheck(($entry['refinement']??null)==='entry' && $entry['probability']>0
+    && $entry['probability']<$independent['probability'] && $entry['history_only']
+    && !isset($entry['confirmed_request']) && !isset($entry['days']),
+    'a verified restart is an entry only, never a continuation of an earlier request');
+$db->exec('DELETE FROM messages WHERE id=4000');
+activityCheck($alone()===$entry && $alone([11=>[]])===$neutral,
+    'an earlier trip and an unbound handoff cannot affect the entry');
+$db->exec("UPDATE messages SET metadata_json=json_remove(metadata_json,'$.source_key') WHERE id=4002");
+activityCheck($alone()===$neutral,'an unverified command is not an entry');
+$db->exec('ROLLBACK TO partial; RELEASE partial');
+
+// MAX starts are CRM events, not messages. A start is separate from
+// customer demand, owner pickup and an unsuccessful contact attempt.
+$db->exec("SAVEPOINT lifecycle;
+    ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+    DELETE FROM messages WHERE conversation_id=11;
+    UPDATE conversations SET channel='max' WHERE id=11;
+    UPDATE customer_channels SET channel='max' WHERE id=11");
+$event=$db->prepare('INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+    VALUES(?,11,?,?,?,?,?)');
+$day=gmdate('Y-m-d H:i:s',$now-3*86400);
+$event->execute([1,'waiting_manager','customer',null,'{}',$day]);
+$handoff=$alone();
+$event->execute([9,'manager_taken','manager','7','{}','2099-01-01 11:00:00']);
+activityCheck($alone()===$handoff,'a future pickup cannot change a current handoff');
+$db->exec('DELETE FROM conversation_events WHERE id=9');
+$event->execute([2,'bot_started','system',null,'{"source_key":"max:default"}',$day]);
+$origin=$alone();
+activityCheck(($origin['refinement']??null)==='entry' && $origin['probability']>0
+    && $origin['probability']<$handoff['probability'] && $origin['probability']>$alone([],14*86400)['probability']
+    && !isset($origin['priced']) && !isset($origin['confirmed_request']),'a server entry resets all previous demand');
+$db->exec('DELETE FROM conversation_events WHERE id=1');
+activityCheck($alone()===$origin && $alone([11=>[]])===$neutral,'a MAX entry never inherits an old customer request');
+foreach (["UPDATE conversation_events SET actor_type='manager'",
+    "UPDATE conversation_events SET payload_json='{}'",
+    "UPDATE conversation_events SET payload_json=json_object('source_key',7)",
+    "UPDATE conversation_events SET created_at='2099-01-01 11:00:00'",
+    "UPDATE customer_channels SET external_chat_id='room12' WHERE id=11",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','event',2,'max','12','12',9,'present')",
+] as $change) {
+    $db->exec('SAVEPOINT missing; '.$change);
+    activityCheck($alone()===$neutral,'no fabricated entry from a detached event: '.$change);
+    $db->exec('ROLLBACK TO missing; RELEASE missing');
+}
+$db->exec('DELETE FROM conversation_events');
+$event->execute([3,'manager_message_failed','manager','7','{"channel":"max","project_key":"anytour"}',$day]);
+$failed=$alone();
+activityCheck(($failed['refinement']??null)==='attempt' && $failed['history_only']
+    && $failed['probability']>0 && $failed['probability']<$handoff['probability']
+    && !isset($failed['days']) && !isset($failed['priced']),'a failed send is not a receipt or a customer turn');
+$db->exec("UPDATE conversation_events SET actor_id='8'");
+activityCheck($alone()===$neutral,'an earlier owner cannot supply an attempt');
+$db->exec("UPDATE conversation_events SET actor_id='7',payload_json=json_set(payload_json,'$.channel','telegram')");
+activityCheck($alone()===$neutral,'a failed send on an unrelated channel does not qualify');
+$db->exec("DELETE FROM conversation_events;
+    UPDATE conversations SET channel='website' WHERE id=11;
+    UPDATE customer_channels SET channel='website' WHERE id=11;
+    INSERT INTO modeled_conversion_profile_sources VALUES('anytour','event',4,'website','11','11',4,'present')");
+$event->execute([4,'manager_taken','manager','7','{}',$day]);
+$pickup=$alone();
+activityCheck(($pickup['refinement']??null)==='stage' && $pickup['probability']<$neutral['probability'],
+    'a current owner event is independent of an unfinished profile on an admitted channel');
+$db->exec("UPDATE conversation_events SET actor_id='8'");
+activityCheck($alone()===$neutral,'a pickup by another owner cannot supply evidence');
+$db->exec("UPDATE conversation_events SET actor_id='7';
+    UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=4");
+activityCheck($alone()===$neutral,'a denied scope also denies operational facts');
+$db->exec("UPDATE modeled_conversion_profile_sources SET source_status='present',platform='telegram' WHERE source_id=4;
+    UPDATE conversations SET channel='telegram' WHERE id=11;
+    UPDATE customer_channels SET channel='telegram' WHERE id=11");
+$subject=['project_key'=>'anytour','platform'=>'telegram','customer_key'=>'11','conversation_id'=>'11'];
+$freeze=gmdate('Y-m-d\TH:i:s\Z',$now);
+$packet=['subject'=>$subject,'access_status'=>'allowed','profile'=>['prediction_at'=>$freeze]];
+$packet['semantic_prediction']=(new ModeledConversionSemanticPrediction($subject,$freeze,$freeze,$freeze,
+    '4','4',null,true))->finish([]);
+$packet['deal_value_prediction']=ModeledConversionDealValue::freeze($packet,['rows'=>[]]);
+$db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(5,'anytour','telegram','11','11',4,?,?)")
+    ->execute([$now,json_encode($packet)]);
+activityCheck($alone()===$pickup,'missing message references cannot suppress an independently authorised pickup');
+foreach (["'$.access_status','denied'","'$.subject.customer_key','12'","'$.semantic_prediction.status','known_outcome'",
+    "'$.deal_value_prediction.payment_hold_observed',1"] as $change) {
+    $db->exec("SAVEPOINT missing; UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,$change) WHERE id=5");
+    activityCheck($alone()===$neutral,'no CRM fallback for denied, detached or settled observations');
+    $db->exec('ROLLBACK TO missing; RELEASE missing');
+}
+$db->exec("DELETE FROM modeled_conversion_profile_versions WHERE id=5;
+    DELETE FROM modeled_conversion_profile_sources WHERE source_id=4;
+    UPDATE conversations SET channel='telegram' WHERE id=11;
+    UPDATE customer_channels SET channel='telegram' WHERE id=11");
+$message->execute([4000,11,'inbound','customer','Не пишите мне',$record($inMeta,$peer),'user11','entry']);
+$message->execute([4001,11,'outbound','manager','Отель 200 000 ₽',$record($attemptMeta,$peer+120),'7',null]);
+activityCheck($alone($hint)===$neutral,'CRM history cannot overrule a direct refusal');
+$db->exec("UPDATE messages SET text='Не можем заселиться' WHERE id=4000");
+activityCheck($alone($hint)===$neutral,'a support case must not inherit a previous owner event');
+// An unsupported outbound type leaves the earlier authenticated customer
+// independent. Without an authorised CRM fact we keep the neutral prior.
+$db->exec("UPDATE messages SET metadata_json=json_object('type','photo') WHERE id=4001");
+activityCheck($alone($hint)===$neutral,'a broken chain cannot erase the support restriction');
+$db->exec("UPDATE messages SET text='Можно подробнее об этом туре?' WHERE id=4000");
+$partial=$alone($hint);
+activityCheck(($partial['refinement']??null)==='inquiry' && $partial['probability']<$independent['probability']
+    && $partial['probability']>$alone($hint,86400)['probability'] && !isset($partial['priced']),
+    'a current independently verified customer can qualify with separate CRM provenance');
+$db->exec("UPDATE messages SET text='Спасибо!' WHERE id=4000");
+activityCheck($alone($hint)['probability']<$partial['probability'],'a courtesy message differs from a genuine question');
+$db->exec("UPDATE messages SET external_message_id=NULL WHERE id=4000");
+activityCheck(($alone($hint)['refinement']??null)==='stage','an unauthenticated customer cannot add weight to a real pickup');
+$db->exec("DELETE FROM conversation_events; UPDATE messages SET external_message_id='entry' WHERE id=4000");
+activityCheck($alone($hint)===$neutral,'do not use a partial chain without an independent CRM anchor');
+
+$db->exec("DELETE FROM messages WHERE conversation_id=11;
+    CREATE TABLE manager_assignments(id INTEGER PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,
+        assignment_type TEXT,assigned_at TEXT,released_at TEXT)");
+$event->execute([5,'waiting_manager','customer',null,'{}',$day]);
+foreach ([['manager_reassigned','manager','3','{"to_manager_id":7}','admin_reassign'],
+    ['conversation_reopened','manager','7','{}','reopen'],
+    ['manager_selection_referral','system',null,'{"manager_id":7}','selection_referral']] as [$type,$actor,$uid,$route,$assignment]) {
+    $db->exec('SAVEPOINT transfer');
+    $event->execute([6,$type,$actor,$uid,$route,$day]);
+    activityCheck($alone()===$neutral,'an ownership change alone cannot revive prior activity');
+    $db->prepare('INSERT INTO manager_assignments VALUES(1,11,7,?,?,NULL)')->execute([$assignment,$day]);
+    $assigned=$alone();
+    activityCheck(($assigned['refinement']??null)==='assigned' && $assigned['probability']<$handoff['probability'],
+        'a concurrent active assignment can only confirm the new owner: '.$type);
+    $db->exec("UPDATE manager_assignments SET assignment_type='manual'");
+    activityCheck($alone()===$neutral,'an unrelated assignment cannot cross the transition');
+    $db->exec('ROLLBACK TO transfer; RELEASE transfer');
+}
+// Two pages of synthetic residuals. The mix is deliberate: no inbound,
+// native commands and menu taps, actual inbound with an unavailable send,
+// and channels with only an authenticated CRM record. No customer data.
+$db->exec('DELETE FROM messages; DELETE FROM conversation_events;
+    DELETE FROM modeled_conversion_profile_sources; DELETE FROM modeled_conversion_profile_versions;
+    DELETE FROM modeled_conversion_stream_versions; DELETE FROM conversations; DELETE FROM customer_channels');
+$conversation=$db->prepare("INSERT INTO conversations VALUES(?,'anytour',?,'manager',7,0,NULL,1,?,?,'open','new',?,?)");
+$recipient=$db->prepare("INSERT INTO customer_channels VALUES(?,?,?,'anytour',?,?)");
+$crm=$db->prepare("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json,created_at)
+    VALUES(?,?,?,?,?,?,?)");
+$turn=$db->prepare('INSERT INTO messages VALUES(?,?,?,?,?,?,?,?,?,?)');
+foreach (range(1,228) as $n) {
+    $id=100+$n;
+    $platform=match(true) { $n<=16=>'max',$n>226=>'website',default=>'telegram' };
+    $at=$now-3600*$n;
+    $d=gmdate('Y-m-d H:i:s',$at);
+    $conversation->execute([$id,$platform,$id,$id,'room'.$id,$d]);
+    $recipient->execute([$id,$id,$platform,'user'.$id,'room'.$id]);
+    if ($n<=16) {
+        $crm->execute([$id,$id,'bot_started','system',null,'{"source_key":"max:default"}',$d]);
+        $turn->execute([2*$id,$id,'outbound','manager','Здравствуйте',$platform,'{}','7',null,$d]);
+    } elseif ($n<=75) {
+        $start=$n<=46;
+        $meta=$start ? $inMeta : ['source_key'=>'telegram:default','type'=>'callback'];
+        $turn->execute([2*$id,$id,'inbound','customer',$start?'/start':'show_tours',$platform,
+            json_encode($meta),'user'.$id,'control'.$id,$d]);
+        if (!$start) $crm->execute([$id,$id,'manager_taken','manager','7','{}',$d]);
+    } elseif ($n<=226) {
+        $turn->execute([2*$id,$id,'inbound','customer','Можно подробнее об этом туре?',$platform,
+            $record($inMeta,$at),'user'.$id,'turn'.$id,$d]);
+        $turn->execute([2*$id+1,$id,'outbound','manager','Стоимость 100000 ₽',$platform,$stamp($at+20),'7',null,$d]);
+    } else $crm->execute([$id,$id,'manager_taken','manager','7','{}',$d]);
+}
+$residuals=$load(101,328);
+$results=$forecast($residuals);
+$codes=array_count_values(array_column($results,'refinement'));
+activityCheck(count($results)===228 && ($codes['inquiry']??0)===151 && ($codes['entry']??0)===46
+    && ($codes['stage']??0)===31 && count(array_unique(array_column($results,'probability')))>151
+    && !array_column($results,'priced') && !array_column($results,'confirmed_request') && $db->calls<=35,
+    'complete synthetic evidence is assessed in batches without turning controls into sales');
+$causes=[];
+$inventory=Manager3IdeaValue::forecasts($db,array_reverse($residuals),[],$now,$done,[],$causes);
+ksort($results);
+ksort($inventory);
+activityCheck($inventory===$results && count($causes)===228,
+    'page boundaries and private diagnostics do not change the estimates');
+$db->exec('ROLLBACK TO lifecycle; RELEASE lifecycle');
+
 echo "PASS Manager3 bounded activity, receipt and legacy evidence\n";

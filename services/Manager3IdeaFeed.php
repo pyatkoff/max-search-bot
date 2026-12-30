@@ -524,6 +524,7 @@ final class Manager3IdeaFeed
             $imminent=isset($sale['idea']['offer_at']) && self::shortOfferWindow($forecast,$package,$now);
             $priority=match(true) {
                 $decision=>1,
+                !empty($check['follow_up']) && $kind==='checkout'=>2,
                 // A verified choice followed by deposit terms is stronger
                 // than a generic purchase question. A price floor without a
                 // substitute remains a review, even before a close departure.
@@ -577,7 +578,7 @@ final class Manager3IdeaFeed
         require_once __DIR__.'/Manager3IdeaValue.php';
         $packages=[];
         $reminders=Manager3IdeaReminders::forFeed($pdo,$actor,$role,$rows,$work,$now,$packages,$deliveries);
-        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons,$deliveries);
+        $sales=Manager3SalesChecks::read($pdo,$rows,$work,$now,$reasons,$deliveries,$inputs);
         // The worker and inventory audit price the entire population. Interactive
         // reads reprice every possible action, including those outside page one.
         $candidates=$audit || $reasons!==null ? $rows : array_filter($rows,static fn(array $r)=>
@@ -595,7 +596,7 @@ final class Manager3IdeaFeed
             return [];
         }
         $checks=$role==='admin' ? self::deliveryChecks($pdo,$actor,$rows,$work,$now) : [];
-        $ranked = [];
+        $ranked = $afterHold = [];
         foreach ($rows as $row) {
             $id = $row['id'];
             if (!isset($work[$id])) throw new Manager3IdeaChanged();
@@ -632,7 +633,13 @@ final class Manager3IdeaFeed
             if (isset($reminder['idea']['offer_at']) && (!$forecast || isset($settled[$id]))) $reminder=null;
             $entry??=$reminder;
             if ($commercial && $sale && (!$entry || !empty($entry['idea']['backlog']) || isset($entry['idea']['offer_at'])
-                || ($w['task_id']===null && ($sale['idea']['sales_check']??null)==='decision'))) $entry=$sale;
+                || ($w['task_id']===null && ($sales[$id]['kind']??null)==='decision'))) {
+                // Check the existing personal hold on the exact pending turn
+                // before replacing it with a non-contactable booking review.
+                if (!empty($sales[$id]['follow_up']) && !$acknowledged && ($entry['idea_next']??null)==='reply') {
+                    $afterHold[count($ranked)]=$sale;
+                } else $entry=$sale;
+            }
             if (isset($checks[$id]) && ($entry===null || !empty($entry['idea']['backlog']))) {
                 $entry ??= ['idea'=>['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true],
                     'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null];
@@ -646,7 +653,7 @@ final class Manager3IdeaFeed
                 } else {
                     $key=$commercial ? self::salesKey($id,$pending,$sale,$input,$forecast,$value,$packages[$id]??null,$now,$sales[$id]??null) : null;
                     $reply=!($commercial && $acknowledged) && in_array($pending['idea_next']??null,['reply','assign'],true);
-                    $urgent=$reply && (!$key || !empty($row['first_reply']) || $pending['sort'][0]<=3
+                    $urgent=$reply && (!$key || !empty($sales[$id]['follow_up']) || !empty($row['first_reply']) || $pending['sort'][0]<=3
                         || ($w['since']!==null && $w['since']<=$now-self::WAIT_RISK));
                     $entry['idea_lane']=$key ? ($urgent?'both':'sale') : ($urgent?'urgent':'service');
                     // A standalone service key never participates in the sales comparison.
@@ -666,6 +673,11 @@ final class Manager3IdeaFeed
         }
         require_once __DIR__.'/Manager3InboxSnapshot.php';
         $entries = Manager3InboxSnapshot::withDeferrals($pdo, $actor, $role, $ranked, $now);
+        foreach ($afterHold as $i=>$review) {
+            if (!empty($entries[$i]['deferral']['defer_until'])) continue;
+            unset($review['sort'],$entries[$i]['deferral']);
+            $entries[$i]=array_replace($entries[$i],$review);
+        }
         if ($reasons!==null) {
             foreach ($rows as $item) {
                 $id=(int)$item['id'];
@@ -740,7 +752,8 @@ final class Manager3IdeaFeed
                     'legacy_exchange','exchange'=>'exchange',
                     'legacy_customer','customer'=>'customer',
                     'delivery','outbound'=>'outbound',
-                    'history'=>'history','stage'=>'stage','handoff'=>'handoff','request'=>'request',
+                    'inquiry'=>'inquiry','entry'=>'entry','attempt'=>'attempt',
+                    'history'=>'history','contact'=>'contact','assigned'=>'assigned','stage'=>'stage','handoff'=>'handoff','request'=>'request',
                     default=>!$individual?'general':($before==='individual'?'individual':'activity'),
                 };
                 $priority=match(true) {
@@ -750,7 +763,7 @@ final class Manager3IdeaFeed
                     !in_array($card['idea_lane']??null,['sale','both'],true)=>
                         ($card['idea_lane']??null)==='urgent'?'urgent':'service',
                     default=>match($card['sort'][0]) {
-                        1=>'decision',3,4=>'checkout',5=>'request',8=>'review',default=>'sale',
+                        1=>'decision',2,3,4=>'checkout',5=>'request',8=>'review',default=>'sale',
                     },
                 };
                 $out[$id]=compact('before','after','priority');

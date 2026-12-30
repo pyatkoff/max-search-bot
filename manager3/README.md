@@ -88,6 +88,15 @@ The history scan checks up to 64 customer or manager messages and a boundary row
 
 Both roles use the same verified conversations, deliveries, calibration and cutoff for commercial ranking. A current booking decision leads. Current requests, material changes, purchase checks and closing offer windows follow, then routine offer and first-answer reviews. Within each group, expected gross commission leads, then recent customer evidence and finally the dialogue ID. A task may change the next action. An owner’s calendar, draft, permissions and personal deferrals stay private. None supplies a commercial boost. The first 100 live slots allow up to 50 for each of sales and other work when both queues are long. Spare slots go to the other queue, then to older reviews. Wait time never substitutes a service card for a sale. The ordered page fingerprint includes each active row’s lane. An unanswered series restarted after a full day uses the newer input for the Ideas clock. The canonical reply queue stays unchanged.
 
+After the Moscow day named in a verified booking decision, keep an internal
+“Проверить, оформлена ли бронь” check through the next calendar day. Rank it
+after live decisions and before questions about deposits. Use the original
+customer timestamp even if a photo or an acknowledgement follows. Never
+extend the booking date or create a new obligation to reply. An existing
+urgent turn keeps its own lane. Respect the owner's current deferral.
+A settlement, refusal or later change can end the check earlier.
+
+
 “На разбор” retains old or low-intent work without manufacturing a reply, Ghost shortcut or long-wait promotion. This includes a pause, a clear decline, a standalone courtesy and a provably elapsed standalone date range. An ordinary unanswered turn moves there after three days, an isolated ping or price objection after a day, and even an old urgent signal after a week. A current task or fresh question is evaluated separately. The starting windows are product assumptions. Nothing is auto-resolved. The optional `backlog_total` is part of the paged `ideas_total`. The active count excludes it. Search and explicit expansion reveal earlier work.
 
 For older records without a verified timestamp, a calendar day strictly earlier than the Moscow date eight days ago is sufficient evidence of age. Never derive an instant or an SLA from that day. Verify the first ten live positions again after an installation. Include old messages without a clock when checking for stale replies. Check the actual gaps in the private inventory and keep any missing positions explicit.
@@ -186,6 +195,15 @@ The dialogue audit checks the same authorized CRM population without requiring a
 Undated or ambiguous results stay outside both checks. A missing, late, expired or unverified prediction is counted separately. No conversation text, identifier, sale amount or contact details are published.
 
 The snapshot splits the entire inventory into `all_individual`, `all_general` and missing forecasts. `all_behavioural` and its narrower `all_history_only` group distinguish participation from stronger evidence. Compare this inventory with the rolling 14-day window. Do not treat a general estimate as individual or a history-only estimate as a priced tour.
+
+For incomplete histories the last pass rechecks the current subject,
+owner and message boundary. A verified customer turn can lower the general
+estimate even when delivery of the manager's message cannot be proved.
+An entry, request for help, current assignment or attempted contact can
+contribute a smaller, age-adjusted estimate. Reassignment and a new session
+cut off older evidence. Never infer interest, a delivered offer or a sale from
+a manager action. The diagnostics count these inputs separately from priced
+estimates. If the evidence is insufficient, retain the general estimate.
 
 An independent read-only check counts all permitted native MAX and Telegram CRM results and wins (`crm_total`, `crm_total_sales`). It inspects the latest 100 results for a unique bound trip, a live V3 value frozen on the initial input before the result and a contemporaneous manager confirmation within a completed 30-day horizon. A sale dated on the forecast day is ambiguous and excluded. An unknown outcome is never a loss. This tests the saved V3 source only. The optional Brier score in millionths requires at least ten matched sales and ten losses. Aggregate absolute commission error uses the larger of forecast and proxy totals as denominator, expressed in basis points. It requires ten priced sales and ten losses. With a zero readiness flag the corresponding score is unavailable. Neither check writes forecasts or updates calibration.
 
