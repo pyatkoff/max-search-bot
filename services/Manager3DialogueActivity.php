@@ -89,6 +89,7 @@ final class Manager3DialogueActivity
         if (array_filter(array_column($allowed,'profile_id'))) {
             $profileColumns="p.id AS profile_id,p.journal_cursor,p.observed_at_unix,
                 CASE WHEN p.id IS NOT NULL THEN $fields END AS parts";
+            if ($admittedMarkers===null) $profileColumns.=",JSON_EXTRACT($doc,'$.coverage.errors') AS omissions";
             $join="LEFT JOIN modeled_conversion_profile_versions p ON p.id=$latest";
             $admitted="CASE WHEN p.id IS NULL THEN NOT $tracked ELSE NOT $denied END";
         }
@@ -160,6 +161,10 @@ final class Manager3DialogueActivity
                 $item['empty_observation']=!$parts[6] && $p['status']==='insufficient_context'
                     && $p['current_customer_turn_count']===0 && !$p['evidence'] && !$p['outcome_observations']
                     && $p['current_request_anchor']===null;
+                $errors=json_decode($r['omissions'] ?? '',true,4);
+                foreach (['source_clock_unresolved','action_or_unknown_message_type'] as $reason) {
+                    if (is_int($errors[$reason] ?? null) && $errors[$reason]>0) $item['omissions'][$reason]=true;
+                }
             }
             $scopes[$id]=$item;
         }
@@ -222,8 +227,9 @@ final class Manager3DialogueActivity
         return $rows;
     }
 
-    public static function verified(array $item,array $row,?int $at): bool
+    public static function verified(array $item,array $row,?int $at,?bool &$clockOmitted=null): bool
     {
+        $clockOmitted=false;
         if ($row['conflict'] || $row['channel']!==$item['channel']) return false;
         if ($item['profile_id']===null) return $row['journal_id']===null;
         $jid=(int)$row['journal_id'];
@@ -254,7 +260,12 @@ final class Manager3DialogueActivity
         ksort($doc,SORT_STRING);
         ksort($doc['payload'],SORT_STRING);
         $canonical=json_encode($doc,JSON_UNESCAPED_SLASHES);
-        return is_string($canonical) && hash_equals($ref['hash'],hash('sha256',$canonical));
+        if (!is_string($canonical) || !hash_equals($ref['hash'],hash('sha256',$canonical))) return false;
+        // Match the exact omission test in profile_conversion_journal.py.
+        // The imported date may explain a missing textual observation only.
+        $wall=$doc['source_created_at_unix'] ?? null;
+        $clockOmitted=is_int($wall) && ($wall<946684800 || $wall>$observed);
+        return true;
     }
 
     private static function estimate(array $item,array $rows,array $base,int $now): ?array
@@ -267,7 +278,7 @@ final class Manager3DialogueActivity
         }
         $last=$now;
         $activity=$boundary=null;
-        $sent=$handoff=$contact=$navigation=$inbound=false;
+        $sent=$handoff=$contact=$navigation=$inbound=$legacyControl=false;
         $turns=0;
         foreach ($rows as $offset=>$r) {
             $meta=json_decode($r['meta'] ?? '',true,32);
@@ -280,7 +291,7 @@ final class Manager3DialogueActivity
                 || !empty($meta['is_deleted']) || !empty($meta['is_hidden']) || !empty($meta['is_spam'])
                 || isset($meta['edited_at']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
                 || !empty($meta['forward_origin']) || ($linked && ($linked['type'] ?? '')!=='reply')
-                || !self::verified($item,$r,$at)) break;
+                || !self::verified($item,$r,$at,$clockOmitted)) break;
             $last=$at ?? $last;
             if ($r['sender_type']==='customer' && $r['direction']==='inbound') {
                 if (!$r['peer'] || !$r['delivered'] || (!$inbound && ($mid!==(int)$item['input_id']
@@ -295,14 +306,28 @@ final class Manager3DialogueActivity
                         || ($item['profile_id']===null && (!is_string($meta['source_key'] ?? null)
                             || trim($meta['source_key'])===''))) break;
                     $navigation=true;
+                    // Before explicit send boundaries existed, a verified
+                    // control followed by an undated owner receipt proves
+                    // outbound activity only. Never count the click as demand.
+                    if ($sent && $activity===null && $boundary===null && $at===null && !$clockOmitted && $item['profile_id']!==null
+                        && $type==='callback' && !empty($item['omissions']['action_or_unknown_message_type'])
+                        && is_string($meta['source_key'] ?? null) && trim($meta['source_key'])!=='') $legacyControl=true;
                     continue;
                 }
                 // Linked replies keep quoted bodies in metadata. Only the
                 // author's own nonempty message is considered. A native
                 // contact is an action, never a phone or a price feature.
-                if (!in_array($type,['message','contact'],true) || !empty($meta['is_bot']) || !$r['substantive']
-                    || ($item['profile_id']!==null && !$item['empty_observation']
-                        && !isset($item['evidence']['message:journal:'.$r['journal_id']]))) break;
+                if (!in_array($type,['message','contact'],true) || !empty($meta['is_bot']) || !$r['substantive']) break;
+                if ($item['profile_id']!==null && !$item['empty_observation']
+                    && !isset($item['evidence']['message:journal:'.$r['journal_id']])) {
+                    // The journal adapter deliberately excludes actions from
+                    // textual evidence. Require both the reported omission
+                    // and an independent match on this immutable message.
+                    $action=$type==='contact' || ($at===null && !array_key_exists('type',$meta));
+                    $omitted=$clockOmitted ? !empty($item['omissions']['source_clock_unresolved'])
+                        : $action && !empty($item['omissions']['action_or_unknown_message_type']);
+                    if (!$omitted || $linked) break;
+                }
                 if (!$turns) {
                     if ((isset($item['anchor']) && ($item['anchor']['id']!==$mid || $item['anchor']['at']!==$at))
                         || ($boundary!==null && $boundary!==$mid)) return null;
@@ -346,7 +371,7 @@ final class Manager3DialogueActivity
                 if (!$handoff && !isset($item['interrupted'])) break;
             }
         }
-        if (!$turns && (!$sent || isset($item['anchor']) || ($item['input_id'] && !($navigation && $boundary===0)))) return null;
+        if (!$turns && (!$sent || isset($item['anchor']) || ($item['input_id'] && !($navigation && ($boundary===0 || $legacyControl))))) return null;
         // Conservative ranking priors, not measured conversion rates. A
         // one-sided send carries less weight than a two-way exchange. Missing
         // clocks have a separate low weight. Real clocks use the existing

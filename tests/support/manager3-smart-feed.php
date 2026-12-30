@@ -85,6 +85,31 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('A dated decision immediately before a plain photo retains priority only',
         $photo['latest_message_id']===4 && $photo['idea']['reason']==='booking' && !$photo['idea']['ghost']
         && $oversight()[0]['idea']===$photo['idea']);
+    $tuesday=strtotime('2026-12-29 04:26:00 UTC');
+    $asAdmin=static fn(int $at)=>Manager3IdeaFeed::page($pdo,2,'admin',gmdate('Y-m-d H:i:s',$at))[0];
+    $pdo->mutate("UPDATE messages SET text='Нужен прямой рейс. В среду забронирую.',metadata_json=".$stamp($tuesday-$now)." WHERE id=3;
+        UPDATE messages SET metadata_json=".$pdo->quote(json_encode(ConversationRecordClock::stamp(['attachments'=>[['type'=>'image']]],$tuesday+40)))." WHERE id=4;
+        UPDATE messages SET metadata_json=".$stamp($tuesday-$now-90)." WHERE id=2");
+    $wednesdayEnd=strtotime('2026-12-30 21:00:00 UTC');
+    $onDay=$asAdmin($wednesdayEnd-1);
+    preparedReplyCheck('A dated decision before a photo stays live through the named Moscow day after 24 hours',
+        $onDay['idea']['reason']==='booking' && !$onDay['idea']['ghost'] && $onDay['latest_message_id']===4
+        && !isset($onDay['idea']['day']) && $asAdmin($wednesdayEnd)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='Завтра забронирую.' WHERE id=3");
+    preparedReplyCheck('Tomorrow binds to the original message and does not roll forward on refresh',
+        $asAdmin($wednesdayEnd-1)['idea']['reason']==='booking' && $asAdmin($wednesdayEnd)['idea']['reason']!=='booking');
+    $justBefore=$wednesdayEnd-86400-25;
+    $pdo->mutate("UPDATE messages SET text='Сегодня забронирую.',metadata_json=".$stamp($justBefore-$now)." WHERE id=3;
+        UPDATE messages SET metadata_json=".$pdo->quote(json_encode(ConversationRecordClock::stamp(['attachments'=>[['type'=>'image']]],$justBefore+40)))." WHERE id=4");
+    preparedReplyCheck('A photo across midnight cannot move a commitment into a different day',
+        $asAdmin($justBefore+50)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='Во вторник забронируем тур.',metadata_json=".$stamp($justBefore-$now)." WHERE id=4");
+    preparedReplyCheck('An explicit decision without an attachment has the same calendar boundary',
+        $asAdmin($justBefore+1)['idea']['reason']==='booking'
+        && $asAdmin($justBefore+25)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(-600)." WHERE id=2;
+        UPDATE messages SET text='В четверг забронирую. Нужен прямой рейс.',metadata_json=".$stamp(-90)." WHERE id=3;
+        UPDATE messages SET metadata_json=$image WHERE id=4");
     $pdo->mutate("UPDATE messages SET text='Уже не надо' WHERE id=4");
     preparedReplyCheck('A real caption supersedes the dated decision',$oversight()[0]['idea']['reason']!=='booking');
     $pdo->mutate("UPDATE messages SET text='' WHERE id=4; UPDATE messages SET metadata_json=".$stamp(-190)." WHERE id=3");
@@ -964,6 +989,23 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('Every eligible sale has a forecast, including the 407 quiet conversations',
             count(array_filter($values,'is_int'))===409 && $values[101]>$values[102]);
         $ids=$liveIds();
+        if (!$mysql) {
+            // Count actual historical send inspections rather than asserting
+            // on wall time. Leave the live tail and the decision SQL intact.
+            $scans=0;
+            $pdo->sqliteCreateFunction('count_reply_read',static function($meta)use(&$scans){
+                ++$scans;
+                return $meta;
+            },1);
+            $probe=str_replace('ro.metadata_json','count_reply_read(ro.metadata_json)',end($pdo->executed),$replaced);
+            $readCount=static function()use($pdo,$probe,&$scans):int {
+                $scans=0;
+                $pdo->query($probe)->fetchAll();
+                return $scans;
+            };
+            preparedReplyCheck('A covering last send avoids scanning reply history for every quiet row',
+                $replaced>0 && $readCount()===0);
+        }
         preparedReplyCheck('Old answered sales need no team re-ranking but stay eligible for personal calendars',
             count(Manager3IdeaIndex::liveIds($pdo,1,'manager',$now))===409 &&
             count($ids)===2 && !array_diff([101,509],$ids));
@@ -994,7 +1036,33 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('Closed scores are removed and expiring rows are re-evaluated',
             $count()===408 && $stats['index_rows']===408 && $stats['index_forecasted']===408
             && $stats['index_live']+$stats['index_skipped']===408 && !in_array(104,$live,true));
+        $pdo->mutate("UPDATE manager3_idea_index SET version_id=1 WHERE conversation_id=104");
+        preparedReplyCheck('A scoring change reopens a dormant index row until the new rules are applied',
+            in_array(104,$liveIds(),true) && $refresh()===1 && !in_array(104,$liveIds(),true));
         $compare('after re-evaluation and closure',2,'admin');
+        // Same IDs before and after the edit. The last output may predate
+        // a handoff, or have been in flight when the next input arrived.
+        $through=static fn(int $message,int $request)=>$stamp($old,[ManagerReplyQueueService::SEND_BOUNDARY=>
+            ['version'=>1,'customer_message_id'=>$message,'request_event_id'=>$request]]);
+        $pdo->mutate("UPDATE messages SET metadata_json=NULL WHERE id IN (1106,1108);
+            UPDATE messages SET metadata_json=".$through(107,107)." WHERE id=1107;
+            INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,created_at) VALUES
+                (106,106,'waiting_manager','customer','".$utc($old-60)."'),
+                (107,107,'waiting_manager','customer','".$utc($old-60)."'),
+                (108,108,'waiting_manager','customer','".$utc($old-60)."')");
+        $refresh();
+        preparedReplyCheck('Both recorded and legacy replies cover earlier handoffs without invented clocks',
+            !array_intersect([105,106,107,108,109],$liveIds()));
+        $pdo->mutate("UPDATE messages SET metadata_json=".$through(0,0)." WHERE id=1105;
+            UPDATE conversation_events SET created_at='".$utc($old+60)."' WHERE id=106;
+            UPDATE messages SET metadata_json=".$through(107,0)." WHERE id=1107;
+            UPDATE messages SET created_at=NULL WHERE id=1108;
+            INSERT INTO messages(id,conversation_id,direction,sender_type,text,created_at,channel,metadata_json)
+            VALUES(850,109,'inbound','customer','Готовы бронировать','".$utc($old-1)."','telegram',".$stamp($old-1).")");
+        $changed=$compare('after in-place edits, unknown clocks and a send race',2,'admin');
+        preparedReplyCheck('A stale send boundary cannot hide an uncovered customer input or handoff',
+            !array_diff([105,106,107,108,109],$liveIds()) && !array_diff([105,106,107,108,109],array_keys($changed)));
+        if (!$mysql) preparedReplyCheck('An insufficient last send consults the canonical queue history',$readCount()>0);
     } finally {
         $pdo->mutate('DROP TABLE IF EXISTS manager3_idea_index');
         if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,

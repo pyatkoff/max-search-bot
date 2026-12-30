@@ -8646,6 +8646,62 @@ base.describe('Manager3 account deferral',()=>{
     Object.assign(row,state);
     return {json:{ok:true,viewer_id:2,...state}};
   }
+  for (const [width,mode] of [[390,'conflict'],[430,'lost acknowledgement'],[768,'denied read'],[1440,'queued refresh']]) {
+    base('keeps other ranked Ideas while reconciling '+mode+' at '+width,async({page})=>{
+      await page.clock.install({time:new Date(now*1000)});
+      const first=replyIdea('Можно забронировать?',{...snapshot('1'),idea:{action:'check_booking',reason:'booking',ghost:false}});
+      const other={...first,id:8,latest_message_id:8,display_name:'Светлана',...snapshot('2')};
+      const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:2,deferred_total:0,backlog_total:0,conversations:[first,other]};
+      const {errors}=await openCoreInbox(page,null,{smartIdeas});
+      await page.setViewportSize({width,height:844});
+      const rows=page.locator('.m3in-row'),notice=page.locator('.m3in-notice'),counts=page.locator('.m3in-page-info');
+      const confirmed=mode==='queued refresh', denied=mode==='denied read';
+      let save,respond,writes=0,reads=0;
+      const writing=new Promise(done=>{save=done}),polling=new Promise(done=>{respond=done});
+      await page.route('**/manager/manager3-deferral.php',async route=>{
+        writes++;
+        await writing;
+        const held=snapshot('3',now+900);
+        if (confirmed || mode==='lost acknowledgement') {
+          Object.assign(first,held);
+          Object.assign(smartIdeas,{ideas_total:1,deferred_total:1,conversations:[other,first]});
+        }
+        await route.fulfill({headers,status:confirmed?200:mode==='lost acknowledgement'?503:409,
+          json:confirmed?{ok:true,viewer_id:2,...held}:{ok:false}});
+      });
+      if (!confirmed) await page.locator('.m3in-more').first().click();
+      try {
+        await page.locator((confirmed?'.m3in-first':'.m3in-sheet')+' .m3in-delay').click();
+        await expect.poll(()=>writes).toBe(1);
+        await page.route('**/manager/manager3-read.php',async route=>{
+          expect(route.request().postDataJSON().action).toBe('ideas');
+          reads++;
+          await polling;
+          await route.fulfill({headers,status:denied?403:503,json:{ok:false,error:'unavailable'}});
+        },{times:1});
+        if (confirmed) await page.locator('.m3in-refresh').click();
+        save();
+        await expect.poll(()=>reads).toBe(1);
+        await expect(rows.last()).toContainText('Светлана');
+        await expect(counts).toContainText(confirmed?'Идей 1 · Отложено 1':'Идей 2 · Отложено 0');
+        await bounded(page);
+      } finally {save();respond()}
+      if (denied) {
+        await expect(page.locator('#m3-inbox')).toContainText('Просмотр закрыт');
+        await expect(rows).toHaveCount(0);
+      } else {
+        await expect(notice).toContainText('Повторяем');
+        await expect(rows.last()).toContainText('Светлана');
+        await page.clock.fastForward(5100);
+        await expect(notice).toBeEmpty();
+        await expect(rows).toHaveCount(smartIdeas.ideas_total);
+        await expect(counts).toContainText('Отложено '+smartIdeas.deferred_total);
+        if (smartIdeas.deferred_total) await expect(page.locator('.m3in-postponed')).toContainText('До 13:15 МСК');
+      }
+      expect(writes).toBe(1);
+      expect(errors).toEqual([]);
+    });
+  }
   base('keeps older Ideas polls from replacing a newly saved decision',async({page})=>{
     let started,finishPoll,finishWrite;
     const polling=new Promise(resolve=>{started=resolve});
