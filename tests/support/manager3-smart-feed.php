@@ -107,6 +107,15 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('An explicit decision without an attachment has the same calendar boundary',
         $asAdmin($justBefore+1)['idea']['reason']==='booking'
         && $asAdmin($justBefore+25)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='Спасибо',metadata_json=".$stamp($justBefore+5-$now)." WHERE id=4");
+    preparedReplyCheck('A courtesy cannot extend the prior booking day',
+        $asAdmin($justBefore+10)['idea']['reason']==='booking'
+        && $asAdmin($justBefore+25)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='Ожидайте',direction='outbound',sender_type='bot' WHERE id=4");
+    preparedReplyCheck('An intervening bot message cannot extend the customer booking day',
+        $asAdmin($justBefore+10)['idea']['reason']==='booking'
+        && $asAdmin($justBefore+25)['idea']['reason']!=='booking');
+    $pdo->mutate("UPDATE messages SET text='',direction='inbound',sender_type='customer' WHERE id=4");
     $pdo->mutate("UPDATE messages SET metadata_json=".$stamp(-600)." WHERE id=2;
         UPDATE messages SET text='В четверг забронирую. Нужен прямой рейс.',metadata_json=".$stamp(-90)." WHERE id=3;
         UPDATE messages SET metadata_json=$image WHERE id=4");

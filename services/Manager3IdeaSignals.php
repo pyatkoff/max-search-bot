@@ -196,8 +196,8 @@ final class Manager3IdeaSignals
                 $meta=json_decode($prev['metadata_json'] ?? '{}',true,32);
                 if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_bot'])) continue;
                 // Do not carry a later Sol signal, a draft or any shortcut onto an earlier message.
-                $inputs[$id]=self::intent($text,$meta)+['input_at'=>ConversationRecordClock::read($prev['metadata_json']),
-                    'idea_preview'=>mb_substr($text,0,240,'UTF-8')];
+                $inputs[$id]=self::timedIntent($text,$meta,ConversationRecordClock::read($prev['metadata_json']))
+                    + ['idea_preview'=>mb_substr($text,0,240,'UTF-8')];
             }
             // A clarification keeps its own input, clock, evidence and links.
             // Only the compatible priority can cross the previous turn.
@@ -242,8 +242,7 @@ final class Manager3IdeaSignals
             }
             $meta = json_decode($row['metadata_json'] ?? '{}',true,32);
             if (!is_array($meta)) continue;
-            $out[$id] = self::intent((string)$row['input_prefix'],$meta)
-                + ['input_at'=>ConversationRecordClock::read($row['metadata_json'])];
+            $out[$id] = self::timedIntent((string)$row['input_prefix'],$meta,ConversationRecordClock::read($row['metadata_json']));
             if ($row['restart'] && ($meta['type']??'message')==='message' && empty($meta['is_deleted']) && empty($meta['is_bot'])) {
                 $out[$id]['idea_preview']=mb_substr((string)$row['input_prefix'],0,240,'UTF-8');
             }
@@ -299,11 +298,8 @@ final class Manager3IdeaSignals
                 if ($target < $input) $bursts[$cid] = $target;
             }
             $courtesy = Manager3TurnSignals::classify($text,$meta)==='courtesy';
-            $signals[$cid] = ['input_id'=>$input,'input_at'=>ConversationRecordClock::read($json),'courtesy'=>$courtesy,
-                'sol'=>null,'ghost_ready'=>false,'next_action'=>null] + self::intent($prefix,$meta);
-            if ($signals[$cid]['ready_to_book'] && $signals[$cid]['input_at'] && self::datedDecision($prefix,$when)) {
-                $signals[$cid]['booking_day']=self::decisionDay($when,$signals[$cid]['input_at']);
-            }
+            $signals[$cid] = ['input_id'=>$input,'courtesy'=>$courtesy,'sol'=>null,'ghost_ready'=>false,'next_action'=>null]
+                + self::timedIntent($prefix,$meta,ConversationRecordClock::read($json));
             if ($tail===$input && in_array(trim($prefix),['','📎 Фото'],true)
                 && ($meta['type'] ?? 'message')==='message' && empty($meta['is_spam']) && empty($meta['is_hidden'])
                 && !isset($meta['edited_at']) && empty($meta['forwarded']) && empty($meta['is_forwarded'])
@@ -314,6 +310,16 @@ final class Manager3IdeaSignals
         }
         if ($bursts) self::verifyBursts($pdo, $allowed, $bursts, $signals);
         return $signals;
+    }
+
+    /** A restored customer turn keeps the same calendar as a direct one. */
+    private static function timedIntent(string $text,array $meta,?int $at): array
+    {
+        $intent=self::intent($text,$meta)+['input_at'=>$at];
+        if ($at && $intent['ready_to_book'] && self::datedDecision($text,$when)) {
+            $intent['booking_day']=self::decisionDay($when,$at);
+        }
+        return $intent;
     }
 
     /** A clipped question can contain a travel emergency, never a proven buying decision. */
