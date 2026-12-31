@@ -114,7 +114,7 @@ final class Manager3IdeaValue
             if (!$allowed) continue;
             try {
                 $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover, array_intersect_key($packages,$allowed));
-                $profiles = $native = $saved = [];
+                $profiles = $native = $saved = $documentChecks = [];
                 foreach ($current as $id=>$item) {
                     $input = $inputs[$id] ?? [];
                     if ($cover) {
@@ -149,7 +149,7 @@ final class Manager3IdeaValue
                     if (($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
                 }
                 if ($profiles) {
-                    $saved=self::saved($pdo, $profiles, $inputs, $now, $cover);
+                    $saved=self::saved($pdo, $profiles, $inputs, $now, $cover,$documentChecks);
                     foreach ($saved as $id=>$value) {
                         if ($value === null) {
                             unset($out[$id]);
@@ -197,7 +197,21 @@ final class Manager3IdeaValue
                 }
                 // Save the original reason for audit before the deeper pass.
                 if ($cover) {
-                    $out=Manager3DialogueActivity::supplement($pdo,$current,$inputs,$out,$now,$crmChecks)+$out;
+                    // A current frozen outcome stays settled unless the
+                    // original procedure and a later turn are both proven.
+                    $reviewed=Manager3DialogueActivity::supplement($pdo,$current,$inputs,
+                        $out+array_fill_keys(array_keys($documentChecks),self::general()),$now,$crmChecks);
+                    foreach ($documentChecks as $id=>$_) {
+                        if (($reviewed[$id]['refinement']??null)==='procedure') unset($settled[$id]);
+                        else unset($reviewed[$id]);
+                    }
+                    $out=$reviewed+$out;
+                    foreach ($crmChecks as $id=>$review) {
+                        if (empty($review['documents_sent'])) continue;
+                        unset($out[$id]);
+                        if ($settled!==null) $settled[$id]=true;
+                        if ($unsupported!==null) $unsupported[$id]='documents_sent';
+                    }
                     $out=Manager3LeadActivity::refine($pdo,$current,$inputs,$out,$now,$crmChecks,$unsupported)+$out;
                 }
             } catch (PDOException $ignored) {
@@ -959,7 +973,7 @@ final class Manager3IdeaValue
         }
     }
 
-    private static function saved(PDO $pdo, array $profiles, array $inputs, int $now, bool $cover): array
+    private static function saved(PDO $pdo, array $profiles, array $inputs, int $now, bool $cover,array &$documentChecks): array
     {
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
         if (!$mysql) new ModeledConversionStream($pdo); // Registers the SQLite equivalent of SHA2.
@@ -1098,6 +1112,9 @@ final class Manager3IdeaValue
             }
             if ($prediction['status']==='known_outcome' || ($money['payment_hold_observed'] ?? false)) {
                 $out[$id] = null;
+                if ($cover && $money && !$money['payment_hold_observed'] && $prediction['status']==='known_outcome'
+                    && count($prediction['outcome_observations'])===1
+                    && $prediction['outcome_observations'][0]['kind']==='document_issuance') $documentChecks[$id]=true;
             } elseif (!$money || $prediction['status']==='access_denied') {
                 continue;
             } elseif ($row['sources_json']!==null) {

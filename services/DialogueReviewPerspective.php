@@ -41,6 +41,7 @@ trait DialogueReviewPerspective
         $allowed=[
             'before'=>['individual','excluded','no_input','clock','blocked','receipt','profile','other'],
             'after'=>['individual','excluded','general','exchange','customer','outbound','activity','history','request','stage','handoff','contact','assigned','inquiry','entry','attempt','recency',
+                'procedure','documents_sent','general_profile','general_document',
                 'general_restart','general_signal','general_source','general_event','general_link','general_date','general_boundary'],
             'priority'=>['sale','both','urgent','service','deferred','backlog','quiet','excluded','decision','checkout','request','review'],
         ];

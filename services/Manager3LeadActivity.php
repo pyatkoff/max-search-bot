@@ -13,7 +13,7 @@ final class Manager3LeadActivity
         if (!$current || count($current)>200 || $pdo->inTransaction()) return [];
         $allowed=[];
         foreach ($current as $id=>$item) {
-            if ($unsupported!==null) $unsupported[$id]=!empty($item['restart']) ? 'general_restart' : 'general_signal';
+            if ($unsupported!==null && isset($values[$id])) $unsupported[$id]=!empty($item['restart']) ? 'general_restart' : 'general_signal';
             $value=$values[$id]??null;
             if (!$value || $value['source']!=='baseline' || !empty($value['contextual'])
                 || array_diff_key($value,Manager3IdeaValue::general()+array_fill_keys([
@@ -22,9 +22,15 @@ final class Manager3LeadActivity
                 || $item['excluded'] || !empty($checks[$id]['excluded']) || ($item['context']['interest'] ?? null)==='decline'
                 || (string)$item['inbound_id']!==(string)$item['input_id']
                 || ($item['latest_message_id'] && $item['last_channel']!==$item['channel'])
-                || $item['input_at']>$now || !empty($item['restart'])) continue;
+                || $item['input_at']>$now || (!empty($item['restart']) && empty($checks[$id]['control']))) continue;
             if (array_key_exists($id,$inputs)) {
                 $input=$inputs[$id];
+                if (!empty($checks[$id]['detached']) && !empty($checks[$id]['control'])
+                    && is_array($input) && Manager3DialogueActivity::interruptedControl($item,$input,$now)) {
+                    $item['control_only']=$item['envelope_only']=true;
+                    $allowed[$id]=$item;
+                    continue;
+                }
                 // Binding and restrictions matter. Private queue fields and
                 // optional comparison diagnostics never enter the estimate.
                 if (!is_array($input) || !$input || !$item['input_id'] || isset($input['idea_preview'])
@@ -56,9 +62,18 @@ final class Manager3LeadActivity
         // Require independent authorisation, even if the message journal
         // is incomplete. A marker never grants access to message content.
         $markers=[];
-        Manager3DialogueActivity::scopes($pdo,$allowed,$mysql,$now,$markers,true);
+        Manager3DialogueActivity::scopes($pdo,$allowed,$mysql,$now,$markers,true,false,$unsupported);
         $allowed=array_intersect_key($allowed,$markers);
-        if (!$allowed) return [];
+        // A restart is a hard boundary. Only its own independently
+        // authenticated age can be used, never a previous CRM stage.
+        $out=[];
+        foreach ($allowed as $id=>$item) {
+            if (empty($item['restart'])) continue;
+            $value=self::controlValue($item,$checks[$id],$values[$id]);
+            if ($value) $out[$id]=$value;
+            unset($allowed[$id]);
+        }
+        if (!$allowed) return $out;
         if ($unsupported!==null) foreach ($allowed as $id=>$item) $unsupported[$id]='general_event';
         $marks=implode(',',array_fill(0,count($allowed),'?'));
         $open=Manager3ReadAccess::openPredicate($pdo);
@@ -203,7 +218,6 @@ final class Manager3LeadActivity
                 // Incomplete assignment storage cannot erase a verified event.
             }
         }
-        $out=[];
         foreach (array_diff_key($facts+$entries,$blocked) as $id=>$fact) {
             if (!empty($allowed[$id]['envelope_only'])) continue;
             $day=Manager3IdeaObligations::calendarDay($fact['day']);
@@ -258,11 +272,24 @@ final class Manager3LeadActivity
                 'refinement'=>$code]+$value;
         }
         try {
-            $out+=self::recency($pdo,array_diff_key($allowed,$out,$blocked),$values,$boundary,$today,$now,$mysql,$unsupported);
+            $out+=self::recency($pdo,array_diff_key($allowed,$out,$blocked),$values,$boundary,$today,$now,$mysql,$unsupported,$checks);
         } catch (PDOException $unavailable) {
             // Missing archive fields leave all existing estimates intact.
         }
         return $out;
+    }
+
+    private static function controlValue(array $item,array $check,array $value): ?array
+    {
+        $weight=$check['control'] ?? null;
+        if (!is_float($weight) || !is_finite($weight) || $weight<=0 || $weight>0.005
+            || ($check['input_id'] ?? null)!==(int)$item['input_id'] || !array_key_exists('at',$check)
+            || (string)$check['at']!==(string)$item['input_at']
+            || $item['channel']!==(!empty($item['restart']) ? 'telegram' : 'max')) return null;
+        $p=Manager3IdeaValue::general()['probability']*$weight;
+        if ($p>=$value['probability']) return null;
+        return ['probability'=>$p,'value_rub'=>(int)round($value['base_rub']*$p),
+            'contextual'=>true,'behavioural'=>true,'history_only'=>true,'refinement'=>'entry']+$value;
     }
 
     /**
@@ -272,7 +299,7 @@ final class Manager3LeadActivity
      * A manager action may increase the discount but cannot reset the age.
      */
     private static function recency(PDO $pdo,array $cases,array $values,array $boundary,DateTimeImmutable $today,
-        int $now,bool $mysql,?array &$unsupported): array
+        int $now,bool $mysql,?array &$unsupported,array $checks): array
     {
         if ($unsupported!==null) foreach ($cases as $id=>$item) $unsupported[$id]='general_link';
         $cases=array_filter($cases,static fn($r)=>!empty($r['input_id']) && !empty($r['latest_message_id']));
@@ -344,8 +371,18 @@ final class Manager3LeadActivity
                 if ($recorded->modify('+1 day')->format('Y-m-d')<$first) continue;
                 if ($recorded<$date) $date=$recorded;
             }
-            if ($transition && (!$transition['start']
-                || $date->modify('-1 day')->format('Y-m-d')<=Manager3IdeaObligations::calendarDay($transition['day']))) continue;
+            $start=Manager3IdeaObligations::calendarDay($transition['day'] ?? null);
+            if (!empty($item['control_only']) || ($transition && (!$transition['start']
+                || $date->modify('-1 day')->format('Y-m-d')<=$start))) {
+                // A same-day launch cannot date a previous enquiry. The
+                // control itself may date navigation. A verified transfer
+                // changes ownership without resetting the customer's age.
+                $action=$checks[$id] ?? [];
+                $sameSession=!$transition || $transition['type']==='admin_reassign'
+                    || ($transition['start'] && $start && ($action['local_date'] ?? '')>=$start && $day>=$start);
+                if ($sameSession && ($value=self::controlValue($item,$action,$values[$id]))) $out[$id]=$value;
+                continue;
+            }
             if ($unsupported!==null) $unsupported[$id]='general_signal';
             // Archive dates are not UTC instants. Leave a one-day margin
             // and never promote recency to buying intent or a reminder.
