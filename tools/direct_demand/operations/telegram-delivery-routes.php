@@ -333,7 +333,8 @@ final class TelegramDeliveryRoutes
                 : ($h['reason']??null)==='unconfirmed_provider_attempt_unchanged');
     }
 
-    /** Skip only a newer observation of an unchanged, recently confirmed public caption.
+    /** Keep an unchanged, recently confirmed caption when selection moves in either
+     * direction. Equal observation times still require the existing tie checks.
      * The timestamp is the sole ignored visible field. Do not advance the receipt or
      * infer confirmation for a previous refusal, historical mark or different route. */
     public static function sameFreshTerms(array $s,?array $prior,array $next,int $now):bool
@@ -347,7 +348,7 @@ final class TelegramDeliveryRoutes
             || !is_string($next['observed_at']??null) || !is_string($next['block']??null))return false;
         $previous=tg279Epoch($prior['observed_at']);
         $current=tg279Epoch($next['observed_at']);
-        if($now-$previous<0 || $now-$previous>=86400 || $current<=$previous || $current>$now)return false;
+        if($now-$previous<0 || $now-$previous>=86400 || $current===$previous || $current>$now || $now-$current>=129600)return false;
         $local=static fn(int $at):string=>(new DateTimeImmutable('@'.$at))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i');
         $suffix=static fn(int $at):string=>"\nЦена найдена мониторингом ".$local($at)." МСК. Стоимость и наличие могут измениться.";
         $tail=$suffix($current);
