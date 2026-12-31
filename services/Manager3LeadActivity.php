@@ -22,11 +22,11 @@ final class Manager3LeadActivity
                 || $item['excluded'] || !empty($checks[$id]['excluded']) || ($item['context']['interest'] ?? null)==='decline'
                 || (string)$item['inbound_id']!==(string)$item['input_id']
                 || ($item['latest_message_id'] && $item['last_channel']!==$item['channel'])
-                || $item['input_at']>$now || (!empty($item['restart']) && empty($checks[$id]['control']))) continue;
+                || $item['input_at']>$now || (!empty($item['restart']) && $item['channel']!=='telegram')) continue;
+            if (!empty($item['restart'])) $item['control_only']=$item['envelope_only']=true;
             if (array_key_exists($id,$inputs)) {
                 $input=$inputs[$id];
-                if (!empty($checks[$id]['detached']) && !empty($checks[$id]['control'])
-                    && is_array($input) && Manager3DialogueActivity::interruptedControl($item,$input,$now)) {
+                if (is_array($input) && Manager3DialogueActivity::interruptedControl($item,$input,$now)) {
                     $item['control_only']=$item['envelope_only']=true;
                     $allowed[$id]=$item;
                     continue;
@@ -68,7 +68,7 @@ final class Manager3LeadActivity
         // authenticated age can be used, never a previous CRM stage.
         $out=[];
         foreach ($allowed as $id=>$item) {
-            if (empty($item['restart'])) continue;
+            if (empty($item['restart']) || empty($checks[$id]['control'])) continue;
             $value=self::controlValue($item,$checks[$id],$values[$id]);
             if ($value) $out[$id]=$value;
             unset($allowed[$id]);
@@ -89,6 +89,7 @@ final class Manager3LeadActivity
             return $mysql ? "JSON_UNQUOTE($value)" : $value;
         };
         $source=$field('source_key');
+        $reason=$field('reason');
         $sourceIsText=$mysql ? "JSON_TYPE(JSON_EXTRACT($payload,'$.source_key'))='STRING'"
             : "JSON_TYPE($payload,'$.source_key')='text'";
         $project=$field('project_key');
@@ -100,6 +101,8 @@ final class Manager3LeadActivity
                 $frontier frontier,
                 e.id event_id,e.event_type,e.actor_type,e.actor_id,e.created_at,
                 $project AS event_project,$channel AS event_channel,
+                CASE WHEN e.event_type='ai_resumed' THEN $reason END AS resume_reason,
+                CASE WHEN e.event_type='ai_resumed' THEN JSON_EXTRACT($payload,'$._recorded_clock') END AS resume_clock,
                 CASE WHEN e.event_type='bot_started' THEN ($sourceIsText AND LENGTH(TRIM($source)) BETWEEN 1 AND 128) END AS sourced,
                 CASE WHEN e.event_type='manager_reassigned' THEN $to
                     WHEN e.event_type='manager_selection_referral' THEN $referral END AS target,
@@ -171,7 +174,12 @@ final class Manager3LeadActivity
                     'conversation_reopened'=>$owned ? 'reopen' : null,
                     default=>null,
                 };
+                $resumeAt=$r['resume_clock']===null ? null
+                    : ConversationRecordClock::read('{"_recorded_clock":'.$r['resume_clock'].'}');
                 $boundary[$id]=['id'=>$r['event_id'],'type'=>$type,'day'=>$r['created_at'],
+                    'resumed'=>$r['event_type']==='ai_resumed' && $r['actor_type']==='customer' && $r['actor_id']===null
+                        && in_array($r['resume_reason'],['handoff_cancelled','customer_cancelled_handoff'],true)
+                        && ($r['resume_clock']===null || ($resumeAt && $resumeAt<=$item['input_at'])),
                     'start'=>$r['event_type']==='bot_started' && $r['actor_type']==='system' && $r['actor_id']===null];
                 if ($r['event_type']==='bot_started' && $r['channel']==='max' && $r['actor_type']==='system'
                     && $r['actor_id']===null && $r['sourced']) {
@@ -292,6 +300,36 @@ final class Manager3LeadActivity
             'contextual'=>true,'behavioural'=>true,'history_only'=>true,'refinement'=>'entry']+$value;
     }
 
+    /** When a journal is incomplete, a received command can only
+     * lower the prior. No text, CRM stage or earlier turn is reused. */
+    private static function envelopeControl(array $item,array $row,array $meta,?int $at,int $days,int $now): array
+    {
+        $launch=!empty($item['restart']);
+        $source=$meta['source_key']??null;
+        if (!$row['received'] || ($row['sender_type']==='manager' && $item['status']!=='manager')
+            || !is_string($source) || trim($source)==='' || strlen($source)>128
+            || !empty($meta['linked_message']) || !empty($meta['attachments'])
+            || !in_array($meta['type']??'message',$launch ? ['message','start'] : ['callback'],true)) return [];
+        $tail=json_decode($row['tail_meta']??'',true,32);
+        if (!is_array($tail) || !empty($tail['is_bot']) || ($tail['project_key']??'anytour')!=='anytour'
+            || !empty($tail['is_hidden']) || !empty($tail['is_deleted']) || !empty($tail['is_spam'])
+            || !empty($tail['forwarded']) || !empty($tail['is_forwarded']) || !empty($tail['forward_origin'])
+            || !empty($tail['linked_message']) || isset($tail['edited_at'])) return [];
+        if (array_key_exists('_recorded_clock',$tail)) {
+            $last=ConversationRecordClock::read($row['tail_meta']);
+            if (!$last || $last>$now || $last<$at) return [];
+        }
+        $mid=(int)$item['input_id'];
+        if (array_key_exists('_manager_reply_boundary',$tail)) {
+            $proof=$tail['_manager_reply_boundary'];
+            if ($row['sender_type']!=='manager' || ($proof['version']??null)!==1 || count($proof)!==3
+                || !in_array($proof['customer_message_id']??null,[0,$mid],true)
+                || !is_int($proof['request_event_id']??null) || $proof['request_event_id']<0) return [];
+        }
+        $age=$at===null ? max(0,$days-1) : max($days-1,($now-$at)/86400);
+        return ['input_id'=>$mid,'at'=>$at,'control'=>($launch ? 0.0005 : 0.000325)/(1+$age/14)];
+    }
+
     /**
      * An incomplete import can have no usable CRM event. Recheck the
      * envelope of the last customer action and the current conversation
@@ -315,7 +353,8 @@ final class Manager3LeadActivity
         $tailSource=$verified('y');
         $sql="SELECT c.id,c.channel,c.customer_id,c.customer_channel_id,c.status,c.manager_id,c.source_id,
                 c.started_at,c.last_message_at,i.id input_id,i.created_at action_date,t.id latest_message_id,
-                t.created_at tail_date,t.sender_type,
+                t.created_at tail_date,t.sender_type,TRIM(i.external_message_id)<>'' received,
+                CASE WHEN t.metadata_json IS NULL THEN '{}' WHEN LENGTH(t.metadata_json)<=8192 THEN t.metadata_json END tail_meta,
                 CASE WHEN i.metadata_json IS NULL THEN '{}' WHEN LENGTH(i.metadata_json)<=8192 THEN i.metadata_json END AS meta,
                 (SELECT MAX(e.id) FROM conversation_events e$events WHERE e.conversation_id=c.id AND e.event_type IN
                     ('ai_resumed','bot_started','manager_reassigned','manager_selection_referral','manager_released',
@@ -378,8 +417,12 @@ final class Manager3LeadActivity
                 // control itself may date navigation. A verified transfer
                 // changes ownership without resetting the customer's age.
                 $action=$checks[$id] ?? [];
+                $resumed=$item['channel']==='max' && !empty($transition['resumed']);
                 $sameSession=!$transition || $transition['type']==='admin_reassign'
-                    || ($transition['start'] && $start && ($action['local_date'] ?? '')>=$start && $day>=$start);
+                    || (($transition['start'] || $resumed) && $start && $date->format('Y-m-d')>=$start && $day>=$start);
+                if ($sameSession && !$action && ($resumed || !empty($item['control_only']))) {
+                    $action=self::envelopeControl($item,$r,$meta,$at,$today->diff($date)->days,$now);
+                }
                 if ($sameSession && ($value=self::controlValue($item,$action,$values[$id]))) $out[$id]=$value;
                 continue;
             }
