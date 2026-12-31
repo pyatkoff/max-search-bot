@@ -5,7 +5,7 @@
  */
 class ManagerRequestService
 {
-    public static function prepare($chatId, string $name = '', bool $fromTours = false): array
+    public static function prepare($chatId, string $name = '', bool $fromTours = false, bool $needsComplete = false): array
     {
         $claim = MaxSearchApi::getLastClaimForChat($chatId);
         $created = false;
@@ -24,10 +24,10 @@ class ManagerRequestService
             'manual_callback'=>'phone_manual',
             'back_callback'=>$fromTours ? 'tours_checked' : 'back_check',
             'text'=>self::messageText(),
-            'online_text'=>self::onlineMessageText(),
-            'working_wait_text'=>self::workingWaitMessageText(),
+            'online_text'=>self::onlineMessageText($needsComplete),
+            'working_wait_text'=>self::workingWaitMessageText($needsComplete),
             'fallback_text'=>self::fallbackMessageText(),
-            'outside_hours_text'=>self::outsideHoursMessageText(),
+            'outside_hours_text'=>self::outsideHoursMessageText($needsComplete),
         ];
     }
 
@@ -47,15 +47,21 @@ class ManagerRequestService
             . "\nПока можете написать ваш вопрос ниже";
     }
 
-    public static function onlineMessageText(): string
+    private static function confirmationIntro(bool $needsComplete): string
     {
         return "👩‍💼 <b>Запрос передан менеджеру</b>\n\n"
+            . ($needsComplete ? "Менеджер проверит варианты по вашим условиям, итоговую стоимость за всех туристов и возможные доплаты.\n" : '');
+    }
+
+    public static function onlineMessageText(bool $needsComplete = false): string
+    {
+        return self::confirmationIntro($needsComplete)
             . "Он ответит в этом чате. Если хотите что-то добавить, напишите здесь.";
     }
 
-    public static function workingWaitMessageText(): string
+    public static function workingWaitMessageText(bool $needsComplete = false): string
     {
-        return self::onlineMessageText();
+        return self::onlineMessageText($needsComplete);
     }
 
     public static function fallbackMessageText(): string
@@ -65,10 +71,20 @@ class ManagerRequestService
             . "Если удобнее, можно продолжить ждать ответ прямо в этом чате.";
     }
 
-    public static function outsideHoursMessageText(): string
+    public static function outsideHoursMessageText(bool $needsComplete = false): string
     {
-        return "👩‍💼 <b>Запрос передан менеджеру</b>\n\n"
+        return self::confirmationIntro($needsComplete)
             . "Он ответит в этом чате в рабочее время: с 11:00 до 21:00 МСК.\n"
             . "Если хотите что-то добавить, напишите здесь.";
+    }
+
+    /** Match only the actual acknowledgements, including those already in history. */
+    public static function isConfirmation(?string $text, bool $allowPlain = false): bool
+    {
+        foreach ([self::onlineMessageText(), self::outsideHoursMessageText(),
+            self::onlineMessageText(true), self::outsideHoursMessageText(true)] as $message) {
+            if ($text === $message || ($allowPlain && $text === strip_tags($message))) return true;
+        }
+        return false;
     }
 }

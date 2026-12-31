@@ -330,6 +330,19 @@ class DialogueView
         return $ok;
     }
 
+    private static function searchGuidance($chatId, string $message): string
+    {
+        if (!isset(MaxSearchApi::$statusContryChoose) || !is_callable([DestinationResolver::class, 'getStored'])
+            || !isset(DestinationResolver::getStored($chatId)['requested_resort'])) return $message;
+        $saved = MaxSearchApi::getSavedData($chatId);
+        $place = DestinationResolver::summaryResort($chatId, (int)($saved[MaxSearchApi::$statusContryChoose] ?? 0));
+        if ($place === '') return $message;
+        if (!TourSearchHandoffService::inResortWindow($saved[MaxSearchApi::$statusDate] ?? null)) {
+            return "Место отдыха — $place. Дата вне периода поиска на сайте. В сообщении с итогами выберите «Подобрать с менеджером» или «Изменить параметры».";
+        }
+        return "Место отдыха — $place. На сайте проверьте его в фильтрах.\n\n".$message;
+    }
+
     public static function checkTextGuidance($chatId, string $advice = ''): bool
     {
         $message = $advice !== ''
@@ -337,7 +350,7 @@ class DialogueView
             : "Параметры пока не изменены.\n\nДля просмотра туров и цен по собранным условиям нажмите «Показать туры» в сообщении с итогами. Если интересует конкретный отель или нужна помощь с выбором — «Подобрать с менеджером». Чтобы изменить условия, используйте «Изменить параметры».";
         return (bool)IntegrationRegistry::messenger()->sendWithButtons(
             $chatId,
-            $message,
+            $advice === '' ? self::searchGuidance($chatId, $message) : $message,
             ButtonFactory::rows(ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры', 'edit_params')))
         );
     }
@@ -346,7 +359,7 @@ class DialogueView
     {
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            "Чтобы посмотреть актуальные цены по собранным условиям, нажмите «Показать туры» в сообщении с итогами. Если нужна стоимость именно конкретного отеля, выберите «Подобрать с менеджером». Параметры поиска останутся без изменений."
+            self::searchGuidance($chatId, "Чтобы посмотреть актуальные цены по собранным условиям, нажмите «Показать туры» в сообщении с итогами. Если нужна стоимость именно конкретного отеля, выберите «Подобрать с менеджером». Параметры поиска останутся без изменений.")
         );
     }
 
@@ -356,7 +369,7 @@ class DialogueView
         // The existing check screen owns its original three actions.
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            'Поняла, вас интересует конкретный отель. Чтобы проверить именно его по вашим условиям, выберите «Подобрать с менеджером» в сообщении с итогами. Кнопка «Показать туры» откроет общий поиск по сохранённым условиям — наличие этого отеля пока не подтверждено.'
+            self::searchGuidance($chatId, 'Поняла, вас интересует конкретный отель. Чтобы проверить именно его по вашим условиям, выберите «Подобрать с менеджером» в сообщении с итогами. Кнопка «Показать туры» откроет общий поиск по сохранённым условиям — наличие этого отеля пока не подтверждено.')
         );
     }
 
@@ -364,7 +377,7 @@ class DialogueView
     {
         return (bool)IntegrationRegistry::messenger()->send(
             $chatId,
-            'Посмотреть варианты по вашим условиям можно кнопкой «Показать туры» в сообщении с итогами. Если нужна помощь с выбором, нажмите «Подобрать с менеджером» там же.'
+            self::searchGuidance($chatId, 'Посмотреть варианты по вашим условиям можно кнопкой «Показать туры» в сообщении с итогами. Если нужна помощь с выбором, нажмите «Подобрать с менеджером» там же.')
         );
     }
 

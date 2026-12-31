@@ -22,9 +22,7 @@ final class ManagerGhostIntakeAdvice
         if (!in_array($handoff['sender_type'] ?? '', ['ai','system'], true)
             || ($intent && (($intent['status'] ?? '')!=='post_hotel' || ($intent['version_id'] ?? null)!==$post['version_id']))
             || !empty($post['current_price_verified']) || !empty($post['requires_explicit_reuse_for_message_id'])) return null;
-        $online = ManagerRequestService::onlineMessageText();
-        $later = ManagerRequestService::outsideHoursMessageText();
-        if (!in_array(trim($handoff['text']), [$online,strip_tags($online),$later,strip_tags($later)], true)) return null;
+        if (!ManagerRequestService::isConfirmation(trim($handoff['text']), allowPlain:true)) return null;
 
         $text = $post['text'];
         if (!preg_match('~\d[\d\h]{3,}(?:,\d{1,2})?\h*(?:₽|руб\b|рублей\b|rub\b)~iu',$text)) return null;

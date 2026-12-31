@@ -698,6 +698,10 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostQuickReply.php';
         str_contains($result['after_empty']['draft']??'','во Вьетнам')
         &&str_contains($result['after_empty']['draft'],'на 3 ночи?')
         &&$result['after_empty']['evidence_message_ids']===[5,6,7,8,9]);
+    $completed=$other;
+    $completed['messages'][6]['text']=ManagerRequestService::onlineMessageText(true);
+    preparedReplyCheck('completed intake acknowledgement preserves the same quick reply evidence',
+        ManagerGhostQuickReply::candidate($completed,9)===$result);
     $plain=['next_action'=>'check_offer','draft'=>'Для расчёта тура во Вьетнам из Уфы с 14.06 по 18.06 на четверых взрослых и ребёнка нужно проверить рейсы, доступное размещение и общую стоимость.'];
     preparedReplyCheck('an isolated list of checks is a recap but additions, promises and questions survive',
         ManagerGhostQuickReply::priceRecap($plain)

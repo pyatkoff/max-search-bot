@@ -152,6 +152,11 @@ require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
     }
 
     $offer = $run($price,'check_offer',null,$post);
+    $completed = $price;
+    $completed[12][1] = strip_tags(ManagerRequestService::outsideHoursMessageText(true));
+    $next = $run($completed,'check_offer',null,$post);
+    preparedReplyCheck('a price follow-up after the plain completed intake still uses the original post',
+        $next['kind']==='fallback' && $next['stored']['draft']===$offer['stored']['draft']);
     $window = $run($dates,'clarify',$recap);
     $quote = $offer['stored']['draft'] ?? '';
     $text = $window['stored']['draft'] ?? '';

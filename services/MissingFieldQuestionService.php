@@ -196,6 +196,10 @@ class MissingFieldQuestionService
                 ConversationRecorder::expectDestinationQuestion($chatId, $options['sol_input'], $text);
             }
         }
+        if ($field === 'adults' && !empty($options['confirmed_resort'])) {
+            $place = htmlspecialchars($options['confirmed_resort'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+            $text = "Место отдыха — $place. ".$text;
+        }
         return IntegrationRegistry::messenger()->send($chatId, $text);
     }
 

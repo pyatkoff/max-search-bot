@@ -765,9 +765,17 @@ try {
         IntegrationRegistry::useMessenger($platform==='max'?$maxMessenger:$messenger);
         $incoming=['platform'=>$platform,'type'=>'message','source_key'=>$before['entry_channel'],'message_id'=>'fixture.qualified.'.$user,'text'=>'10 января 2027',
             'user'=>['chat_id'=>$chat,'external_user_id'=>$user,'first_name'=>'Fixture']];
+        $sendBefore=count($sent);
         $qualDispatcher->dispatch($incoming);
         $after=cpeConversation($platform,$user);
         cpeCheck('real reply completes needs and queues exactly once: '.$platform,[$after['status'],cpeEventCount($id,'manager_request')],['waiting_manager',1]);
+        $confirmation=$sent[$sendBefore]['payload']??[];
+        $text=$confirmation['text']??'';
+        cpeCheck('one completed intake explains the checks without starting a search: '.$platform,
+            [count($sent)-$sendBefore,cpeEventCount($id,'waiting_manager'),str_contains($text,'варианты по вашим условиям'),
+             str_contains($text,'итоговую стоимость за всех туристов'),str_contains($text,'возможные доплаты'),
+             array_column(array_merge(...cpeButtons($confirmation)),'callback_data')],
+            [1,1,true,true,true,['back_check']]);
         cpeCheck('qualification preserves exact post context for the collector: '.$platform,[$postSeen['publication_id']??null,$postSeen['version_id']??null,$postSeen['text']??null],[$publications[$platform]['publication_id'],$publications[$platform]['version_id'],$platform.' исходный тур']);
         cpeCheck('qualification context has no invented media or live price: '.$platform,[isset($postSeen['media_url']),isset($postSeen['price']),$postSeen['historical_publication']??false],[false,false,true]);
         cpeCheck('qualification preserves routing source at handoff: '.$platform,$after['source_id'],$before['source_id']);
@@ -1058,6 +1066,8 @@ try {
         $dispatcher->dispatch(['platform'=>$platform,'type'=>'callback','callback_data'=>'source_choice_manager',
             'user'=>['chat_id'=>$platform==='max'?-$user:$user,'external_user_id'=>$user]]);
         cpeCheck('explicit manager choice bypasses remaining needs: ' . $platform,cpeConversation($platform,$user)['status'],'waiting_manager');
+        cpeCheck('an explicit manager request keeps the original acknowledgement: '.$platform,
+            in_array(end($sent)['payload']['text']??'',[ManagerRequestService::onlineMessageText(),ManagerRequestService::outsideHoursMessageText()],true));
         if ($status === 'manager') $pdo->prepare("UPDATE conversations SET status='manager',manager_id=7 WHERE id=?")->execute([$id]);
         $before = cpeConversation($platform, $user);
         $postContext = $registry->managerContext($id, 'anytour');

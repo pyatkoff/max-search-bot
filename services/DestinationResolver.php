@@ -101,6 +101,7 @@ class DestinationResolver
     public static function standaloneResortCountry(string $name): string
     {
         if (preg_match('/\Aхайнань?\z/iuD', $name)) return 'Китай';
+        if (preg_match('/\Aстамбул\z/iuD', $name)) return 'Турция';
         if (strlen($name) > 128 || (!preg_match('/\A\p{L}+\z/u', $name)
             && !DestinationHintService::isStandaloneCompoundResort($name))) return '';
         return DestinationHintService::countryFromText($name);
@@ -111,17 +112,47 @@ class DestinationResolver
     {
         if (strlen($text) > 192) return null;
         $text = rtrim(trim($text), '.!');
+        $text = preg_replace('/\A(?:в\h+)?турци[ию](?=[,\h])/iu', 'Турция', $text);
         $parts = [[$text, '']];
         if (preg_match('/\A(\p{L}+)(?:\h*[,.]\h*|\h+)(.+)\z/uD', $text, $m)) $parts[] = [$m[2], $m[1]];
         if (preg_match('/\A(.+?)(?:\h*[,.]\h*|\h+)(\p{L}+)\z/uD', $text, $m)) $parts[] = [$m[1], $m[2]];
         foreach ($parts as [$name, $qualifier]) {
             if (preg_match('/\A(?:на\h+)?(?:остров\h+|о\.\h*)?хайнань?\z/iuD', $name)) $name = 'Хайнань';
+            if (preg_match('/\A(?:в\h+)?стамбуле?\z/iuD', $name)) $name = 'Стамбул';
             $country = self::standaloneResortCountry($name);
             if ($country !== '' && ($qualifier === '' || self::norm($qualifier) === self::norm($country))) {
                 return ['name'=>$name, 'country'=>$country];
             }
         }
         return null;
+    }
+
+    /** A destination clause at the start of a trip, followed by labelled trip facts.
+     * The caller has removed only a verified departure. Never promote a place mentioned in passing. */
+    public static function tripResort(string $text): ?array
+    {
+        $text = trim($text);
+        if (strlen($text) > 1024 || self::countryChoiceText($text) === null) return null;
+        $parts = preg_split('~[,\s]+(?=(?:на\s+|с\s+)?\d|(?:вдво[её]м|двое|трое|без детей|завтраки?|вылет)\b)~iu', $text, 2);
+        if (!$parts || count($parts) !== 2) return null;
+        $head = preg_replace('~\A(?:(?:хочу|хотим|нужен|нужна|едем|летим)\s+)?(?:(?:тур|пут[её]вка|отдых)\s+)?(?:в\s+)?~iu', '', $parts[0]);
+        $answer = self::requestedResort($head);
+        if (!$answer) return null;
+        // Check the entire suffix, not just its first number. The collectors
+        // still own interpretation (notably days vs nights and date windows).
+        require_once __DIR__.'/DepartureCityResolver.php';
+        return DepartureCityResolver::hasSupportedTripFacts($parts[1], destination:true) ? $answer : null;
+    }
+
+    /** Accept a first refinement of a confirmed country, without replacing an earlier selection. */
+    public static function refineCountry($chatId, string $text): string
+    {
+        $answer = self::requestedResort($text);
+        if (!$answer || ProjectConfig::projectId() !== 'anytour' || MaxSearchApi::getEditMode($chatId) !== '') return '';
+        $country = MaxSearchApi::getAiSearchContext($chatId)['country'] ?? '';
+        if ($country !== $answer['country'] || self::resortForCountry($chatId, $country) !== '') return '';
+        self::resolveAndStore($chatId, $text, destinationAnswer:true);
+        return self::resortForCountry($chatId, $country);
     }
 
     /** Only the customer's choice for this trip and country, never an inferred hotel region. */
@@ -175,7 +206,7 @@ class DestinationResolver
         return self::summaryResort($chatId, (int)($claim['UF_COUNTRY'] ?? 0));
     }
 
-    public static function resolveAndStore($chatId, $text, ?array $resort = null, bool $destinationAnswer = false)
+    public static function resolveAndStore($chatId, $text, ?array $resort = null, bool $destinationAnswer = false, bool $collectTrip = false)
     {
         $text = trim((string)$text);
         if ($text === '' || ($resort !== null && $resort !== self::resortAnswer($text))) return [];
@@ -207,16 +238,18 @@ class DestinationResolver
             $country = self::findCountryByName($resort['country']);
             if ((int)($country['UF_CID'] ?? 0) <= 0) return [];
         }
-        $answer = ($destinationAnswer || isset($old['requested_resort'])) ? self::requestedResort($text) : null;
+        $trip = $collectTrip ? self::tripResort($text) : null;
+        $answer = $trip ?? (($destinationAnswer || isset($old['requested_resort'])) ? self::requestedResort($text) : null);
         // A repeat on a later step neither selects a new resort nor discards the original choice.
         if (!$destinationAnswer && $answer && ($current['country'] ?? '') === $answer['country']) {
             $previous = self::resortForCountry($chatId, $answer['country']);
             if ($previous !== '') {
+                if ($trip && self::norm($previous) === self::norm($trip['name'])) return ['trip_resort_confirmed'=>true];
                 if (self::norm($previous) !== self::norm($answer['name'])) self::forgetRequestedResort($chatId);
                 return [];
             }
         }
-        $preference = $destinationAnswer ? $answer : null;
+        $preference = $destinationAnswer ? $answer : $trip;
         if ($preference && !empty($current['country']) && $current['country'] !== $preference['country']) return [];
         $mentioned = $preference ? self::findCountryByName($preference['country'])
             : ($resort === null && $choiceText !== '' ? self::findCountryInText($choiceText) : null);
@@ -326,6 +359,10 @@ class DestinationResolver
         } elseif ($display || isset($old['requested_resort'])) {
             // The country can be applied later in this turn by the parameter collector.
             self::store($chatId,$display);
+        }
+        if ($collectTrip && $preference && $requested
+            && self::resortForCountry($chatId, $preference['country']) === $preference['name']) {
+            $data['trip_resort_confirmed'] = true;
         }
         return $data;
     }

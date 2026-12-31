@@ -41,7 +41,8 @@ class ManagerHandoffDispatchService
         return ManagerRequestService::sourceEntryMessageText(ManagerAvailabilityService::withinWorkingHours($now));
     }
 
-    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false, ?int $now = null, bool $sourceEntry = false, ?string $callWindow = null): array
+    public static function dispatch($chatId, string $platform, string $name = '', bool $fromTours = false,
+        ?int $now = null, bool $sourceEntry = false, ?string $callWindow = null, bool $needsComplete = false): array
     {
         $platform = strtolower(trim($platform));
         $conversation = ConversationControlService::statusByChat($platform, $chatId);
@@ -73,7 +74,7 @@ class ManagerHandoffDispatchService
         }
 
         try {
-            $model = ManagerRequestService::prepare($chatId, $name, $fromTours);
+            $model = ManagerRequestService::prepare($chatId, $name, $fromTours, $needsComplete);
             MaxSearchApi::deletePrevMessage($chatId);
             $buttons = [[['text'=>'Вернуться к боту · отменить ожидание','callback_data'=>(string)$model['back_callback']]]];
             if ($withinWorkingHours) {

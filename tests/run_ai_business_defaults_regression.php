@@ -60,7 +60,9 @@ $r = AiBusinessDefaultsService::apply(['_error'=>true], 'Египет', []);
 abdCheck('error payload preserved', $r, ['_error'=>true]);
 
 $source = (string)file_get_contents(__DIR__ . '/../handlers/AiMessageHandler.php');
-abdCheck('handler uses defaults service', strpos($source, 'AiBusinessDefaultsService::apply($ai, $userText, $current)') !== false, true);
+abdCheck('handler uses defaults service with destination policy', strpos($source, 'AiBusinessDefaultsService::apply($ai, $userText, $current, $hotelDefaults)') !== false, true);
+$urban = AiBusinessDefaultsService::apply(['parameters'=>['meal'=>'all_inclusive']], 'Вдвоём', ['country'=>'Турция','city'=>'Самара'], false);
+abdCheck('deferral preserves explicit meals and independent party inference', $urban['parameters'], ['meal'=>'all_inclusive','adults'=>2,'children'=>0]);
 abdCheck('handler no longer owns Turkey Egypt defaults', strpos($source, "in_array(\$countryKey, ['турция','египет'], true)") === false, true);
 
 echo "\n--------------------------\n";

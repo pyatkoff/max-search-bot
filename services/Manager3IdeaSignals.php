@@ -115,7 +115,7 @@ final class Manager3IdeaSignals
                 if (!is_array($ack) || array_key_exists('ghost_handoff_ack_for',$ack) || array_key_exists('ghost_bot_reply_for',$ack)
                     || ($ack['has_buttons'] ?? null)!==true || ($ack['type'] ?? 'message')!=='message'
                     || !empty($ack['attachments']) || !empty($ack['linked_message']) || !empty($ack['forward_origin'])
-                    || !in_array($r['body'],[ManagerRequestService::onlineMessageText(),ManagerRequestService::outsideHoursMessageText()],true)
+                    || !ManagerRequestService::isConfirmation($r['body'])
                     || $input!==(int)$r['previous_id'] || !ManagerGhostHandoff::dispatched($r['dispatch_json'],$input)
                     || $sent!==$work[$id]['since'] || $sent<$inputs[$id]['input_at'] || $at===null || $at<$sent) continue;
                 $inputs[$id]['form_dispatch']=['id'=>$input,'at'=>$at];

@@ -201,11 +201,10 @@ final class ManagerGhostQuickReply
     private static function handoff(string $text): bool
     {
         $text=trim($text);
-        foreach([ManagerRequestService::sourceEntryMessageText(true),ManagerRequestService::sourceEntryMessageText(false),
-            ManagerRequestService::onlineMessageText(),ManagerRequestService::outsideHoursMessageText()] as $greeting){
+        foreach([ManagerRequestService::sourceEntryMessageText(true),ManagerRequestService::sourceEntryMessageText(false)] as $greeting){
             if($text===$greeting||$text===strip_tags($greeting))return true;
         }
-        return false;
+        return ManagerRequestService::isConfirmation($text,allowPlain:true);
     }
 
     private static function normalize(string $text): string

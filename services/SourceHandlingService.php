@@ -294,7 +294,8 @@ class SourceHandlingService
         $user=(array)($incoming['user']??[]);
         $name=trim(trim((string)($user['first_name']??'')).' '.trim((string)($user['last_name']??'')));
         if($name==='')$name=trim((string)($user['username']??''));
-        $handoff=ManagerHandoffDispatchService::dispatch($chatId,$platform,$name,false,null,$sourceEntry);
+        $handoff=ManagerHandoffDispatchService::dispatch($chatId,$platform,$name,false,null,$sourceEntry,
+            null,$reason==='source_needs_complete');
         ConversationRecorder::eventByChat($platform,$chatId,'manager_request',[
             'source'=>$reason,
             'manager_available'=>$handoff['manager_available'],

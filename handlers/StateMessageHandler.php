@@ -25,6 +25,11 @@ class StateMessageHandler
             if($status==MaxSearchApi::$statusAdults)
             {
                 $adultText = (string)($message['text'] ?? '');
+                if (is_callable([DestinationResolver::class, 'refineCountry']) && RuntimeStorage::usesMysql()
+                    && ($place = DestinationResolver::refineCountry($chat_id, $adultText)) !== '') {
+                    self::send($chat_id, "Место отдыха — $place. Сколько взрослых поедет?");
+                    return;
+                }
                 // A tourist can answer the adults question with the whole party
                 // composition. Do not commit only the adults fragment and then
                 // ask again for child data that is already present in this turn.
