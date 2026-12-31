@@ -207,10 +207,11 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
             $silent=in_array($argv[3],['missed','revoked'],true);
             echo "armed\n";fflush(STDOUT);
             $slot=$argv[2].'/manager_ghost_signal_slot_0';
+            $pending=$argv[2].'/pending-'.$argv[3];
             $until=hrtime(true)+1500000000;
             do{
                 clearstatcache(true,$slot);
-                if(@filesize($slot)===32)break;
+                if(@filesize($slot)===32&&is_file($pending))break;
                 if(hrtime(true)>$until)exit(4);
                 usleep(1000);
             }while(true);
@@ -240,7 +241,13 @@ require_once dirname(__DIR__,2).'/services/ManagerGhostWatch.php';
             $file=$dir.'/shared.sqlite';
             $pdo->mutate('VACUUM INTO '.$pdo->quote($file));
             $shared=new PDO('sqlite:'.$file);
-            $shared->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PreparedReplyStatement::class,[WeakReference::create($pdo)]]);
+            // Subscription precedes the first SQL read. A paused reader must
+            // observe pending before the child can publish the simulated change.
+            $pending=$dir.'/pending-'.$case;
+            $observed=static function()use($pending):void{
+                if(!is_file($pending)&&!touch($pending))throw new RuntimeException('fixture_pending_marker');
+            };
+            $shared->setAttribute(PDO::ATTR_STATEMENT_CLASS,[PreparedReplyStatement::class,[WeakReference::create($pdo),$observed]]);
             $connection->setValue(null,$shared);
             try{
                 $proc=proc_open([PHP_BINARY,'-r',$publisher,dirname(__DIR__,2),$dir,$case],
