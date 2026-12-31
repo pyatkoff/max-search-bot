@@ -358,3 +358,37 @@ foreach([2591,66860] as $tv){
 }
 echo "historical_telegram_checks=$checks\n";
 
+// Exercise actual admission and scheduling blocks, with no editor or network.
+function slot_block(string $file,string $start,string $end):string {
+    $source=file_get_contents(__DIR__.'/'.$file);
+    if(substr_count($source,$start)!==1)throw new RuntimeException('slot_block_changed');
+    $body=explode($start,$source,2)[1];
+    if(!str_contains($body,$end))throw new RuntimeException('slot_block_end');
+    return $start.explode($end,$body,2)[0];
+}
+function slot_need(bool $condition):void{if(!$condition)throw new RuntimeException('slot_assertion');}
+$admit=slot_block('monitor-price-after-collection.php','        $slot=intdiv($started-60,300)*300+60;','        $calculated=');
+$divide=str_replace('time()','$clock',slot_block('monitor-price-delivery.php','            $adsUntil=$queue ?','            TelegramDelivery::run('));
+$base=strtotime('2026-12-31T09:21:00Z');
+foreach([0,300,600,2100,3600] as $cycle){
+    $origin=$base+$cycle;
+    foreach([0,9,59,60,180,299] as $offset)foreach([true,false] as $scoped)foreach([120,178,840] as $cap){
+        $started=$origin+$offset;$policy=['admit_until'=>$origin+$cap];
+        eval($admit);
+        $scheduled=$scoped&&$offset<60;
+        slot_need(!empty($policy['native_slot'])===$scheduled);
+        slot_need($policy['admit_until']===$origin+($scheduled?min(178,$cap):$cap));
+    }
+}
+foreach([true,false] as $readyMode)foreach([true,false] as $enabled)foreach([[],[1]] as $queue){
+    $policy=['native_slot'=>$enabled];$until=$base+178;
+    for($left=0;$left<=178;$left++){
+        $clock=$until-$left;eval($divide);
+        slot_need($adsUntil<=$until);
+        if($enabled&&$readyMode&&$queue&&$left>=93){
+            slot_need($clock+75<$adsUntil && $adsUntil+15<$until);
+            slot_need($adsUntil-$clock-75===intdiv($left-90,3));
+        }else slot_need($adsUntil===($queue?$clock+intdiv($left,2):$until));
+    }
+}
+echo "native slot and queue budgets OK\n";

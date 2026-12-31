@@ -471,9 +471,13 @@ function delivery_retire_expired_empty_pending(int $tv,string $url,ChannelPostRe
         if(!is_string($raw)||strlen($raw)!==$a['size'])return false;
         // First prove the child without any network read. Only an eligible proof
         // gets a fresh exact old-registry/public-caption check before recording.
-        if(delivery_expired_empty_pending_plan($state,$tv,$url,$raw,'old',time())===null)return false;
-        $status=hook_attempt_post_readback($registry,'telegram',$pending['plan'],$pending['mark']['record_id'],null,$until);
-        $plan=delivery_expired_empty_pending_plan($state,$tv,$url,$raw,$status,time());
+        if(delivery_expired_empty_pending_plan($state,$tv,$url,$raw,'old',time())!==null){
+            $status=hook_attempt_post_readback($registry,'telegram',$pending['plan'],$pending['mark']['record_id'],null,$until);
+            $plan=delivery_expired_empty_pending_plan($state,$tv,$url,$raw,$status,time());
+        }else{
+            $plan=delivery_refused_429_plan($state,$tv,$url,$raw,$a['mtime'],time(),
+                static fn($token)=>delivery_refused_old_post($registry,$pending,$token,$until));
+        }
         if($plan===null||time()>=$until)return false;
         clearstatcache(true,$path);$named=lstat($path);$opened=fstat($child);
         foreach(['dev','ino','size','mtime','ctime','nlink'] as $k)if($named[$k]!==$a[$k]||$opened[$k]!==$a[$k])return false;
@@ -481,7 +485,7 @@ function delivery_retire_expired_empty_pending(int $tv,string $url,ChannelPostRe
         if($plan['line']!==null)price_editor_durable($child,json_decode($plan['line'],true,64,JSON_THROW_ON_ERROR));
         hook_need(fseek($child,0)===0&&hash('sha256',stream_get_contents($child))===$plan['child_sha256'],'telegram_expired_terminal_changed');
         hook_append($lock,$plan['next']);$state=$plan['next'];
-        $out['telegram_verification']['retired_no_write'][]=$tv;
+        $out['telegram_verification'][isset($plan['refused'])?'retired_refused_429':'retired_no_write'][]=$tv;
         return true;
     }finally{flock($child,LOCK_UN);fclose($child);}
 }
@@ -568,7 +572,8 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
             delivery_confirm_telegram($tv,$registry,$state,$lock,$out,true,retryPin:$ticket['pin']??null,
                 readStatus:$status,verifyUntil:$until,pages:$pages,deferCheckpoint:true);
         },$out,'prior_telegram',$tv);
-        if($ok && in_array($tv,$out['telegram_verification']['retired_no_write']??[],true)){
+        if($ok && (in_array($tv,$out['telegram_verification']['retired_no_write']??[],true)
+            ||in_array($tv,$out['telegram_verification']['retired_refused_429']??[],true))){
             // Retirement already durably appended the entire state; do not
             // repeat it. It also covers any previous staged confirmations.
             $publishBatch();
@@ -730,6 +735,8 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
         return;
     }
     $op=monitor_price_operation($price);
+    // The operation embeds the exact hotel and record ID, independent of the READY generation.
+    hook_need(($state['telegram_quarantine'][$op]['status']??null)!=='telegram_refused_429','telegram_prior_unresolved');
     $prior=hook_journal($op);
     $last=$state['telegram_confirmed'][$tv]??null;
     $tie=!delivery_newer($last,$price);
@@ -1855,14 +1862,23 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
     };
     try{
         // Share the original lock, rate limiter, provider budget and verified receipt.
-        // Leave at least half the remaining time to the established FIFO.
+        // Keep time for both queues when the native writer shares a short slot.
         if($separate && $xmlReady && $liveXml && defined('PRICE_TG_ADS_ENABLED') && PRICE_TG_ADS_ENABLED){
             if($readyMode && count($roster)===1043 && ($out['scanned_pairs']??0)===1043
                 && empty($out['bounded_pass_stopped']) && empty($out['channel_delivery']['xml_waiting_ids'])){
+                $stop=min($until,time()+180);
+                if(!empty($policy['native_slot']) && $queue && $until-time()>120)$stop=min($stop,$until-35);
                 TelegramWithdrawal::run($roster,$pinnedReady,$state,$lock,$out,$receipt,$permit,$installed,$pace,
-                    min($until,time()+180));
+                    $stop);
             }
             $adsUntil=$queue ? time()+intdiv(max(0,$until-time()),2) : $until;
+            if($readyMode && !empty($policy['native_slot']) && $queue){
+                // Copies reserve 75 s, originals 15 s. Divide the useful remainder
+                // only when there is time for both. Never extend the writer window.
+                $now=time();
+                $useful=$until-$now-75-15;
+                if($useful>=3)$adsUntil=min($until,$now+75+intdiv($useful,3));
+            }
             TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly,$pinnedReady);
         }
         $legacy=array_fill_keys($out['channel_delivery']['legacy_max_only']??[],true);
@@ -2754,4 +2770,74 @@ final class TelegramWithdrawal
         hook_append($lock,$state);
         $out['telegram_withdrawal']['watching']=count($state['telegram_negative']);
     }
+}
+
+// A recorded refusal is not an empty intent. Retain all three original child
+// records verbatim and quarantine this operation in the parent, never confirm it.
+function delivery_refused_429_plan(array $state,int $tv,string $url,string $raw,int $mtime,int $now,Closure $readOld):?array {
+    if(!str_ends_with($raw,"\n")||substr_count($raw,"\n")!==3||isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])
+        ||!is_int($state['telegram_retry_until']??0)||($state['telegram_retry_until']??0)>$now)return null;
+    try{
+        $p=$state['telegram_pending'][$tv]??null;$op=$p['operation']??null;$mark=$p['mark']??[];$plan=$p['plan']??[];
+        if(!is_array($p)||array_keys($p)!==['operation','manifest_hash','receipt_sha256','plan','mark','until']
+            ||!delivery_pending_operation_matches($tv,$p)||!is_int($p['until'])||$p['until']>=$now
+            ||!preg_match('/^[a-f0-9]{64}$/D',$p['receipt_sha256'])||isset($state['tv'.$tv.'_hold'])
+            ||array_key_exists($op,$state['telegram_quarantine']??[])||array_key_exists($op,$state['telegram_abandoned']??[]))return null;
+        if(($state['holds'][$tv]['operation']??null)===$op||($state['completed'][$tv]['operation']??null)===$op
+            ||($state['telegram_confirmed'][$tv]['record_id']??null)===$mark['record_id'])return null;
+        foreach(['telegram_verify','telegram_withdrawal'] as $field)
+            if(array_key_exists($tv,$state[$field]??[]))return null;
+        [$first,$second,$third]=explode("\n",$raw);
+        $base=monitor_hook_no_write_prefix($first."\n",$op)['state'];
+        $intent=json_decode($second,true,64,JSON_THROW_ON_ERROR);
+        $last=json_decode($third,true,64,JSON_THROW_ON_ERROR);
+        if(array_keys($base)!==['operation','manifest_hash','configs','posts','monitor_snapshot','feed_binding']
+            ||$base['manifest_hash']!==$p['manifest_hash']||($base['feed_binding']['posts']['telegram']??null)!==$url
+            ||($plan['url']??null)!==$url||$url===''||!is_int($plan['publication_id']??null)||$plan['publication_id']<=0
+            ||!is_int($plan['version_id']??null)||$plan['version_id']<=0||!preg_match('/^[a-f0-9]{64}$/D',$plan['old']??'')
+            ||!preg_match('/^[a-f0-9]{64}$/D',$plan['target']??'')||$plan['old']===$plan['target']
+            ||!is_string($plan['mid']??null)||!is_string($plan['button']??null)||!is_array($plan['photo']??null))return null;
+        $s=$base['monitor_snapshot'];$price=monitor_price_observation($s,$tv,monitor_price_time($s['generatedAt']),false);
+        if($price['record_id']!==$mark['record_id']||$price['observed_at']!==($mark['observed_at']??null)
+            ||$price['price']!==($mark['price']??null))return null;
+        if(!is_array($intent['posts']??null)||count($intent['posts'])!==1)return null;
+        $key=array_key_first($intent['posts']);$post=$intent['posts'][$key];$edit=$post['plan']??[];
+        $ms=$post['edit_request_start_ms']??null;
+        if(!is_int($ms)||$ms<monitor_price_time($mark['at']??null)*1000||$ms>=$p['until']*1000||intdiv($ms,1000)>$mtime
+            ||!is_string($edit['text']??null)||$key!=='telegram:'.($edit['key']??'')||($edit['platform']??null)!=='telegram'||($edit['update_text']??null)!==true
+            ||($edit['monitor_price']??null)!==$price||($edit['post_url']??null)!==$url
+            ||($edit['publication_id']??null)!==$plan['publication_id']||($edit['old_version_id']??null)!==$plan['version_id']
+            ||($edit['message_id']??null)!==($plan['mid']??null)||($edit['photo_signature']??null)!==implode(':',$plan['photo'])
+            ||($edit['price_link']['url']??null)!==$plan['button']||hash('sha256',$edit['text'])!==$plan['target'])return null;
+        $expected=$base;
+        $expected['posts'][$key]=['state'=>'edit_started','plan'=>$edit,'edit_request_start_ms'=>$ms,'provider_write_attempts'=>1];
+        if($expected!==$intent)return null;
+        $reply=$last['posts'][$key]['provider_response']??[];$data=$reply['data']??[];
+        $delay=$data['parameters']['retry_after']??null;
+        if(array_keys($reply)!==['http','data']||$reply['http']!==429||($data['ok']??null)!==false
+            ||($data['error_code']??null)!==429||array_diff(array_keys($data),['ok','error_code','description','parameters'])
+            ||!is_int($delay)||$delay<1||$data['parameters']!==['retry_after'=>$delay]||$now-$mtime<=$delay)return null;
+        $expected['posts'][$key]['state']='provider_response_recorded';
+        $expected['posts'][$key]['provider_response']=$reply;
+        if($last!==$expected||jdRaw($base).jdRaw($intent).jdRaw($last)!==$raw)return null;
+    }catch(Throwable){return null;}
+    if($readOld($edit['token']??null)!==true)return null;
+    $sha=hash('sha256',$raw);
+    $state['telegram_quarantine'][$op]=['original'=>$p,'status'=>'telegram_refused_429','journal_sha256'=>$sha,
+        'evidence'=>['old_public_and_registry'=>true,'http'=>429,'error_code'=>429,'retry_after'=>$delay,'journal_mtime'=>$mtime],
+        'at'=>gmdate('c',$now)];
+    unset($state['telegram_pending'][$tv]);
+    return ['line'=>null,'next'=>$state,'child_sha256'=>$sha,'refused'=>true];
+}
+
+function delivery_refused_old_post(ChannelPostRegistryService $registry,array $pending,mixed $token,int $until):bool {
+    $plan=$pending['plan'];$id=$plan['publication_id'];$record=$pending['mark']['record_id'];
+    if(!is_string($token)||$token===''||time()+45>=$until)return false;
+    $before=$registry->publication($id);
+    if(($before['publication_id']??null)!==$id||($before['version_id']??null)!==$plan['version_id']
+        ||($before['start_payload']??null)!==$token||($before['snapshot']['metadata']['monitor_price_record_id']??null)===$record)return false;
+    $q=ConversationDb::connection()->prepare("SELECT COUNT(*) FROM post_versions WHERE publication_id=? AND (state IN ('claimed','write_started','unknown') OR claim_token IS NOT NULL OR claimed_at IS NOT NULL)");
+    $clear=static fn()=>$q->execute([$id]) && (string)$q->fetchColumn()==='0';
+    return $clear() && hook_attempt_post_readback($registry,'telegram',$plan,$record,null,$until)==='old'
+        && $registry->publication($id)===$before && $clear() && time()<$until;
 }
