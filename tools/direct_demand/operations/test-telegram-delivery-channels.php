@@ -203,6 +203,12 @@ $split=TelegramDelivery::queues([61,101,102,62,63],$scope,[],[]);
 checkSplit(array_keys($split[6])===[62,61,63] && array_keys($split[10])===[101,102],'copy fairness');
 checkSplit(TelegramDelivery::nextTurn($split,[62=>true],[6=>0,10=>0],6)===[61,10],'copy replay after refresh');
 
+$pair=[61=>true,62=>true,63=>true,64=>true];
+checkSplit(array_keys(TelegramDelivery::pairedTurn($pair,[99,64,63],[99=>[],64=>[],63=>[]],[64=>[]]))===[61,63,62,64],'only eligible paired copy after oldest');
+checkSplit(TelegramDelivery::pairedTurn($pair,[61,64],[61=>[],64=>[]],[])===$pair,'oldest already paired');
+checkSplit(TelegramDelivery::pairedTurn($pair,[99,64],[99=>[]],[])===$pair,'absent and unrelated copies');
+checkSplit(TelegramDelivery::pairedTurn($pair,[64],[64=>[]],[64=>[]])===$pair,'pending copy cannot advance');
+
 $after=TelegramDelivery::afterRefusal($split[6],$scope,[63=>[],101=>[],999=>[]],true);
 checkSplit(array_keys($after)===[63,61,62],'prior confirmed or unapproved id');
 checkSplit(array_keys(TelegramDelivery::afterRefusal($after,$scope,[63=>[]],true))===[63,61,62],'refresh fairness');

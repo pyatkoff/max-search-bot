@@ -1878,6 +1878,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 $now=time();
                 $useful=$until-$now-75-15;
                 if($useful>=3)$adsUntil=min($until,$now+75+intdiv($useful,3));
+                // A carried copy can also block its original. The copy loop stops
+                // admitting edits 75 s BEFORE its deadline. Keep 30 s reserved
+                // for originals even if a copy consumes the entire safety margin.
+                if($useful>=3 && !empty($state['telegram_ads']['waiting'])){
+                    $adsUntil=max($adsUntil,$until-30);
+                }
             }
             TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly,$pinnedReady);
         }
