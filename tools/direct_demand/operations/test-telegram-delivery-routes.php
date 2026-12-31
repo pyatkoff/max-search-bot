@@ -94,6 +94,24 @@ $prior['terms_sha256']=hash('sha256',str_replace($stamp(tg279Epoch($next['observ
 $old['confirmed'][$first]=$prior;
 $unchanged=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
 routesTest($unchanged['unchanged']===[$first] && $unchanged['done']===[] && !in_array($first,$unchanged['waiting'],true) && $old['confirmed'][$first]===$prior);
+// A fresh selection may refer to an older observation. Keep the verified caption
+// only when its entire commercial block still matches. Never renew the mark.
+$reselected=$snap;
+$index=array_search($first,array_column($snap['items'],'tourvisorHotelId'),true);
+$reselected['items'][$index]['offers'][0]['ageSecondsAtExport']=$now-$oldAt+14*3600;
+$earlier=tg279Price($first,$reselected['items'][$index]['offers'][0],$date,$now);
+$earlierFeed=$feed;
+$earlierFeed[$first]['block']=$earlier['block'];
+$back=TelegramDeliveryRoutes::reconcile($reselected,$earlierFeed,$earlierFeed,$old,[],$now);
+routesTest($back['unchanged']===[$first] && !in_array($first,$back['waiting'],true) && $old['confirmed'][$first]===$prior);
+$retry=TelegramDeliveryRoutes::reconcile($reselected,$earlierFeed,$earlierFeed,$old,[],$now,[],[$first=>true]);
+routesTest(in_array($first,$retry['waiting'],true));
+foreach(['5 ночей'=>'6 ночей','03.01.2027'=>'04.01.2027','31 500'=>'31 501','Всё включено'=>'Завтраки'] as $from=>$to){
+    $other=$earlier;$other['block']=str_replace($from,$to,$earlier['block']);
+    routesTest($other!==$earlier && !TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],$prior,$other,$now));
+}
+routesTest(!TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],$prior,$earlier,$oldAt+86400));
+routesTest(!TelegramDeliveryRoutes::sameFreshTerms($adverts[$first],$prior,$earlier,$oldAt-1));
 $changed=TelegramDeliveryRoutes::reconcile($new,$updated,$updated,$old,[],$now);
 routesTest(in_array($first,$changed['waiting'],true) && !in_array($first,$changed['unchanged'],true));
 $refused=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now,[],[$first=>true]);
