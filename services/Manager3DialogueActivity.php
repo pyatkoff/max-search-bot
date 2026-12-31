@@ -73,7 +73,8 @@ final class Manager3DialogueActivity
     /** Recheck scope and current profile. Message access requires an
      * untracked subject or a complete profile. The CRM-only pass checks
      * access and outcomes independently, returning markers but no messages. */
-    public static function scopes(PDO $pdo,array $allowed,bool $mysql,int $now,?array &$admittedMarkers=null,bool $crmOnly=false): array
+    public static function scopes(PDO $pdo,array $allowed,bool $mysql,int $now,?array &$admittedMarkers=null,bool $crmOnly=false,
+        bool $reviewDocuments=false,?array &$unsupported=null): array
     {
         if (!$allowed || count($allowed)>200 || $pdo->inTransaction() || ($crmOnly && $admittedMarkers===null)) return [];
         [$latest,$denied]=Manager3IdeaValue::profileScopeSql($mysql);
@@ -81,7 +82,11 @@ final class Manager3DialogueActivity
         $open=Manager3ReadAccess::openPredicate($pdo);
         $owner=InternalOwnerDialogueScope::conversationSql('c');
         $marks=implode(',',array_fill(0,count($allowed),'?'));
-        $doc="CASE WHEN LENGTH(p.profile_json)<=131072 AND JSON_VALID(p.profile_json) THEN p.profile_json ELSE '{}' END";
+        // A long profile may still have a small, intact admission packet.
+        // Only the CRM projection can read that packet. Do not fetch
+        // references, text, or the remaining contents of a large profile.
+        $limit=$crmOnly ? 524288 : 131072;
+        $doc="CASE WHEN LENGTH(p.profile_json)<=$limit AND JSON_VALID(p.profile_json) THEN p.profile_json ELSE '{}' END";
         $sources=$crmOnly ? '' : ",'$.source_references','$.profile.observation_input.evidence'";
         $fields="JSON_EXTRACT($doc,'$.access_status','$.subject','$.profile.prediction_at','$.semantic_prediction',
             '$.deal_value_prediction'$sources)";
@@ -93,6 +98,7 @@ final class Manager3DialogueActivity
         $native=$crmOnly ? $denied : $tracked;
         $admitted="$latest IS NULL AND NOT $native";
         if (array_filter(array_column($allowed,'profile_id'))) {
+            if ($crmOnly) $fields="CASE WHEN LENGTH($fields)<=32768 THEN $fields END";
             $profileColumns="p.id AS profile_id,p.journal_cursor,p.observed_at_unix,
                 CASE WHEN p.id IS NOT NULL THEN $fields END AS parts";
             if ($admittedMarkers===null) $profileColumns.=",JSON_EXTRACT($doc,'$.coverage.errors') AS omissions";
@@ -140,13 +146,22 @@ final class Manager3DialogueActivity
                     'semantic_prediction'=>$parts[3],'deal_value_prediction'=>$parts[4]];
                 $check=ModeledConversionValueRegistry::predictionFields($packet);
                 $p=$check['semantic_prediction']['value'];
-                if ($check['prediction_subject']!==$subject || !is_array($p)
-                    || !in_array($p['status'],['predicted','insufficient_context'],true)
+                if ($check['prediction_subject']!==$subject) continue;
+                if ($unsupported!==null && $crmOnly) $unsupported[$id]='general_profile';
+                if (!is_array($p)
                     || $p['journal_cursor']!==(string)$r['journal_cursor']
                     || strtotime($p['profile_prediction_at'])!==(int)$r['observed_at_unix']
-                    || strtotime($p['frozen_at'])>$now || $p['outcome_observations']) continue;
+                    || strtotime($p['frozen_at'])>$now) continue;
                 $money=ModeledConversionDealValue::saved($packet);
                 if (!$money || $money['payment_hold_observed']) continue;
+                if ($p['status']==='known_outcome' && count($p['outcome_observations'])===1
+                    && $p['outcome_observations'][0]['kind']==='document_issuance') {
+                    if ($unsupported!==null && $crmOnly) $unsupported[$id]='general_document';
+                    if (!$reviewDocuments || $admittedMarkers!==null || $crmOnly || !empty($item['control_only'])
+                        || $p['outcome_observations'][0]['source_version_no']!==1
+                        || !empty($p['features']['explicit_decline'])) continue;
+                    $item['document_observation']=$p['outcome_observations'][0];
+                } elseif (!in_array($p['status'],['predicted','insufficient_context'],true) || $p['outcome_observations']) continue;
                 if ($crmOnly) {
                     $admittedMarkers[$id]=true;
                     continue;
@@ -300,20 +315,38 @@ final class Manager3DialogueActivity
                 || isset($prior['confirmed_request']) || $item['excluded'] || !$item['latest_message_id']
                 || (string)$item['inbound_id']!==(string)$item['input_id']
                 || $item['channel']!==$item['last_channel']) continue;
-            if (array_key_exists($id,$inputs) && (!is_array($inputs[$id]) || !self::bind($item,$inputs[$id]))) continue;
+            if (array_key_exists($id,$inputs)) {
+                if (!is_array($inputs[$id])) continue;
+                if (!self::bind($item,$inputs[$id])) {
+                    if (!self::interruptedControl($item,$inputs[$id],$now)) continue;
+                    $item['control_only']=true;
+                }
+            }
             $allowed[$id]=$item;
         }
         if (!$allowed) return [];
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
         try {
-            $scopes=self::scopes($pdo,$allowed,$mysql,$now);
+            $markers=null;
+            $scopes=self::scopes($pdo,$allowed,$mysql,$now,$markers,false,true);
             foreach (array_chunk($scopes,32,true) as $page) {
                 foreach (self::recent($pdo,$page,$mysql,false,true) as $id=>$rows) {
+                    if (isset($page[$id]['document_observation'])) {
+                        $review=self::documentReview($page[$id],$rows,$out[$id],$now);
+                        if ($review===true) $crmChecks[$id]=['documents_sent'=>true,'excluded'=>true];
+                        elseif ($review) $result[$id]=$review;
+                        continue;
+                    }
+                    if (!empty($page[$id]['control_only'])) {
+                        if ($check=self::control($page[$id],$rows,$now)) $crmChecks[$id]=['detached'=>true]+$check;
+                        continue;
+                    }
                     $excluded=false;
                     $value=self::trajectory($page[$id],$rows,$out[$id],$now,$excluded);
                     if ($value) $result[$id]=$value;
                     elseif ($excluded) $crmChecks[$id]=['excluded'=>true];
                     elseif ($check=self::crmCheck($page[$id],$rows,$now)) $crmChecks[$id]=$check;
+                    elseif ($check=self::control($page[$id],$rows,$now)) $crmChecks[$id]=$check;
                 }
             }
         } catch (PDOException $unavailable) {
@@ -321,6 +354,168 @@ final class Manager3DialogueActivity
             return [];
         }
         return $result;
+    }
+
+    /** interrupted() may carry a neutral earlier turn without an ID.
+     * Its preview and timing cannot stand in for the current control. */
+    public static function interruptedControl(array $item,array $input,int $now): bool
+    {
+        $launch=$item['channel']==='telegram' && !empty($item['restart']);
+        if ((!$launch && $item['channel']!=='max') || !$item['input_id']
+            || ($input['ready_to_book'] ?? null)!==false || ($input['support'] ?? null)!==false
+            || !array_key_exists('input_at',$input)
+            || array_diff_key($input,['input_at'=>true,'ready_to_book'=>true,'support'=>true,'idea_preview'=>true])
+            || (isset($input['idea_preview']) && (!$launch || !is_string($input['idea_preview'])))) return false;
+        $at=$input['input_at'];
+        return $at===null || (is_int($at) && $at>0 && $at<=($item['input_at'] ?? $now));
+    }
+
+    /** A frozen document flag is not a payment. An old rule can match
+     * "готов" inside "подготовлю". Only a subsequent independently
+     * verified customer turn may discount a prior after that template.
+     * True denotes a current receipt for actual document delivery. */
+    private static function documentReview(array $item,array $rows,array $base,int $now): array|bool
+    {
+        $obs=$item['document_observation'];
+        if ($item['status']!=='manager' || !$item['manager_id'] || !empty($item['restart'])
+            || !empty($item['receipt_failed']) || !in_array($item['channel'],['max','telegram'],true)
+            || !preg_match('/\Ajournal:([1-9]\d*)\z/D',$obs['source_ref'],$match)
+            || max(array_keys($rows))!==(int)$item['latest_message_id']) return false;
+        $ref=$item['refs'][$match[1]]??null;
+        $m=$rows[$ref['id']??0]??null;
+        if (!$m || (string)$m['journal_id']!==$match[1] || $m['direction']!=='outbound'
+            || $m['sender_type']!=='manager' || !$m['owned'] || !$m['recipient'] || !$m['delivered']
+            || $m['platform_now']!==$item['channel'] || $ref['at']!==strtotime($obs['available_at'])) return false;
+        foreach (['customer_id','customer_channel_id','status','manager_id','source_id'] as $field) {
+            if ((string)$m[$field] !== (string)$item[$field]) return false;
+        }
+        $at=ConversationRecordClock::read($m['meta']);
+        $meta=json_decode($m['meta']??'',true,32);
+        if (!$at || $at!==strtotime($obs['occurred_at']) || !self::intact($item,$m,$meta,$now,$at,$omitted)
+            || ($meta['type']??'message')!=='message' || !empty($meta['linked_message'])
+            || !empty($meta['attachments']) || !empty($meta['is_bot'])) return false;
+        if (array_key_exists('_manager_reply_boundary',$meta)) {
+            $proof=$meta['_manager_reply_boundary'];
+            if (($proof['version']??null)!==1 || count($proof)!==3 || !is_int($proof['customer_message_id']??null)
+                || $proof['customer_message_id']<0 || $proof['customer_message_id']>=$ref['id']
+                || !is_int($proof['request_event_id']??null) || $proof['request_event_id']<0) return false;
+        }
+        $body=json_decode($m['snapshot'],true,8)['payload']['text']??null;
+        if (!is_string($body) || strlen($body)>8192) return false;
+        if ($ref['id']===(int)$item['latest_message_id']) {
+            // Only a literal final dispatch, never a promise, draft, or quote.
+            return (bool)preg_match('~\A(?:(?:[а-яё-]{2,30},\s*)?(?:добрый (?:день|вечер)|доброе утро|здравствуйте)[!.]\s+)?'
+                .'документы готовы[,!. ]+\s*(?:направил[аи]?|отправил[аи]?) (?:вам )?на (?:электронную )?почту[!. ]*\z~iuD',trim($body));
+        }
+        if ($ref['id']>=(int)$item['input_id'] || $item['input_at']<=$at) return false;
+        // The template only explains the obsolete label. No earlier
+        // offer, stage or intent contributes to the current estimate.
+        foreach ($rows as $id=>$row) {
+            if ($id<=$ref['id']) continue;
+            $info=json_decode($row['meta']??'',true,32);
+            if (!is_array($info) || in_array($info['type']??'',['start','bot_started'],true)
+                || !empty($info['is_hidden']) || !empty($info['is_deleted']) || !empty($info['is_spam'])
+                || $row['restart'] || $row['platform_now']!==$item['channel'] || $row['channel']!==$item['channel']
+                || ($row['direction']==='inbound' && (!$row['peer'] || $row['sender_type']!=='customer'))
+                || ($row['sender_type']==='manager' && !$row['owned'])) return false;
+            if ($id===(int)$item['latest_message_id']) {
+                $tailAt=ConversationRecordClock::read($row['meta']);
+                if (!$tailAt || $tailAt<$item['input_at']
+                    || !self::intact($item,$row,$info,$now,$tailAt,$omitted)) return false;
+            }
+        }
+        $rest=preg_replace('~\bпосле\s+получения\s+(?:ваших\s+)?документов\s+я\s+подготовлю\s+договор\b~iu','',$body,-1,$n);
+        if ($n!==1 || !is_string($rest) || preg_match('~(?:документ|ваучер)\pL*.{0,40}(?:отправлен|выдан|готов|на\s+почте)|(?:направляю|отправил\pL*).{0,40}(?:документ|ваучер)~isu',$rest)) return false;
+        $turn=self::crmCheck($item,$rows,$now);
+        if (!isset($turn['weight']) || $turn['weight']<=0 || $turn['weight']>=0.2) return false;
+        $p=Manager3IdeaValue::general()['probability']*$turn['weight'];
+        if ($p>=$base['probability']) return false;
+        return ['probability'=>$p,'value_rub'=>(int)round($base['base_rub']*$p),
+            'contextual'=>true,'history_only'=>true,'behavioural'=>true,'refinement'=>'procedure']+$base;
+    }
+
+    /** An authenticated launch or repeated form navigation can date a
+     * session even when it contains no confirmed human enquiry. Return
+     * only an age discount. Never carry form values or a previous trip. */
+    private static function control(array $item,array $rows,int $now): array
+    {
+        $launch=$item['channel']==='telegram' && !empty($item['restart']);
+        $mid=(int)$item['input_id'];
+        if ((!$launch && $item['channel']!=='max') || !$mid || !isset($rows[$mid])) return [];
+        krsort($rows,SORT_NUMERIC);
+        $tail=reset($rows);
+        if ((int)$tail['id']!==(int)$item['latest_message_id'] || $tail['platform_now']!==$item['channel']
+            || !$tail['recipient'] || (!empty($item['receipt_failed']) && $tail['delivered'])) return [];
+        foreach (['customer_id','customer_channel_id','status','manager_id','source_id'] as $key) {
+            if ((string)$item[$key] !== (string)$tail[$key]) return [];
+        }
+        $last=$now;
+        $first=null;
+        $verified=false;
+        foreach ($rows as $id=>$row) {
+            $meta=json_decode($row['meta'] ?? '',true,32);
+            $at=ConversationRecordClock::read($row['meta']);
+            if (!self::intact($item,$row,$meta,$last,$at,$omitted) || $omitted || !empty($meta['linked_message'])
+                || !empty($meta['is_bot'])) return [];
+            $last=$at ?? $last;
+            if ($row['direction']==='outbound') {
+                if ($row['sender_type']==='manager') {
+                    if (!$row['owned'] || $item['status']!=='manager') return [];
+                    if (array_key_exists('_manager_reply_boundary',$meta)) {
+                        $proof=$meta['_manager_reply_boundary'];
+                        if (($proof['version'] ?? null)!==1 || count($proof)!==3
+                            || !in_array($proof['customer_message_id'] ?? null,$launch ? [0,$mid] : [0],true)
+                            || !is_int($proof['request_event_id'] ?? null) || $proof['request_event_id']<0) return [];
+                    }
+                } elseif (!$row['automated'] || !in_array($row['sender_type'],['system','ai','bot'],true)) return [];
+                continue;
+            }
+            $source=$meta['source_key'] ?? null;
+            if ($row['direction']!=='inbound' || $row['sender_type']!=='customer' || !$row['peer']
+                || !$row['delivered'] || !is_string($source) || trim($source)==='') return [];
+            if ($first===null && ($id!==$mid || (string)$at!==(string)$item['input_at'])) return [];
+            $body=$row['body'] ?? '';
+            if ($launch) {
+                if (!$row['restart'] || !in_array($meta['type'] ?? 'message',['message','start'],true)
+                    || !preg_match('/\A\/start(?:\s+[a-z0-9_-]{1,512})?\z/iD',trim($body))) return [];
+                $verified=true;
+                break;
+            }
+            if (($meta['type'] ?? '')!=='callback' || !self::formControl($body)) return [];
+            if ($first!==null) {
+                $verified=$first===$source;
+                break;
+            }
+            $first=$source;
+        }
+        if (!$verified) return [];
+        $at=ConversationRecordClock::read($rows[$mid]['meta']);
+        $anchor=$item['anchor'] ?? null;
+        if ($anchor && !($anchor['id']===$mid && $anchor['at']===$at)
+            && (isset($item['pending_activity']) || $anchor['id']>=$mid || $anchor['at']>($at ?? $now))) return [];
+        $zone=new DateTimeZone('Europe/Moscow');
+        if ($at!==null) {
+            $day=(new DateTimeImmutable('@'.$at))->setTimezone($zone)->format('Y-m-d');
+            $age=self::decay($now-$at);
+        } else {
+            $day=self::crmDay($item,$rows[$mid],$tail,$now);
+            if (!$day) return [];
+            $today=(new DateTimeImmutable('@'.$now))->setTimezone($zone)->setTime(0,0);
+            $days=$today->diff(new DateTimeImmutable($day,$zone))->days;
+            $age=0.1/(1+max(0,$days-1)/14);
+        }
+        return ['input_id'=>$mid,'at'=>$at,'local_date'=>$day,'control'=>($launch ? 0.005 : 0.00325)*$age];
+    }
+
+    private static function formControl(string $raw): bool
+    {
+        $wrapped=CallbackGeneration::parse($raw);
+        if ($wrapped && CallbackGeneration::wrap($wrapped['payload'],$wrapped['generation'])!==$raw) return false;
+        return preg_match('/\A(?:show_tours|tours_checked|start_search|search_options|restart'
+            .'|(?:edit|back)_(?:params|tourists|city|country|pick_city|pick_country|adults|child|stars|meal|nights|date|calendar|check|phone)'
+            .'|pick_(?:city|country)_(?:[1-9]\d*|other)|adults_[1-6]|child_[0-3]|star_[1-5]|meal_(?:[3457]|999)'
+            .'|nights_(?:6_8|9_11|12_14|other)|pick_date_\d{2}_\d{2}_\d{4}|month_change_\d{2}\.\d{4})\z/D',
+            $wrapped['payload'] ?? $raw)===1;
     }
 
     /** An incomplete chain cannot establish an exchange. Recheck only

@@ -740,7 +740,9 @@ final class Manager3IdeaFeed
             foreach ($batch as $row) {
                 $id=(int)$row['id'];
                 if (!self::commercial($row,$work[$id],$inputs[$id]??[],isset($settled[$id]))) {
-                    $out[$id]=['before'=>'excluded','after'=>'excluded','priority'=>'excluded'];
+                    $sent=isset($settled[$id]) && ($unsupported[$id]??null)==='documents_sent';
+                    $out[$id]=['before'=>$sent?($gaps[$id]??'other'):'excluded',
+                        'after'=>$sent?'documents_sent':'excluded','priority'=>'excluded'];
                     continue;
                 }
                 $value=$values[$id]??null;
@@ -752,7 +754,7 @@ final class Manager3IdeaFeed
                     'legacy_exchange','exchange'=>'exchange',
                     'legacy_customer','customer'=>'customer',
                     'delivery','outbound'=>'outbound',
-                    'inquiry'=>'inquiry','entry'=>'entry','attempt'=>'attempt','recency'=>'recency',
+                    'inquiry'=>'inquiry','entry'=>'entry','attempt'=>'attempt','recency'=>'recency','procedure'=>'procedure',
                     'history'=>'history','contact'=>'contact','assigned'=>'assigned','stage'=>'stage','handoff'=>'handoff','request'=>'request',
                     default=>!$individual?($unsupported[$id]??'general'):($before==='individual'?'individual':'activity'),
                 };

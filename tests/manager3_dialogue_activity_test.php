@@ -279,6 +279,58 @@ $journal=static function(string $platform,array $evidence=[],array $errors=[],ar
     $db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','$platform','10','10',100,?,?)")
         ->execute([$now,json_encode($packet)]);
 };
+// Old snapshots may call an explanation of the process a dispatch.
+// A new, independently bound turn is necessary to distinguish the two.
+$documentCase=static function(string $body,bool $later,string $mutation='',string $goal='document_issuance') use (
+    $db,$now,$stamp,$journal,$message,$load
+):array {
+    $db->exec("SAVEPOINT docs; DELETE FROM messages WHERE conversation_id=10");
+    $message->execute([98,10,'outbound','manager',$body,$stamp($now-7200),'7','answer']);
+    if ($later) {
+        $meta=ConversationRecordClock::stamp(['type'=>'message','source_key'=>'telegram:default'],$now-3600);
+        $message->execute([99,10,'inbound','customer','Можно из Уфы на 10 ночей?',json_encode($meta),'user10','question']);
+        $message->execute([100,10,'outbound','manager','Проверю варианты',$stamp($now-900),'7','next']);
+    }
+    $journal('telegram',[['id'=>'message:journal:88','kind'=>'manager_message'],
+        ['id'=>'message:journal:89','kind'=>'customer_message']]);
+    $doc=json_decode($db->query('SELECT profile_json FROM modeled_conversion_profile_versions WHERE id=1')->fetchColumn(),true);
+    $freeze=$doc['profile']['prediction_at'];
+    $builder=new ModeledConversionSemanticPrediction($doc['subject'],$freeze,$freeze,$freeze,'100','100',null,true);
+    $builder->observeMessage('manager',$body,'journal:88',$now-7200,$now-12,1,[
+        'version'=>'ru_archive_contextual_v2','status'=>'scanned','flags'=>[],
+        'events'=>[['goal'=>$goal,'source_ref'=>'journal:88']]],true);
+    $doc['semantic_prediction']=$builder->finish([]);
+    $doc['deal_value_prediction']=ModeledConversionDealValue::freeze($doc,['rows'=>[]]);
+    $db->prepare('UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=1')->execute([json_encode($doc)]);
+    if ($mutation) $db->exec($mutation);
+    $unsupported=$gaps=[];
+    $out=Manager3IdeaValue::forecasts($db,$load(10,10),[],$now+40*86400,$settled,[],$gaps,false,$unsupported);
+    $db->exec('ROLLBACK TO docs; RELEASE docs');
+    return [$out[10]??null,isset($settled[10]),$unsupported[10]??null];
+};
+$explanation='После получения документов я подготовлю договор и условия оплаты.';
+$delivery='Добрый день! Документы готовы, отправила на почту.';
+[$estimate,$closed]=$documentCase($explanation,true);
+activityCheck(!$closed && ($estimate['refinement']??null)==='procedure' && !empty($estimate['history_only'])
+    && $estimate['probability']>0 && $estimate['probability']<$neutral['probability'] && !isset($estimate['priced']),
+    'a future contract cannot hide the later customer turn behind a legacy document flag');
+activityCheck($documentCase($delivery,false)===[null,true,'documents_sent'],
+    'a verified final dispatch needs service, not another sale');
+foreach ([[$explanation,false],[$delivery,true],[$delivery.' '.$explanation,true],
+    ['Это пример. Документы готовы, отправил вам на почту.',false],
+    ['Это не так. Документы готовы, отправил вам на почту.',false],
+    ['Документы готовятся.',false],['Документы готовы?',false],['Отменили. Документы готовы не будут.',false],
+    [$explanation,true,'','booking_confirmation'],[$explanation,true,'','manager_payment_ack'],
+    [$explanation,true,"UPDATE messages SET sender_id='wrong' WHERE id=99"],
+    [$explanation,true,"UPDATE messages SET text='revised' WHERE id=98"],
+    [$delivery,false,"UPDATE messages SET sender_id='9' WHERE id=98"],
+    [$delivery,false,"UPDATE messages SET external_message_id=NULL WHERE id=98"],
+    [$delivery,false,"UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded'"],
+    [$delivery,false,"INSERT INTO conversation_events VALUES(10,'tour_booking_record')"]] as $args) {
+    [$v,$wasClosed]=$documentCase(...$args);
+    activityCheck(!$wasClosed && is_array($v) && !array_diff_assoc($neutral,$v) && empty($v['contextual']),'uncertain dispatch, other outcome or conflicting source remains untouched');
+}
+
 // The journal adapter deliberately omits contact cards and untyped
 // historic actions from customer_message. Scope and payload are still bound.
 $evidence=[['id'=>'message:journal:88','kind'=>'customer_message'],
@@ -555,6 +607,35 @@ $stalePending=[11=>$hint[11]+['input_at'=>$peer]];
 $contradiction=[11=>['evidence'=>['id'=>4000,'at'=>$now-100]]];
 activityCheck($alone($stalePending)===$neutral && $alone($contradiction)===$neutral,
     'an active pending signal and a contradictory clock must not be silently detached');
+$db->exec("SAVEPOINT verified_launch; UPDATE messages SET text='/start prior' WHERE id=4000");
+$currentLaunch=[11=>['input_id'=>4002,'input_at'=>$now-500]];
+$restartDiscount=$alone($currentLaunch);
+activityCheck(($restartDiscount['refinement']??null)==='entry' && $restartDiscount['probability']>0
+    && $restartDiscount['probability']<$neutral['probability'] && $restartDiscount['history_only']
+    && $alone($currentLaunch,86400)['probability']<$restartDiscount['probability']
+    && !isset($restartDiscount['priced']) && !isset($restartDiscount['confirmed_request']),
+    'a current bound restart can only discount the prior using the launch clock');
+activityCheck($alone([11=>['input_id'=>4002,'input_at'=>$peer]])===$neutral
+    && $alone([11=>['next_action'=>'no_contact']+$currentLaunch[11]])===null,
+    'an inconsistent or restricted queue signal does not authorise a restart');
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id=4002")->execute([json_encode($inMeta)]);
+$db->exec("UPDATE conversations SET last_message_at='2020-01-01 03:00:00' WHERE id=11");
+$message->execute([4003,11,'outbound','bot','Меню','{}',null,null]);
+$calendarLaunch=[11=>['input_id'=>4002,'input_at'=>null]];
+$legacyLaunch=$alone($calendarLaunch);
+activityCheck(($legacyLaunch['refinement']??null)==='entry' && $legacyLaunch['probability']<$restartDiscount['probability']
+    && $legacyLaunch['probability']>$alone($calendarLaunch,90*86400)['probability'],
+    'a corroborated launch day can age even without a recording clock');
+$db->exec("UPDATE messages SET metadata_json=json_remove(metadata_json,'$.type') WHERE id=4002");
+$unlabelled=[11=>['ready_to_book'=>false,'support'=>false,'input_at'=>null,'idea_preview'=>'Предыдущая заявка']];
+activityCheck($alone($unlabelled)===$legacyLaunch,
+    'an authenticated legacy launch cannot use an interrupted preview as its own intent');
+$unlabelled[11]['idea_preview']='Оформить за 900 000 ₽';
+activityCheck($alone($unlabelled)===$legacyLaunch && $alone([11=>['next_action'=>'no_contact']+$unlabelled[11]])===null,
+    'a legacy preview cannot price the entry or override a hold');
+$db->exec("UPDATE messages SET sender_id='other' WHERE id=4002");
+activityCheck($alone($calendarLaunch)===$neutral,'a foreign launcher cannot qualify');
+$db->exec('ROLLBACK TO verified_launch; RELEASE verified_launch');
 $db->exec('SAVEPOINT after_start');
 $afterLaunch=['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>4002,'request_event_id'=>0]];
 $message->execute([4004,11,'outbound','manager','Отель 900 000 ₽',$record($afterLaunch,$now-300),'7','send4004']);
@@ -627,6 +708,65 @@ foreach (["UPDATE conversation_events SET actor_type='manager'",
     activityCheck($alone()===$neutral,'no fabricated entry from a detached event: '.$change);
     $db->exec('ROLLBACK TO missing; RELEASE missing');
 }
+// Two independently received MAX controls have an age, never a request,
+// delivery, price or next action. The existing CRM path takes precedence.
+$db->exec("SAVEPOINT navigation;
+    ALTER TABLE conversations ADD COLUMN started_at TEXT;
+    UPDATE conversations SET started_at='2020-01-01 00:00:00' WHERE id=11;
+    UPDATE conversation_events SET payload_json='{}' WHERE id=2");
+$controlMeta=['type'=>'callback','source_key'=>'max:default'];
+$today=gmdate('Y-m-d H:i:s',$now-300);
+$db->prepare("UPDATE conversations SET last_message_at=? WHERE id=11")->execute([$today]);
+$db->prepare("UPDATE conversation_events SET created_at=? WHERE id=2")->execute([$today]);
+$message->execute([4201,11,'inbound','customer','adults_2',$record($controlMeta,$now-500),'user11','click1']);
+$message->execute([4202,11,'outbound','bot','Меню',$stamp($now-400),null,null]);
+$message->execute([4203,11,'inbound','customer','edit_tourists',$record($controlMeta,$now-300),'user11','click2']);
+$db->prepare("UPDATE messages SET channel='max',created_at=? WHERE conversation_id=11")->execute([$today]);
+$clicked=$alone();
+activityCheck(($clicked['refinement']??null)==='entry' && $clicked['history_only']
+    && $clicked['probability']>0 && $clicked['probability']<$handoff['probability']
+    && $clicked['probability']>$alone([],86400)['probability']
+    && !isset($clicked['confirmed_request']) && !isset($clicked['days']) && !isset($clicked['priced']),
+    'current verified MAX navigation can only establish an inactivity discount');
+foreach (["UPDATE messages SET external_message_id=NULL WHERE id=4203",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.source_key','other') WHERE id=4201",
+    "UPDATE messages SET sender_id='user12' WHERE id=4201",
+    "UPDATE messages SET text='foreign_action' WHERE id=4203",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=4203",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$._recorded_clock.unix',1800000001) WHERE id=4203",
+    "INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',4203,'max','11','11',88,'scope_excluded')",
+    "INSERT INTO conversation_events(id,conversation_id,event_type) VALUES(8,11,'tour_booking_record')"] as $change) {
+    $db->exec('SAVEPOINT bad_action; '.$change);
+    activityCheck($alone()===$neutral,'a broken or unsupported control cannot supply recency: '.$change);
+    $db->exec('ROLLBACK TO bad_action; RELEASE bad_action');
+}
+$db->prepare("UPDATE messages SET text=? WHERE id=4203")->execute([CallbackGeneration::wrap('show_tours','01234567')]);
+$message->execute([4204,11,'outbound','ai','Результаты',$stamp($now-200),null,null]);
+$message->execute([4205,11,'outbound','manager','Отель 900 000 ₽',$stamp($now-100),'7',null]);
+$db->prepare("UPDATE messages SET channel='max',created_at=? WHERE conversation_id=11")->execute([$today]);
+activityCheck($alone()===$clicked,'a click to show options is neither a quote nor a delivered answer');
+$event->execute([8,'manager_taken','manager','7','{}',$today]);
+activityCheck(($alone()['refinement']??null)==='stage','verified CRM activity still takes precedence over navigation');
+$db->exec("DELETE FROM conversation_events WHERE id=8; DELETE FROM messages WHERE id>4203;
+    UPDATE messages SET created_at='2020-01-01 03:00:00' WHERE conversation_id=11;
+    UPDATE conversations SET last_message_at='2020-01-01 03:00:00' WHERE id=11;
+    UPDATE conversation_events SET created_at='2020-01-01 00:00:00' WHERE id=2");
+$db->prepare("UPDATE messages SET metadata_json=? WHERE id IN (4201,4203)")->execute([json_encode($controlMeta)]);
+$db->exec("UPDATE messages SET metadata_json='{}' WHERE id=4202");
+$oldClicks=$alone();
+activityCheck(($oldClicks['refinement']??null)==='entry' && $oldClicks['probability']<$clicked['probability'],
+    'legacy controls with an independently corroborated day remain low confidence');
+$event->execute([4,'manager_reassigned','manager','3','{"to_manager_id":7}','2020-02-01 09:00:00']);
+$unlinked=[11=>['ready_to_book'=>false,'support'=>false,'input_at'=>null]];
+activityCheck($alone($unlinked)===$oldClicks && $alone()===$oldClicks,
+    'an ownership transfer cannot refresh earlier independently verified navigation');
+activityCheck($alone([11=>[]])===$neutral && $alone([11=>['support'=>true]+$unlinked[11]])===null
+    && $alone([11=>['restricted'=>true]+$unlinked[11]])===null,
+    'an unbound handoff, restricted contact or incident cannot inherit menu evidence');
+$db->exec("UPDATE conversation_events SET payload_json=json_object('to_manager_id',8) WHERE id=4");
+activityCheck($alone($unlinked)===$neutral && $alone()===$neutral,
+    'an inconsistent ownership boundary cannot admit a detached navigation signal');
+$db->exec('ROLLBACK TO navigation; RELEASE navigation');
 $db->exec('DELETE FROM conversation_events');
 $event->execute([3,'manager_message_failed','manager','7','{"channel":"max","project_key":"anytour"}',$day]);
 $failed=$alone();
@@ -662,6 +802,14 @@ $packet['deal_value_prediction']=ModeledConversionDealValue::freeze($packet,['ro
 $db->prepare("INSERT INTO modeled_conversion_profile_versions VALUES(5,'anytour','telegram','11','11',4,?,?)")
     ->execute([$now,json_encode($packet)]);
 activityCheck($alone()===$pickup,'missing message references cannot suppress an independently authorised pickup');
+$db->exec('SAVEPOINT large_packet');
+$db->prepare('UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=5')
+    ->execute([json_encode($packet+['padding'=>str_repeat('a',140000)])]);
+activityCheck($alone()===$pickup,'the CRM-only projection can validate a small packet in a longer profile');
+$db->prepare('UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=5')
+    ->execute([json_encode($packet+['padding'=>str_repeat('a',530000)])]);
+activityCheck($alone()===$neutral,'oversized profiles still require independent admission');
+$db->exec('ROLLBACK TO large_packet; RELEASE large_packet');
 foreach (["'$.access_status','denied'","'$.subject.customer_key','12'","'$.semantic_prediction.status','known_outcome'",
     "'$.deal_value_prediction.payment_hold_observed',1"] as $change) {
     $db->exec("SAVEPOINT missing; UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,$change) WHERE id=5");

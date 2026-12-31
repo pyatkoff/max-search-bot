@@ -197,6 +197,12 @@ reads. Restart if a source changes, access changes or a cursor expires.
   session restart, a missing or unsuitable current signal, unavailable
   source, inconsistent event, missing record link, calendar date conflict
   or a session boundary. These are broad audit categories only.
+  `general_profile` and `general_document` mean the profile or its
+  document observation could not support a personal value. `procedure`
+  uses a subsequent verified customer turn after a future contract
+  explanation. `documents_sent` with priority `excluded` is a final
+  service dispatch, never a paid sale. Preserve it in the reconciliation
+  even though it no longer counts towards commercial eligibility.
 * `priority` identifies the commercial or operational category. To check a
   sales rank use `all_cursor` and match the dialogue and activity markers.
 
