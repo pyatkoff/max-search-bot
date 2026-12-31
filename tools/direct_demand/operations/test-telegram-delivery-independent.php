@@ -65,6 +65,56 @@ foreach($subjects as $tv){
     $save($v);$sha=hash_file('sha256',$path);
     rejectJournal(fn()=>TelegramPriceHistory::openWriter($fp,$v),'native cycle still blocked');
     expectJournal($matches($v,$proof),'exact '.$tv);
+    if($tv===240)(static function()use($v,$tv,$s,$now,$pub){
+        $generated=gmdate('Y-m-d\TH:i:s\Z',$now);$revision=hash('sha256','pair');
+        $items=$feeds=[];
+        foreach(TelegramDeliveryRoutes::publicMap() as $id=>$dest){
+            $items[$id]=['tourvisorHotelId'=>$id,'state'=>'no_fresh_observation','offers'=>[]];
+            $feeds[$id]=['id'=>'tg_'.$id,'url'=>$dest,'revision'=>$revision,'price'=>null,'block'=>''];
+        }
+        $fields=['tourvisorHotelId'=>$tv,'tourId'=>'t-240','searchId'=>'s','observationId'=>'240',
+            'departureId'=>1,'countryId'=>7,'departureDate'=>gmdate('Y-m-d',$now+864000),'nights'=>5,'adults'=>2,
+            'childrenCount'=>0,'mealId'=>7,'roomId'=>1,'roomType'=>'standard','operatorId'=>2,'price'=>79397,
+            'fuelCharge'=>300,'currency'=>'RUB','observedAtRaw'=>gmdate('Y-m-d H:i:s',$now-60),
+            'source'=>'scheduled_monitor','priceKind'=>'listing_observation'];
+        $o=$fields+['recordId'=>hash('sha256',json_encode($fields,JSON_THROW_ON_ERROR)),
+            'ageSecondsAtExport'=>60,'expiresAt'=>gmdate('Y-m-d\TH:i:s\Z',$now+900),
+            'currentPriceVerified'=>false,'fullPackagePriceVerified'=>false,'fuelIncluded'=>null,'availabilityVerified'=>false];
+        $new=tg279Price($tv,$o,$generated,$now);
+        $items[$tv]=['tourvisorHotelId'=>$tv,'state'=>'observed','offers'=>[$o]];
+        $feeds[$tv]['price']=$o['price'];$feeds[$tv]['block']=$new['block'];
+        $snap=['generatedAt'=>$generated,'revision'=>$revision,'items'=>array_values($items)];
+        $o['ageSecondsAtExport']+=7*3600;$old=tg279Price($tv,$o,$generated,$now);
+        unset($v['telegram_ads']['held'][$tv]);
+        $v['telegram_confirmed'][$tv]=$m=['observed_at'=>$old['observed_at'],'record_id'=>hash('sha256','older'),'price'=>$o['price']];
+        $v['telegram_ads']['confirmed'][$tv]=['state'=>'verified','platform'=>'telegram','url'=>$s['url'],'tv'=>$tv,
+            'mid'=>$s['mid'],'publication_id'=>$pub,'amount'=>$o['price'],'record_id'=>$m['record_id'],
+            'observed_at'=>$m['observed_at'],'terms_sha256'=>hash('sha256',$old['block'])];
+        $check=static function($state,$ok,$note,$refusals=[],$xml=null)use($tv,$snap,$feeds,$now){
+            $before=tg279Hash($state);$xml??=$feeds;
+            $q=TelegramDeliveryRoutes::reconcile($snap,$xml,$xml,$state['telegram_ads'],$state,$now,[],$refusals);
+            expectJournal(in_array($tv,$q['unchanged'],true)===$ok&&in_array($tv,$q['held'],true)!==$ok
+                &&!in_array($tv,$q['waiting'],true)&&!isset($q['fresh'][$tv])&&tg279Hash($state)===$before,$note);
+        };
+        $check($v,true,'240 two confirmations and newer equivalent XML');
+        $check($v,false,'240 prior refusal',[$tv=>true]);
+        foreach(['declined','held','unknown'] as $name){
+            $bad=$v;$bad['telegram_ads'][$name][$tv]=[];$check($bad,false,'240 '.$name);
+        }
+        foreach(['url','publication_id','terms_sha256','amount','platform'] as $field){
+            $bad=$v;unset($bad['telegram_ads']['confirmed'][$tv][$field]);$check($bad,false,'240 missing '.$field);
+        }
+        foreach(['price','observed_at','record_id'] as $field){
+            $bad=$v;unset($bad['telegram_confirmed'][$tv][$field]);$check($bad,false,'240 original '.$field);
+        }
+        $bad=$v;$bad['ready_cycle']['state']='completed';$check($bad,false,'240 ended');
+        $bad=$v;$bad['telegram_withdrawal'][$tv]=[];$check($bad,false,'240 withdrawal');
+        $o['ageSecondsAtExport']=86400;$expired=tg279Price($tv,$o,$generated,$now);
+        $bad=$v;$bad['telegram_ads']['confirmed'][$tv]['terms_sha256']=hash('sha256',$expired['block']);
+        $bad['telegram_ads']['confirmed'][$tv]['observed_at']=$bad['telegram_confirmed'][$tv]['observed_at']=$expired['observed_at'];
+        $check($bad,false,'240 expired');
+        $feeds[$tv]['block'].=' drift';$check($v,false,'240 mismatched feed',[],$feeds);
+    })();
     $revFile='promoted-hotel-price-revisions-v1/'.$pub.'.json';
     if($tv===240)storeJournal($revFile,jsonJournal($receipts[$tv])."\n");
     expectJournal($get($v,$proof,$row)===($receipts[$tv]??null),'own revision');

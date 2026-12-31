@@ -590,7 +590,6 @@ final class TelegramDelivery
             [$tv,$ads['next_channel']]=$turn;
             $s=$scope[$tv];$seen[$tv]=true;
             if($s['cid']===6)$carried=[];
-            $pace(false);
             if(time()+75>=$until)break;
             $independent=isset($maxOnly[$tv]['copy_binding']);
             $withdraw=isset($withdrawals[$tv]);
@@ -605,6 +604,12 @@ final class TelegramDelivery
                 $row=TelegramDeliveryStore::records($db,[$tv=>$s])[$tv][0];
                 $stage='editor';
                 $publisher=TelegramDeliveryStore::checkChannel($registry,$s,$row);
+                // Overlap only read-only registry and channel checks with the previous
+                // edit's cooldown. Public caption, current offer, permit, version and
+                // durable intent are all checked after the full spacing interval.
+                $stage='pacing';
+                $pace(false);
+                if(time()+75>=$until)break;
                 $stage='read';
                 $row['public_html']=TelegramDeliveryStore::page($s);
                 $row['generatedAt']=$snapshot['generatedAt'];$row['now']=time();
@@ -688,6 +693,7 @@ final class TelegramDelivery
                 $stage='original_caption';
                 if(!empty($publisher['original']))TelegramDeliveryStore::originalCaption($s,$plan);
             }catch(RuntimeException|TypeError|JsonException $error){
+                if($stage==='pacing')throw $error;
                 $out['telegram_ads']['skipped_stage'][$tv]=$stage;
                 // Failed preflight cannot consume a provider turn. Revalidate next native receipt.
                 $out['telegram_ads']['skipped'][]=$tv;
