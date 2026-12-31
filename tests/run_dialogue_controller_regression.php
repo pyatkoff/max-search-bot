@@ -1499,6 +1499,12 @@ PHP
                 $check('not a resort selection '.$label,DestinationResolver::requestedResort($label),null);
             }
             $check('island alternatives retain the choice',DestinationResolver::isDestinationPair('Хайнань или Бали'),true);
+            foreach (['из Стамбула','через Стамбул','не Стамбул','отель Стамбул','Стамбул или Белек',
+                'Стамбул, 2 часа ожидания рейса','Кемер, 2 взрослых, Стамбул','Стамбул, 8 ночей, Египет',
+                'Стамбул, 2 взрослых с пересадкой','В Стамбул на 8 ночей?','вылет из Стамбула на 8 ночей'] as $label) {
+                $check('no unconfirmed city filter '.$label,
+                    [DestinationResolver::requestedResort($label),DestinationResolver::tripResort($label)],[null,null]);
+            }
             foreach (['max','telegram'] as $index=>$platform) {
                 $user = $chatBase + 12100 + $index;
                 $chat = $platform === 'max' ? -$user : $user;
@@ -1518,6 +1524,138 @@ PHP
                 $check($platform.' other hotel destination before departure keeps resort and asks for city',
                     [MaxSearchApi::getAiSearchContext($chat),DestinationResolver::summaryResort($chat,4),end($sent)['text']??null],
                     [['country'=>'Турция'],'Кемер',MissingFieldQuestionService::question('city')]);
+                $previousAnswer=AiInvocationService::$answer;
+                $chosenDate=new DateTimeImmutable('+40 days');
+                foreach (['refine','compound','explicit'] as $i=>$scenario) {
+                    $user=$chatBase+12500+10*$index+$i;
+                    $chat=$platform==='max'?-$user:$user;
+                    $chats[]=$chat;
+                    $enter($platform,$user);
+                    ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                    MaxSearchApi::$needs[$chat]=$scenario==='explicit'?[]:[65=>'4'];
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                    AiInvocationService::$answer=['intent'=>'search','parameters'=>['country'=>'Турция']];
+                    if ($scenario!=='explicit') $native($platform,$user,++$mid,'Турция');
+                    AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                    if ($scenario==='compound') {
+                        AiInvocationService::$answer=['intent'=>'search','parameters'=>['city'=>'Минск','country'=>'Египет']];
+                        $native($platform,$user,++$mid,'Хочу в Стамбул на 8 ночей, 2 взрослых без детей');
+                    } elseif ($scenario==='explicit') {
+                        AiInvocationService::$answer=['intent'=>'search','parameters'=>['stars'=>3,'meal'=>'breakfast']];
+                        $native($platform,$user,++$mid,'Турция, Стамбул из Самары, 2 взрослых без детей, 8 ночей, 3*, завтраки');
+                    } else {
+                        $before=count($sent);
+                        $native($platform,$user,++$mid,'Стамбул');
+                        $check("$platform city refinement acknowledges destination and asks for party once",
+                            [count($sent)-$before,str_contains(end($sent)['text'],'Стамбул'),
+                             str_contains(end($sent)['text'],'взросл')],[1,true,true]);
+                        $native($platform,$user,++$mid,'2');
+                        $native($platform,$user,++$mid,'Без детей');
+                        $native($platform,$user,++$mid,'8 ночей');
+                    }
+                    AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                    $native($platform,$user,++$mid,$chosenDate->format('d.m.Y'));
+                    DialogueView::check($chat);
+                    $ctx=MaxSearchApi::getAiSearchContext($chat);
+                    $brief=ManagerHandoffContextService::build($ctx,[],[],$chat);
+                    $check("$platform $scenario city and full trip survive in summary and manager context",
+                        [str_contains(end($sent)['text'],'Стамбул'),str_contains($brief,'Стамбул'),
+                         $ctx['city']??null,$ctx['country']??null,$ctx['adults']??null,$ctx['children']??null,
+                         (int)($ctx['nights']??0),$ctx['date']??null],
+                        [true,true,'Самара','Турция',2,0,8,$chosenDate->format('d.m.Y')]);
+                    $native($platform,$user,++$mid,'Хочу посмотреть варианты');
+                    $check("$platform $scenario browsing guidance retains destination",
+                        str_contains(end($sent)['text'],'Стамбул'),true);
+                    if (MaxSearchApi::getAiMissingFields($chat,true)!==[]) continue;
+                    $state=TripStateService::fromSaved(MaxSearchApi::getSavedData($chat), MaxSearchApi::statusMap(),
+                        [MaxSearchApi::class,'getCityByID'],[MaxSearchApi::class,'getCountryByID']);
+                    $plan=SearchAction::plan($state,['chat_id'=>$chat]);
+                    $check("$platform $scenario provider plan preserves the destination without inferring an ID",
+                        [$plan['ready'],$plan['provider_plan']['request']['resort']??null,
+                         DestinationResolver::getStored($chat)['region_id']??null],[true,'Стамбул',0]);
+                    MaxSearchApi::$previewChat=$chat;
+                    $model=TourResultsService::build($chat);
+                    MaxSearchApi::$previewChat=null;
+                    parse_str(parse_url($model['claim_url'],PHP_URL_QUERY),$query);
+                    $check("$platform $scenario website request retains city without inventing beach preferences",
+                        [$query['from']??null,$query['country']??null,$query['resortName']??null,$query['dateFrom']??null,
+                         $query['count_people']??null,$query['daysFrom']??null,$query['stars']??null,$query['food']??null,
+                         str_contains($model['text'],'Стамбул')],
+                        ['4','4','Стамбул',$chosenDate->format('Y-m-d'),'2','8',$i===2?'3':null,$i===2?'3':null,true]);
+                    ConversationStateRepository::upsertValue(0,$chat,73,(new DateTimeImmutable('+200 days'))->format('d.m.Y'));
+                    foreach (['checkTextGuidance','checkPriceGuidance','checkHotelInterestGuidance','checkTourGuidance'] as $method) {
+                        DialogueView::$method($chat);
+                        $guidance=end($sent)['text'];
+                        $check("$platform $scenario $method does not promise an unavailable button",
+                            [str_contains($guidance,'Стамбул'),str_contains($guidance,'Показать туры'),
+                             str_contains($guidance,'Подобрать с менеджером')],[true,false,true]);
+                    }
+                }
+                $user=$chatBase+12505+10*$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',70=>'4',71=>'7'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAdults;
+                $native($platform,$user,++$mid,'Стамбул');
+                $check("$platform wizard confirms a refinement without losing deliberate 4-star and AI settings",
+                    [str_contains(end($sent)['text'],'Стамбул'),DestinationResolver::summaryResort($chat,4),
+                     MaxSearchApi::getCurentStatus($chat),MaxSearchApi::$needs[$chat]],
+                    [true,'Стамбул',MaxSearchApi::$statusAdults,[65=>'4',66=>'4',70=>'4',71=>'7']]);
+                $user=$chatBase+12506+10*$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user,$publications[$platform]['start_payload']);
+                $q=$pdo->prepare('SELECT id FROM conversations WHERE channel=? AND external_chat_id=? ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$chat]);
+                $id=(int)$q->fetchColumn();
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>'hotel_intent_other:'.SourceHotelIntentService::current($id)['token'],
+                    'callback_id'=>'city-trip.'.(++$mid),'user'=>['chat_id'=>$chat,'external_user_id'=>$user]]);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>['meal'=>'breakfast','stars'=>3,'nights'=>9]];
+                $native($platform,$user,++$mid,'Турция Стамбул из Самары с '.$chosenDate->format('d.m.Y').', 9 дней, 2 взрослых без детей, 3*, завтраки');
+                $check("$platform city trip with days still needs hotel nights before handoff",
+                    [DestinationResolver::summaryResort($chat,4),MaxSearchApi::getAiMissingFields($chat,true),
+                     ConversationControlService::statusByChat($platform,$chat)['status']??null],
+                    ['Стамбул',['nights'],'ai']);
+                $before=count($sent);
+                AiInvocationService::$answer=['intent'=>'search','parameters'=>[]];
+                $native($platform,$user,++$mid,'8 ночей');
+                $ctx=MaxSearchApi::getAiSearchContext($chat);
+                $brief=ManagerHandoffContextService::build($ctx,[],[],$chat);
+                $reply=end($sent)['text'];
+                $check("$platform one handoff conveys the next step and retains the urban trip",
+                    [count($sent)-$before,ConversationControlService::statusByChat($platform,$chat)['status']??null,
+                     (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn(),
+                     str_contains($reply,'за всех'),str_contains($reply,'доплат'),str_contains($brief,'Стамбул'),
+                     $ctx['city']??null,$ctx['country']??null,$ctx['adults']??null,$ctx['children']??null,
+                     $ctx['stars']??null,$ctx['meal']??null,(int)($ctx['nights']??0),$ctx['date']??null],
+                    [1,'waiting_manager',1,true,true,true,'Самара','Турция',2,0,3,'breakfast',8,$chosenDate->format('d.m.Y')]);
+                $user=$chatBase+12507+10*$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$needs[$chat]=[65=>'4'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                foreach (['Турция','2','без детей','8 ночей',$chosenDate->format('d.m.Y')] as $turn) $native($platform,$user,++$mid,$turn);
+                $ctx=MaxSearchApi::getAiSearchContext($chat);
+                $check("$platform standard Turkey search retains ordinary business defaults",
+                    [$ctx['stars']??null,$ctx['meal']??null,MaxSearchApi::getAiMissingFields($chat,true)],
+                    [4,'all_inclusive',[]]);
+                $user=$chatBase+12508+10*$index;
+                $chat=$platform==='max'?-$user:$user;
+                $chats[]=$chat;
+                $enter($platform,$user);
+                ConversationStateRepository::addStatus(0,$chat,MaxSearchApi::$statusStart);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,'Из Самары в Стамбул');
+                $check("$platform a verified departure and a destination alone are different places",
+                    [MaxSearchApi::getAiSearchContext($chat)['city']??null,DestinationResolver::summaryResort($chat,4)],
+                    ['Самара','Стамбул']);
+                AiInvocationService::$answer=$previousAnswer;
                 foreach ([['Хайнань','Китай','Хайнань',994],['Кемер Турция','Турция','Кемер',4]] as $i=>[$input,$country,$name,$countryId]) {
                     $user=$chatBase+12000+10*$index+$i;
                     $chat=$platform==='max'?-$user:$user;

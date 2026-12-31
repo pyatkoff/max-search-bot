@@ -38,7 +38,8 @@ class AiMessageHandler
         return true;
     }
 
-    public static function handle($message, $chat_id, $resolvedDeparture = false, ?array $missingBeforeTurn = null)
+    public static function handle($message, $chat_id, $resolvedDeparture = false, ?array $missingBeforeTurn = null,
+        bool $confirmedTripResort = false)
     {
                 $native = in_array($message['_platform'] ?? '', ['max','telegram'], true)
                     && (string)($message['message_id'] ?? '') !== '';
@@ -120,6 +121,12 @@ class AiMessageHandler
                     $chat_id, $userText, ($missingNow[0] ?? '') === 'city'
                 );
                 $confirmedFacts = [];
+                if ($confirmedTripResort) {
+                    // This turn contained a verified destination and only trip facts.
+                    // It cannot silently replace an existing departure with a resort.
+                    if (!empty($current['country'])) $confirmedFacts['country'] = true;
+                    if (!empty($current['city'])) $confirmedFacts['city'] = true;
+                }
                 if ($departure) {
                     $current = MaxSearchApi::getAiSearchContext($chat_id);
                     if (($current['city'] ?? '') === $departure['city']) {
@@ -293,6 +300,7 @@ class AiMessageHandler
                 // Это сохраняет прогресс и позволяет задать следующий вопрос даже при timeout/error AI.
                 $route = LocalAiFallbackService::classify($userText);
                 $richTourRequest = !empty($route['rich']) && !$compoundFieldAnswer;
+                $hotelDefaults = !$native || AiBusinessDefaultsService::allowHotelDefaults($chat_id, $current, $firstMissing, $userText);
                 $ai = null;
 
                 if ($richTourRequest) {
@@ -308,7 +316,7 @@ class AiMessageHandler
                     if (!empty($richLocalDate['date'])) {
                         $richLocalParams['date'] = $richLocalDate['date'];
                     }
-                    $richLocalParams = LocalAiFallbackService::applyDestinationDefaults($richLocalParams, $current);
+                    if ($hotelDefaults) $richLocalParams = LocalAiFallbackService::applyDestinationDefaults($richLocalParams, $current);
                     if (!empty($richLocalParams)) {
                         $appliedRich = NeedApplicationService::applyParameters($chat_id, $richLocalParams);
                         $current = MaxSearchApi::getAiSearchContext($chat_id);
@@ -333,7 +341,7 @@ class AiMessageHandler
                         $localParams['date'] = $localDate['date'];
                     }
 
-                    $localParams = LocalAiFallbackService::applyDestinationDefaults($localParams, $current);
+                    if ($hotelDefaults) $localParams = LocalAiFallbackService::applyDestinationDefaults($localParams, $current);
                     $hadCurrentBeforeLocal = !empty($current);
 
                     if (!empty($localParams)) {
@@ -417,7 +425,7 @@ class AiMessageHandler
                     }
                 }
                 if (is_array($ai)) {
-                    $ai = AiBusinessDefaultsService::apply($ai, $userText, $current);
+                    $ai = AiBusinessDefaultsService::apply($ai, $userText, $current, $hotelDefaults);
                     if (is_array($ai['parameters'] ?? null)) {
                         $ai['parameters'] = DepartureSuggestionService::withoutDefaultCity($ai['parameters'], $current, $departureSuggestion, $sourceRawParams);
                     }

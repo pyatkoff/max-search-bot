@@ -47,6 +47,20 @@ mrCheck('working wait text does not raise phone capture',strpos($model['working_
 mrCheck('fallback text available after no reply',strpos($model['fallback_text'],'не успел ответить')!==false,true);
 mrCheck('outside-hours text states Moscow working hours in this chat',strpos($model['outside_hours_text'],'Он ответит в этом чате в рабочее время: с 11:00 до 21:00 МСК.')!==false,true);
 
+$qualified=ManagerRequestService::prepare(11,needsComplete:true);
+foreach (['online_text','working_wait_text','outside_hours_text'] as $key) {
+    $nextStep="Менеджер проверит варианты по вашим условиям, итоговую стоимость за всех туристов и возможные доплаты.\n";
+    mrCheck('only the next step changes for completed needs: '.$key,
+        [substr_count($qualified[$key],$nextStep),str_replace($nextStep,'',$qualified[$key]),str_contains($model[$key],$nextStep)],
+        [1,$model[$key],false]);
+    foreach ([$model[$key],$qualified[$key]] as $text) {
+        mrCheck('confirmation matching preserves exact markup and plain-text boundaries: '.$key,
+            [ManagerRequestService::isConfirmation($text),ManagerRequestService::isConfirmation(strip_tags($text)),
+             ManagerRequestService::isConfirmation(strip_tags($text),true),ManagerRequestService::isConfirmation($text.'!',true)],
+            [true,false,true,false]);
+    }
+}
+
 MaxSearchApi::$claim = null;
 MaxSearchApi::$saveCalls = 0;
 $model2 = ManagerRequestService::prepare(11,'Anna',true);

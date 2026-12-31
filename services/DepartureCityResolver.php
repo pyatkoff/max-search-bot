@@ -318,7 +318,7 @@ class DepartureCityResolver
     }
 
     /** Validate syntax only; canonical value owners still validate/apply facts. */
-    private static function hasSupportedTripFacts(string $text): bool
+    public static function hasSupportedTripFacts(string $text, bool $destination = false): bool
     {
         $day = '(?:0?[1-9]|[12][0-9]|3[01])';
         $month = '(?:января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)';
@@ -338,6 +338,16 @@ class DepartureCityResolver
                 .'|[0-3]\s*(?:реб[её]нок|реб[её]нка|реб[её]нков|дет(?:ей|и)))',
         ];
 
+        // A destination clause goes through the full collector. The stricter
+        // departure-only fast path must not consume days or hotel preferences.
+        if ($destination) {
+            $patterns['adults'] = '(?:(?:[1-6]|двое|трое)\s+взросл(?:ый|ых|ого)|вдво[её]м)';
+            $patterns['children'] = '(?:'.$patterns['children'].'|без\s+детей)';
+            $patterns['date'] = '(?:вылет\s+)?'.$patterns['date'];
+            $patterns['days'] = '(?:на\s+)?\d{1,2}\s*(?:день|дня|дней)';
+            $patterns['stars'] = '(?:отель\s+)?[1-5]\s*(?:[*★]|зв[её]зд[аы]?)';
+            $patterns['meal'] = '(?:с\s+)?(?:завтрак(?:и|ами)?|вс[её]\s+включено|полупансион|полный\s+пансион)';
+        }
         $remaining = trim($text);
         $seen = [];
         while ($remaining !== '') {
@@ -349,7 +359,7 @@ class DepartureCityResolver
                 if (isset($seen[$field])) return false;
                 // A bare duration after another numeric fact can be ambiguous
                 // to the local extractor; require its explicit "на" prefix.
-                if ($field === 'nights' && $seen !== [] && !preg_match('/^на\s+/ui', $match[0])) return false;
+                if (!$destination && $field === 'nights' && $seen !== [] && !preg_match('/^на\s+/ui', $match[0])) return false;
                 if ($field === 'nights'
                     && preg_match('/([0-9]+)\s*[-–—]\s*([0-9]+)/u', $match[0], $range)
                     && (int)$range[1] > (int)$range[2]) return false;

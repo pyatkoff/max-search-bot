@@ -3,7 +3,18 @@ require_once __DIR__ . '/DestinationHintService.php';
 
 class AiBusinessDefaultsService
 {
-    public static function apply(array $ai, string $userText, array $current): array
+    /** A first country reply can still be refined by a city. Saved filters
+     * have no provenance, so never remove a 4-star or meal choice by value. */
+    public static function allowHotelDefaults($chatId, array $current, string $nextField, string $text): bool
+    {
+        if (($current['country'] ?? '') !== 'Турция' || !is_callable([DestinationResolver::class, 'resortForCountry'])
+            || ProjectConfig::projectId() !== 'anytour') return true;
+        $place = DestinationResolver::resortForCountry($chatId, 'Турция');
+        if ($place === 'Стамбул') return false;
+        return $place !== '' || $nextField !== 'adults' || !preg_match('/\A(?:в\h+)?турци[яю][.!]?\z/iuD', $text);
+    }
+
+    public static function apply(array $ai, string $userText, array $current, bool $hotelDefaults = true): array
     {
         if (!empty($ai['_error'])) {
             return $ai;
@@ -42,7 +53,7 @@ class AiBusinessDefaultsService
 
         $country = trim((string)($p['country'] ?? ($current['country'] ?? '')));
         $countryKey = self::lower($country);
-        if (in_array($countryKey, ['турция', 'египет'], true)) {
+        if ($hotelDefaults && in_array($countryKey, ['турция', 'египет'], true)) {
             if (empty($p['meal']) && empty($current['meal'])) {
                 $p['meal'] = 'all_inclusive';
             }

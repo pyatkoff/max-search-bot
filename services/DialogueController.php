@@ -206,6 +206,20 @@ class DialogueController
                 if ($missing[0] === 'country' && in_array($platform, ['max','telegram'], true)
                     && self::destinationFollowUp($chatId, $plainText, $missing, $message['message_id'])) return true;
             }
+            $collectPlace = in_array($platform, ['max','telegram'], true)
+                && ProjectConfig::projectId() === 'anytour' && MaxSearchApi::getEditMode($chatId) === ''
+                && is_callable([DestinationResolver::class, 'tripResort']);
+            if ($collectPlace && ($missing[0] ?? '') === 'adults' && DestinationResolver::requestedResort($plainText)) {
+                $input = is_callable([ConversationRecorder::class,'solInputId']) ? ConversationRecorder::solInputId($chatId) : null;
+                if ($input !== null && !ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+                $place = DestinationResolver::refineCountry($chatId, $plainText);
+                if ($place !== '') {
+                    NeedProgressionService::advance($chatId, ['confirmed_resort'=>$place,
+                        'ask_party'=>in_array('children', $missing, true), 'sol_input'=>$input]);
+                    return true;
+                }
+            }
+            $tripRequest = false;
             $departure = DepartureCityResolver::resolveAndStore($chatId, $text, ($missing[0] ?? '') === 'city');
             if (!empty($departure['field_answer'])) {
                 NeedProgressionService::advance($chatId);
@@ -227,9 +241,12 @@ class DialogueController
                     ) ?? $text;
                 }
                 DestinationAreaResolver::resolveAndStore($chatId, $destinationText);
-                DestinationResolver::resolveAndStore($chatId, $destinationText,
-                    destinationAnswer: ($missing[0] ?? '') === 'country' && $destinationText === $text
-                    && ProjectConfig::projectId() === 'anytour');
+                $destinationAnswer = $destinationText === $text
+                    ? ($missing[0] ?? '') === 'country' && ProjectConfig::projectId() === 'anytour'
+                    : $collectPlace && in_array('country', $missing, true);
+                $destination = DestinationResolver::resolveAndStore($chatId, $destinationText,
+                    destinationAnswer: $destinationAnswer, collectTrip: $collectPlace);
+                $tripRequest = !empty($destination['trip_resort_confirmed']);
             }
 
             // Freeze the source before the independent extraction can wait on its provider.
@@ -237,8 +254,8 @@ class DialogueController
             $shadowV2 = AiShadowObserver::observe($chatId, $text);
             if (V2EarlyActionHandler::handle($chatId, $message, $shadowV2)) return true;
             if (DepartureRouteAdviceHandler::handle($chatId, $text)) return true;
-            if (isset($departure['remaining_text']) || !AiShortAnswerHandler::handle($message, $chatId)) {
-                AiMessageHandler::handle($message, $chatId, $departure, $missing);
+            if ($tripRequest || isset($departure['remaining_text']) || !AiShortAnswerHandler::handle($message, $chatId)) {
+                AiMessageHandler::handle($message, $chatId, $departure, $missing, $tripRequest);
             }
             return true;
         }

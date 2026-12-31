@@ -971,6 +971,12 @@ $candidate=$ranked($fromEvent[10],$checked);
 valueCheck(($fromEvent[10]['form_dispatch'] ?? null)===['id'=>100,'at'=>$at+2] && $checked===$assigned
     && $candidate['turn']===null && empty($candidate['idea']['ghost']) && $candidate['idea']['action']==='prepare_selection',
     'a current queue dispatch binds the complete form without granting draft, Sol or deferral access');
+$completed=ManagerRequestService::outsideHoursMessageText(true);
+foreach ([[$completed,true],[strip_tags($completed),false],[$completed.'!',false]] as [$body,$matches]) {
+    $pdo->prepare("UPDATE messages SET text=? WHERE id=101")->execute([$body]);
+    valueCheck(isset($dispatch()[10]['form_dispatch'])===$matches,'only an exact completed intake acknowledgement supports the dispatch');
+}
+$pdo->prepare("UPDATE messages SET text=? WHERE id=101")->execute([$receipt]);
 foreach (["UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',98) WHERE id=101",
     "UPDATE messages SET metadata_json=json_set(metadata_json,'$.ghost_handoff_ack_for',NULL) WHERE id=101",
     "UPDATE messages SET text='Запрос передан менеджеру' WHERE id=101",
