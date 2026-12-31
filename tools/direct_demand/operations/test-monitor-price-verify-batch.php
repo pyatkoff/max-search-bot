@@ -41,9 +41,9 @@ foreach(['monitor-price-after-collection.php'=>['hook_attempt_photo','hook_attem
     }
 }
 $lock=fopen('php://temp','w+b');
-foreach(['batch','early','deadline','slow','missing child','changed child','wrong url','version drift','target drift',
+foreach(['batch','early','rounded','crash early','legacy stale','stale early','deadline','slow','missing child','changed child','wrong url','version drift','target drift',
     'wrong price','wrong time','wrong record','hold','stale','crash','bounded','bad button','wrong post','replaced intent','routes','batch_many','checkpoint_failure','partial_checkpoint_failure'] as $case){
-    $clock=1800000000;
+    $clock=1800000000+(int)($case==='rounded');
     $registry=new ChannelPostRegistryService();
     $state=['telegram_waiting_ids'=>[987],'nightly_cycle'=>['state'=>'completed']];
     $roster=$logs=$posts=$out=$reads=$saved=[];
@@ -77,7 +77,17 @@ foreach(['batch','early','deadline','slow','missing child','changed child','wron
             '</div><a class="tgme_widget_message_photo_wrap"></a><a class="tgme_widget_message_inline_button" href="button">✈️ Узнать стоимость тура</a></article>';
     }
     $state=json_decode(json_encode($state,JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
-    $clock+=$case==='early'?299:335;
+    check($state['telegram_verify'][$tv]['due']===($case==='rounded'?1800000330:1800000300)
+        && $state['telegram_verify'][$tv]['retry']===$clock+900,'legacy first ticket');
+    if($case==='legacy stale')$state['telegram_verify'][$tv]['due']=$clock+900;
+    if($case==='crash early')unset($state['telegram_verify']);
+    if(in_array($case,['early','rounded','crash early','legacy stale'],true)){
+        $clock+=match($case){'early'=>59,'rounded'=>88,'crash early'=>299,'legacy stale'=>899};
+        $before=$state;$out=[];
+        delivery_verify_batch($roster,$state,$lock,$out,$clock+500);
+        check(!$reads && !$saved && $before===$state && !$out['telegram_verification']['checked'],'premature read '.$case);
+        $clock++;
+    }else $clock+=$case==='stale early'?60:335;
     if($case==='missing child')$logs=[];
     if($case==='changed child')$logs[$op]['other']=true;
     if($case==='wrong url')$roster[0]['posts']['telegram'].='9';
@@ -91,7 +101,7 @@ foreach(['batch','early','deadline','slow','missing child','changed child','wron
     if($case==='wrong time')$logs[$op]['posts'][0]['receipt']['monitor_price']['observed_at']='bad';
     if($case==='bad button')$html=str_replace('href="button"','href="other"',$html);
     if($case==='wrong post')$html=str_replace('any_toour/131','any_toour/132',$html);
-    if($case==='stale')$html=str_replace('target131','old',$html);
+    if($case==='stale'||$case==='stale early')$html=str_replace('target131','old',$html);
     if($case==='slow')$delay=300;
     $out=[];$before=$state;
     if(in_array($case,['checkpoint_failure','partial_checkpoint_failure'],true)){
@@ -114,7 +124,7 @@ foreach(['batch','early','deadline','slow','missing child','changed child','wron
             && $result['verified'][106]['ad_route']===false && count($saved)===1 && count($reads)===1,'ad URL');
         continue;
     }
-    if(in_array($case,['batch','crash','bounded','batch_many'],true)){
+    if(in_array($case,['batch','crash','bounded','batch_many','early','rounded','crash early','legacy stale'],true)){
         $ids=$case==='batch_many'?range(131,148):($case==='batch'?[131,132]:[131]);
         check(array_keys($result['verified'])===$ids && count($saved)===(int)ceil(count($ids)/8) && count($reads)===1,'unexpected reads '.$case);
         check(array_keys($state['telegram_pending'])===($case==='bounded'?[132]:[]),'pending lost '.$case);
@@ -126,12 +136,18 @@ foreach(['batch','early','deadline','slow','missing child','changed child','wron
         }
     }else{
         check(!isset($result['verified']) && $state['telegram_pending']===$before['telegram_pending'],'false confirmation '.$case);
-        if($case==='stale'){
-            check($state['telegram_verify'][$tv]['due']===1800000900 && count($saved)===1,'lag not deferred');
-            $clock=1800000900;$html=str_replace('>old<','>target131<',$html);$next=[];
+        if($case==='stale'||$case==='stale early'){
+            $ticket=$state['telegram_verify'][$tv];
+            check($ticket['due']===max(1800000300,$clock+60) && $ticket['retry']===$clock+60
+                && $ticket['pin']===$before['telegram_verify'][$tv]['pin'] && count($saved)===1,'lag not deferred');
+            $clock+=59;$html=str_replace('>old<','>target131<',$html);$next=[];
+            $state=json_decode(json_encode($saved[0],JSON_THROW_ON_ERROR),true,64,JSON_THROW_ON_ERROR);
+            delivery_verify_batch($roster,$state,$lock,$next,$clock+60);
+            check(count($reads)===1 && count($saved)===1 && !$next['telegram_verification']['checked'],'premature retry');
+            $clock++;$next=[];
             delivery_verify_batch($roster,$state,$lock,$next,$clock+60);
             check(count($reads)===2 && count($saved)===2 && !$state['telegram_pending'],'stale retry');
         }else check(!$saved && $before===$state,'extra append '.$case);
     }
 }
-echo "23 independent Telegram batch verification and checkpoint cases passed\n";
+echo "27 independent Telegram batch verification and checkpoint cases passed\n";

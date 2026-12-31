@@ -516,6 +516,15 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
         $next=$ticket['due']??($at+300);
         hook_need(is_int($next) && $next>=$at+300 && ($ticket===null || (is_array($ticket)
             && preg_match('/^[a-f0-9]{64}$/D',$ticket['pin']??'')===1)),'hook_journal_verification_ticket');
+        // Keep the journal readable by the previous verifier (due >= mark+300).
+        // Only a pinned first ticket has the original rounded batch timestamp.
+        $retry=$ticket['retry']??null;
+        if(is_int($retry) && isset($ticket['due'])){
+            $issued=$retry-900;
+            if($issued>=$at && $next===intdiv($issued+329,30)*30)$next-=240;
+            // An early stale read stores its real retry below the legacy floor.
+            elseif($next===$at+300 && $retry>=$at+120 && $retry<$next)$next=$retry;
+        }
         if($next<=time())$due[$tv]=$next;
     }
     asort($due,SORT_NUMERIC);
@@ -571,7 +580,9 @@ function delivery_verify_batch(array $roster,array &$state,$lock,array &$out,int
                 'ad_route'=>$routes
                     ? TelegramDeliveryRoutes::adRoute($tv,$pending['plan']['url']) : null];
         }elseif($ticket!==null && $status==='stale_public' && time()<$until){
-            $state['telegram_verify'][$tv]['due']=max($ticket['retry'],time()+300);
+            $retry=time()+60;
+            $state['telegram_verify'][$tv]['retry']=$retry;
+            $state['telegram_verify'][$tv]['due']=max(monitor_price_time($pending['mark']['at'])+300,$retry);
             $dirty=true;
         }
         if(count($verifiedBatch)>=8||($batchStarted!==null&&time()-$batchStarted>=10))$flush();
