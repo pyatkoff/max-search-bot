@@ -38,12 +38,8 @@ class TourResultsService
 
         // The latest claim can still describe a previous search. Use the same
         // snapshot that was submitted, including the single selected day.
-        $claimUrl = ProjectConfig::searchUrlFromSavedData(
-            $savedData,
-            $status,
-            (string)MaxSearchApi::getLatestYclid($chatId),
-            $resort
-        );
+        $query = TourSearchHandoffService::queryFromSavedData($savedData, $status, (string)MaxSearchApi::getLatestYclid($chatId));
+        $claimUrl = self::tripUrl($query, $resort);
 
         $buttons = [
             ButtonFactory::row(ButtonFactory::callback('👩‍💼 Подобрать тур с менеджером', 'manager_after_tours')),
@@ -71,7 +67,17 @@ class TourResultsService
     {
         $resort = is_callable([DestinationResolver::class, 'claimResort']) ? DestinationResolver::claimResort($chatId, $claim) : '';
         if ($resort !== '' && !TourSearchHandoffService::inResortWindow($claim['UF_DATE_DEPART'] ?? '')) return '';
-        return ProjectConfig::searchUrlFromClaim($claim, (string)MaxSearchApi::getLatestYclid($chatId), $resort);
+        $query = TourSearchHandoffService::queryFromClaim($claim, (string)MaxSearchApi::getLatestYclid($chatId));
+        return self::tripUrl($query, $resort);
+    }
+
+    private static function tripUrl(array $query, string $resort): string
+    {
+        if ($resort !== '' && ProjectConfig::projectId() === 'anytour') {
+            // Search3 checks the name against its live catalog for the selected country.
+            $query['resortName'] = $resort;
+        }
+        return ProjectConfig::searchUrl($query);
     }
 
     public static function trackedUrl(string $path, $chatId, string $targetUrl): string

@@ -1566,10 +1566,13 @@ PHP
                         [$name,'4','7','Искать на курорте',true]);
                     $claim=['UF_COUNTRY'=>$countryId,'UF_CHAT_ID'=>$chat,'UF_CODE'=>'fixture','UF_DATE_DEPART'=>$chosenDate];
                     DestinationResolver::bindClaim($chat,$countryId,'fixture');
-                    $check("$platform $name return link is bound to the exact claim",
-                        [str_contains(TourResultsService::returnUrl($chat,$claim),'resortName='.rawurlencode($name)),
-                        DestinationResolver::claimResort($chat,['UF_CODE'=>'previous']+$claim),
-                        DestinationResolver::claimResort($chat,['UF_CHAT_ID'=>0]+$claim)],[true,'','']);
+                    $plainReturn = ProjectConfig::searchUrlFromClaim($claim, 'fixture');
+                    $check("$platform $name return link preserves yclid and adds the resort only for the bound claim",
+                        [TourResultsService::returnUrl($chat, $claim),
+                         TourResultsService::returnUrl($chat, ['UF_CODE'=>'previous'] + $claim),
+                         DestinationResolver::claimResort($chat, ['UF_CODE'=>'previous'] + $claim),
+                         DestinationResolver::claimResort($chat, ['UF_CHAT_ID'=>0] + $claim)],
+                        [$plainReturn . '&resortName=' . rawurlencode($name), $plainReturn, '', '']);
                     MaxSearchApi::$needs[$chat][73]=(new DateTimeImmutable('+220 days'))->format('d.m.Y');
                     DialogueView::check($chat);
                     $late=end($sent);
