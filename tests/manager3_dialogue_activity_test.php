@@ -316,12 +316,26 @@ activityCheck(!$closed && ($estimate['refinement']??null)==='procedure' && !empt
     'a future contract cannot hide the later customer turn behind a legacy document flag');
 activityCheck($documentCase($delivery,false)===[null,true,'documents_sent'],
     'a verified final dispatch needs service, not another sale');
+$revision="UPDATE modeled_conversion_profile_versions SET profile_json=json_insert(profile_json,
+    '$.source_references[#]',json_set(json_extract(profile_json,'$.source_references[0]'),
+        '$.source_id','97','$.journal_id','87','$.progress_journal_id','87','$.source_version_no',2))";
+activityCheck($documentCase($explanation,true,$revision)[0]===$estimate,
+    'an unrelated correction cannot erase an independent subsequent enquiry');
+foreach ([0,1,2] as $idx) {
+    $changed="UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,
+        '$.source_references[$idx].source_version_no',2)";
+    activityCheck(empty($documentCase($explanation,true,$changed)[0]['contextual']),
+        'no revised contract explanation, enquiry or receipt can contribute');
+}
 foreach ([[$explanation,false],[$delivery,true],[$delivery.' '.$explanation,true],
     ['Это пример. Документы готовы, отправил вам на почту.',false],
     ['Это не так. Документы готовы, отправил вам на почту.',false],
     ['Документы готовятся.',false],['Документы готовы?',false],['Отменили. Документы готовы не будут.',false],
     [$explanation,true,'','booking_confirmation'],[$explanation,true,'','manager_payment_ack'],
     [$explanation,true,"UPDATE messages SET sender_id='wrong' WHERE id=99"],
+    [$explanation,true,$revision."; UPDATE messages SET text='revised' WHERE id=98"],
+    [$explanation,true,$revision."; UPDATE modeled_conversion_profile_versions SET profile_json=json_set(profile_json,
+        '$.source_references[3].source_status','scope_excluded')"],
     [$explanation,true,"UPDATE messages SET text='revised' WHERE id=98"],
     [$delivery,false,"UPDATE messages SET sender_id='9' WHERE id=98"],
     [$delivery,false,"UPDATE messages SET external_message_id=NULL WHERE id=98"],
@@ -745,6 +759,23 @@ $message->execute([4204,11,'outbound','ai','Результаты',$stamp($now-20
 $message->execute([4205,11,'outbound','manager','Отель 900 000 ₽',$stamp($now-100),'7',null]);
 $db->prepare("UPDATE messages SET channel='max',created_at=? WHERE conversation_id=11")->execute([$today]);
 activityCheck($alone()===$clicked,'a click to show options is neither a quote nor a delivered answer');
+$db->exec('SAVEPOINT resumed');
+$resume=['reason'=>'handoff_cancelled'];
+$event->execute([6,'ai_resumed','customer',null,$record($resume,$now-360),$today]);
+activityCheck($alone()===$clicked,'a confirmed menu action remains navigation after cancellation of a handoff');
+$db->exec("SAVEPOINT partial_menu;
+    INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',4203,'max','11','11',88,'present')");
+$menuOnly=$alone();
+activityCheck(($menuOnly['refinement']??null)==='entry' && $menuOnly['history_only']
+    && $menuOnly['probability']<$clicked['probability'] && $menuOnly['probability']>$alone([],86400)['probability']
+    && !isset($menuOnly['confirmed_request']) && !isset($menuOnly['priced']),
+    'a recovered menu clock cannot imply a request or quote');
+$db->prepare("UPDATE conversation_events SET payload_json=? WHERE id=6")->execute([$record($resume,$now-240)]);
+activityCheck($alone()===$neutral,'a customer cancellation after the click invalidates the previous menu clock');
+$db->exec("ROLLBACK TO partial_menu; RELEASE partial_menu");
+$db->exec("UPDATE conversation_events SET actor_type='manager' WHERE id=6");
+activityCheck($alone()===$neutral,'a non-customer cancellation must not authorise a menu clock');
+$db->exec("ROLLBACK TO resumed; RELEASE resumed");
 $event->execute([8,'manager_taken','manager','7','{}',$today]);
 activityCheck(($alone()['refinement']??null)==='stage','verified CRM activity still takes precedence over navigation');
 $db->exec("DELETE FROM conversation_events WHERE id=8; DELETE FROM messages WHERE id>4203;
@@ -763,9 +794,48 @@ activityCheck($alone($unlinked)===$oldClicks && $alone()===$oldClicks,
 activityCheck($alone([11=>[]])===$neutral && $alone([11=>['support'=>true]+$unlinked[11]])===null
     && $alone([11=>['restricted'=>true]+$unlinked[11]])===null,
     'an unbound handoff, restricted contact or incident cannot inherit menu evidence');
+$db->exec("SAVEPOINT choose_ai;
+    UPDATE messages SET text='ai_start' WHERE id=4203;
+    UPDATE messages SET text='start_search' WHERE id=4201");
+activityCheck($alone($unlinked)===$oldClicks,'switching from guided search to AI is navigation only');
+$db->exec("ROLLBACK TO choose_ai; RELEASE choose_ai");
 $db->exec("UPDATE conversation_events SET payload_json=json_object('to_manager_id',8) WHERE id=4");
 activityCheck($alone($unlinked)===$neutral && $alone()===$neutral,
     'an inconsistent ownership boundary cannot admit a detached navigation signal');
+$db->exec("DELETE FROM conversation_events; DELETE FROM messages WHERE conversation_id=11;
+    UPDATE conversations SET channel='telegram' WHERE id=11;
+    UPDATE customer_channels SET channel='telegram' WHERE id=11;
+    INSERT INTO modeled_conversion_profile_sources VALUES('anytour','message',4209,'telegram','11','11',88,'present')");
+$message->execute([4209,11,'inbound','customer','/start',json_encode($inMeta),'user11','entry']);
+$message->execute([4210,11,'outbound','bot','Меню','{}',null,null]);
+$archiveEntry=$alone();
+activityCheck(($archiveEntry['refinement']??null)==='entry' && $archiveEntry['history_only']
+    && $archiveEntry['probability']>$alone([],86400)['probability']
+    && !isset($archiveEntry['priced']) && !isset($archiveEntry['confirmed_request']),
+    'a current Telegram command can be dated from the operational envelope when the text journal is unavailable');
+foreach (["UPDATE messages SET metadata_json=json_set(metadata_json,'$.forwarded',1) WHERE id=4209",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=4209",
+    "UPDATE messages SET sender_id='other' WHERE id=4209",
+    "UPDATE messages SET external_message_id=NULL WHERE id=4209",
+    "UPDATE messages SET metadata_json=json_remove(metadata_json,'$.source_key') WHERE id=4209",
+    "UPDATE messages SET sender_type='manager',sender_id='8' WHERE id=4210",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_hidden',1) WHERE id=4210",
+    "UPDATE modeled_conversion_profile_sources SET source_status='scope_excluded' WHERE source_id=4209"] as $change) {
+    $db->exec('SAVEPOINT command; '.$change);
+    activityCheck($alone()===$neutral,'no unverified operational entry: '.$change);
+    $db->exec('ROLLBACK TO command; RELEASE command');
+}
+$db->exec('DELETE FROM messages WHERE id=4210');
+$db->prepare("UPDATE messages SET metadata_json=?,created_at=? WHERE id=4209")->execute([$record($inMeta,$now-300),$today]);
+$db->prepare("UPDATE conversations SET last_message_at=? WHERE id=11")->execute([$today]);
+$prior=[11=>['ready_to_book'=>false,'support'=>false,'input_at'=>$peer,'idea_preview'=>'Ранее',
+    'evidence'=>['id'=>4201,'at'=>$peer,'interest'=>null]]];
+$recentLaunch=$alone($prior);
+activityCheck(($recentLaunch['refinement']??null)==='entry' && $recentLaunch===$alone()
+    && $recentLaunch['probability']>$archiveEntry['probability'] && $recentLaunch['probability']>$alone($prior,3600)['probability'],
+    'a corroborated older interrupted question cannot hide or raise a timed launch');
+$prior[11]['evidence']['at']++;
+activityCheck($alone($prior)===$neutral,'a contradictory interrupted question cannot be detached');
 $db->exec('ROLLBACK TO navigation; RELEASE navigation');
 $db->exec('DELETE FROM conversation_events');
 $event->execute([3,'manager_message_failed','manager','7','{"channel":"max","project_key":"anytour"}',$day]);
