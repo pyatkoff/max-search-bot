@@ -1952,6 +1952,13 @@ function hook_ready_cli(array $argv):void {
         define('PRICE_SEPARATE_VERIFY',true);define('PRICE_TG_ADS_ENABLED',true);define('PRICE_PRIMARY_RESELECTION_ENABLED',true);
         $today=new DateTimeImmutable('today',new DateTimeZone('Europe/Moscow'));
         $policy=['pair_limit'=>1000,'admit_until'=>$receipt['admit_until'],'budget_seconds'=>$out['budget_seconds'],'finish_reserve_seconds'=>60];
+        // Native UTC 01/06/... passes yield to the independent verifier at 04/09/...
+        // Narrow local admission only. Do not change the receipt or renew authority.
+        $slot=intdiv($started-60,300)*300+60;
+        if($scoped && $started>=$slot && $started<$slot+60){
+            $policy['admit_until']=min($policy['admit_until'],$slot+178);
+            $policy['native_slot']=true;
+        }
         $calculated=static function(array $rows)use($entries):array {
             return array_intersect_key($entries,array_fill_keys(array_column($rows,'tourvisor_hotel_id'),true));
         };
