@@ -710,6 +710,10 @@ function hook_snapshots(array $roster,DateTimeImmutable $today,?callable $read=n
 }
 function hook_output_and_exit(array $out,$lock=null):void {
     $out=array_replace($out,monitor_hook_result_summary($out));
+    if(($out['mode']??null)==='independent_ready_publication' && ($out['ok']??false)===true && !isset($out['skipped'])){
+        $out['all_pairs_applied_or_unchanged']=null;
+        $out['result_status']=($out['ready_issues']??null)===[]?'completed':'partial';
+    }
     if (isset($out['promoted_posts']) && $out['promoted_posts']['status'] !== 'checked_eligible'
         && $out['result_status'] === 'completed') $out['result_status'] = 'partial';
     if(is_resource($lock)){MonitorJournalWriter::finish($lock);flock($lock,LOCK_UN);fclose($lock);}
@@ -1865,6 +1869,38 @@ function hook_ready_compact_enabled(string $path):bool {
     return @hash_file('sha256',$path)==='bb98a0c9c1a86695933e5eed7cb09bd359394580efed246c36feb65694273ea7';
 }
 
+/** READY publishes channels independently. Legacy pair counters are never advanced here.
+ * Completion concerns this pass only. Pending provider receipts must still be verified. */
+function hook_ready_summary(array $out,array $state):array {
+    $d=$out['channel_delivery']??[];$x=$d['xml']??[];$t=$d['telegram']??[];
+    $a=$out['telegram_ads']??[];$w=$out['telegram_withdrawal']??[];
+    $issues=[];
+    $pending=count(($state['telegram_pending']??[])+($state['telegram_verify']??[]));
+    $copies=count($state['telegram_ads']['pending']??[]);
+    $legacy=monitor_hook_result_summary($out);
+    if($legacy['scan_complete']!==true || ($out['bounded_pass_stopped']??null)!==false
+        || ($out['ready_cycle']['state']??null)!=='completed')$issues[]='scan';
+    if(($out['plan_unread']??null)!==0 || !empty($out['source_unread_ids'])
+        || !is_array($out['deferred']??null) || count($out['deferred'])!==$legacy['no_fresh_observation_pairs'])$issues[]='source';
+    if(($out['held_pairs']??null)!==0 || !empty($out['skipped']))$issues[]='blocked';
+    if(!is_array($x['confirmed']??null) || !empty($d['xml_waiting_ids']) || !empty($x['held'])
+        || isset($x['expiry_deferred']) || isset($state['xml_pending']))$issues[]='xml';
+    if(!is_int($d['source_records']??null) || ($d['telegram_checked_records']??null)!==$d['source_records']
+        || ($d['telegram_waiting_ids']??null)!==[] || ($d['telegram_backlog_ids']??null)!==[]
+        || !empty($d['telegram_unread_ids']) || !empty($d['telegram_verifying_ids'])
+        || !empty($t['rate_limited']) || ($t['held']??null)!==[]
+        || !empty($w['pending']) || !empty($w['unresolved']) || !empty($w['skipped'])
+        || !empty($w['blocked']) || !empty($w['deferred']) || !empty($w['feed_unavailable']))$issues[]='primary';
+    if(!isset($a['revision']) || !is_array($a['registered']??null) || ($a['waiting']??null)!==0
+        || ($a['unread']??null)!==0 || ($a['active_held']??null)!==0 || !empty($a['unresolved'])
+        || !empty($a['last_ready_deferred']) || !empty($a['skipped']) || !empty($a['unverified'])
+        || !empty($a['feed_unavailable']) || !empty($a['ready_unavailable']) || !empty($a['source_unavailable'])
+        || !empty($state['telegram_ads']['waiting']))$issues[]='additional';
+    if($pending || $copies || ($a['pending']??null)!==0)$issues[]='verification';
+    return ['ready_issues'=>$issues,'ready_primary_pending'=>$pending,'ready_additional_pending'=>$copies,
+        'ready_active_held'=>$a['active_held']??null];
+}
+
 function hook_ready_cli(array $argv):void {
     $verify=($argv[1]??null)==='--verify-ready';$scoped=($argv[1]??null)==='--ready-write-native-scoped';$started=time();
     $out=['ok'=>false,'mode'=>$verify?'telegram_ready_verification':'independent_ready_publication',
@@ -1912,6 +1948,7 @@ function hook_ready_cli(array $argv):void {
             $verifyCopies=!empty($state['telegram_ads']['pending']);
             delivery_verify_batch($roster,$state,$lock,$out,time()+($verifyCopies?200:300),1043);
             if($verifyCopies)TelegramDelivery::verify($state,$lock,$out,$started+300);
+            $out['telegram_ads']['pending']=count($state['telegram_ads']['pending']??[]);
             $out['ok']=true;hook_output_and_exit($out,$lock);
         }
         $map=TelegramDeliveryRoutes::all();
@@ -1966,6 +2003,7 @@ function hook_ready_cli(array $argv):void {
         $state=price_ready_pass_finish($state,$receipt,!empty($out['bounded_pass_stopped']),time());
         hook_append($lock,$state);$out['ready_cycle']=$state['ready_cycle'];
         $out['remaining_unscanned_pairs']=count($roster)-$out['scanned_pairs'];
+        $out+=hook_ready_summary($out,$state);
         $out['ok']=true;
     }catch(Throwable $e){
         $message=$e->getMessage();$out['error']=preg_match('/\A[a-z0-9_]+\z/D',$message)?$message:'hook_ready_failed';
