@@ -885,3 +885,34 @@ echo 'MONITOR_PRICE_ROUTE_OK surfaces=all,public_max,registry,provider_tg,provid
 
 echo 'MONITOR_PRICE_FEED_BATCH_FIXTURE '.json_encode($comparison,JSON_THROW_ON_ERROR)."\n";
 echo 'MONITOR_PRICE_RELIABILITY_OK checks='.$checks.' history_bytes='.$largeBytes." local_fixture_only=1 production_writes=0\n";
+
+$readyStart=strpos($driverSource,'function hook_ready_summary(');
+$readyEnd=strpos($driverSource,'function hook_ready_cli(',$readyStart);
+eval(substr($driverSource,$readyStart,$readyEnd-$readyStart));
+$ready=['mode'=>'independent_ready_publication','ok'=>true,'roster_pairs'=>1043,'scanned_pairs'=>1043,
+    'remaining_unscanned_pairs'=>0,'updated_pairs'=>0,'unchanged_pairs'=>0,'bounded_pass_stopped'=>false,
+    'ready_cycle'=>['state'=>'completed'],'plan_unread'=>0,'held_pairs'=>0,
+    'deferred'=>[['reason'=>'no_fresh_observation']],
+    'channel_delivery'=>['telegram_waiting_ids'=>[],'telegram_backlog_ids'=>[],'telegram'=>['held'=>[]],
+        'source_records'=>2,'telegram_checked_records'=>2,'xml'=>['confirmed'=>[12,15]]],
+    'telegram_ads'=>['revision'=>'current','registered'=>[],'waiting'=>0,'pending'=>0,'held'=>22,'active_held'=>0,'unread'=>0]];
+$clean=hook_ready_summary($ready,[]);
+reliability_check($clean['ready_issues']===[] && monitor_hook_result_summary($ready)['result_status']==='partial','ready_legacy_separation');
+foreach([
+    ['scan',['scanned_pairs'=>1042]],['scan',['bounded_pass_stopped'=>true]],
+    ['source',['deferred'=>[['reason'=>'read_failed']]]],['source',['plan_unread'=>1]],
+    ['blocked',['held_pairs'=>1]],['xml',['channel_delivery'=>['xml_waiting_ids'=>[77]]]],
+    ['primary',['channel_delivery'=>['telegram_backlog_ids'=>[113]]]],
+    ['primary',['channel_delivery'=>['telegram_checked_records'=>1]]],
+    ['primary',['telegram_withdrawal'=>['pending'=>[1]]]],
+    ['additional',['telegram_ads'=>['active_held'=>1]]],['additional',['telegram_ads'=>['waiting'=>1]]],
+    ['additional',['telegram_ads'=>['revision'=>null]]],['additional',['telegram_ads'=>['unresolved'=>[1]]]],
+    ['verification',['telegram_ads'=>['pending'=>1]]]
+] as [$reason,$change]){
+    $input=array_replace_recursive($ready,$change);
+    reliability_check(hook_ready_summary($input,[])['ready_issues']===[$reason],'ready_'.$reason);
+}
+$left=hook_ready_summary($ready,['telegram_pending'=>[12=>[]],'telegram_verify'=>[12=>[],13=>[]],'telegram_ads'=>['pending'=>[24=>[]]]]);
+reliability_check($left['ready_issues']===['verification'] && $left['ready_primary_pending']===2 &&
+    $left['ready_additional_pending']===1,'ready_receipts');
+echo "READY status and delivery evidence OK\n";

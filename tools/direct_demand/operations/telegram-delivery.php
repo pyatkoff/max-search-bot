@@ -513,6 +513,12 @@ final class TelegramDelivery
                 foreach($maxOnly as $id=>$p)if(isset($p['copy_binding'])&&($view['held'][$id]??null)==='native_holds'
                     &&TelegramDeliveryRoutes::maxOnlyMatches($scope[$id],$state,$p,$p['minimum']))unset($view['held'][$id]);
                 $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior);
+                if($readyMode){
+                    // Disabled routes and redirects to originals have no ad copy to edit.
+                    $active=0;$public=TelegramDeliveryRoutes::publicMap();
+                    foreach($q['held'] as $id)if($scope[$id]['url']===($public[$id]??null))++$active;
+                    $out['telegram_ads']['active_held']=$active;
+                }
                 $ads['waiting']=array_values(array_diff($q['waiting'],array_keys($candidates)));
                 // Only a new edit can depend on the ready head. An already
                 // recorded response is reconciled independently. Never drop a
