@@ -185,6 +185,19 @@ final class TelegramDelivery
         return $parts;
     }
 
+    /** Keep the oldest turn first. One carried copy can free its original
+     * as well, but cannot add a route, jump a pending intent or bypass a pause. */
+    public static function pairedTurn(array $queue,array $carried,array $blocked,array $pending):array
+    {
+        if(count($queue)<3 || !$blocked)return $queue;
+        $first=array_key_first($queue);
+        foreach($carried as $id){
+            if(!isset($queue[$id],$blocked[$id]) || isset($pending[$id]))continue;
+            return [$first=>$queue[$first],$id=>$queue[$id]]+$queue;
+        }
+        return $queue;
+    }
+
     /** Reorder only already eligible IDs after a definitive single-message rejection.
      * Keep proven destinations first. For unproven posts prefer newer messages,
      * retaining group rotation on ties. Message numbers never decide eligibility. */
@@ -553,6 +566,10 @@ final class TelegramDelivery
                         $queues[6]=[$id=>true]+$queues[6];
                         break;
                     }
+                }
+                if($readyMode && $carried){
+                    $blocked=array_intersect_key($maxOnly,array_flip($state['telegram_waiting_ids']??[]));
+                    $queues[6]=self::pairedTurn($queues[6],$carried,$blocked,$ads['pending']);
                 }
                 $out['telegram_ads']['revision']=$snapshot['revision'];
                 foreach(['pending','held','done','empty','unchanged','unread']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);

@@ -380,14 +380,21 @@ foreach([0,300,600,2100,3600] as $cycle){
         slot_need($policy['admit_until']===$origin+($scheduled?min(178,$cap):$cap));
     }
 }
+foreach([[],[5,7]] as $carried)
 foreach([true,false] as $readyMode)foreach([true,false] as $enabled)foreach([[],[1]] as $queue){
+    $state=['telegram_ads'=>['waiting'=>$carried]];
     $policy=['native_slot'=>$enabled];$until=$base+178;
     for($left=0;$left<=178;$left++){
         $clock=$until-$left;eval($divide);
         slot_need($adsUntil<=$until);
         if($enabled&&$readyMode&&$queue&&$left>=93){
             slot_need($clock+75<$adsUntil && $adsUntil+15<$until);
-            slot_need($adsUntil-$clock-75===intdiv($left-90,3));
+            $baseline=75+intdiv($left-90,3);
+            slot_need($adsUntil-$clock>=$baseline);
+            if($carried && $left>=113){
+                slot_need($adsUntil===$until-30);
+                if($left===150)slot_need($adsUntil-$clock-75===45);
+            }else slot_need($adsUntil-$clock===$baseline);
         }else slot_need($adsUntil===($queue?$clock+intdiv($left,2):$until));
     }
 }
