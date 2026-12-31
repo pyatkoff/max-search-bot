@@ -171,6 +171,9 @@ final class Manager3DialogueActivity
                 $refs=json_encode($parts[5]);
                 if ($refs===false) continue;
                 $item['refs']=Manager3TripAnswers::sourceRefs($refs,(int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
+                if (!$item['refs'] && isset($item['document_observation'])) {
+                    $item['refs']=self::documentRefs($item,$parts[5],(int)$r['journal_cursor'],strtotime($p['input_cutoff_at']));
+                }
                 if (!$item['refs']) continue;
                 $item['evidence']=[];
                 foreach ($parts[6] as $entry) {
@@ -195,6 +198,47 @@ final class Manager3DialogueActivity
             else $scopes[$id]=$item;
         }
         return $scopes;
+    }
+
+    /** A correction to an unrelated message invalidates the full
+     * trajectory. A document review reads just three immutable turns.
+     * Keep all links and validate every other field as before. A later
+     * revision can never substitute for any of the three exact records. */
+    private static function documentRefs(array $item,mixed $list,int $cursor,int $cutoff): array
+    {
+        if (!is_array($list) || !array_is_list($list) || count($list)>50 || !$item['input_id']) return [];
+        $observation=$item['document_observation'];
+        $selected=[];
+        $seen=$ids=[];
+        $docId=null;
+        $current=[(int)$item['input_id']=>true,(int)$item['latest_message_id']=>true];
+        foreach ($list as $ref) {
+            if (!is_array($ref)) return [];
+            if (($ref['source_kind']??null)!=='message') continue;
+            $journal=$ref['journal_id']??null;
+            $id=$ref['source_id']??null;
+            $version=$ref['source_version_no']??null;
+            if (!is_string($id) || (int)$id<1 || (string)(int)$id!==$id
+                || !is_string($journal) || (int)$journal<1 || (string)(int)$journal!==$journal || (int)$journal>$cursor
+                || isset($seen[$journal]) || isset($ids[$id]) || !is_int($version) || $version<1
+                || ($ref['progress_journal_id']??null)!==$journal || ($ref['source_status']??null)!=='present') return [];
+            $seen[$journal]=$ids[$id]=true;
+            $statement='journal:'.$journal===$observation['source_ref'];
+            if ($statement) $docId=(int)$id;
+            if ($version===1 || $statement || isset($current[$id])) $selected[]=$ref;
+            else {
+                $observed=$ref['observed_at']??null;
+                $hash=$ref['snapshot_sha256']??null;
+                if (!is_string($observed) || !($at=strtotime($observed)) || $at>$cutoff
+                    || gmdate('Y-m-d\TH:i:s\Z',$at)!==$observed || !is_string($hash)
+                    || !preg_match('/\A[a-f0-9]{64}\z/D',$hash)) return [];
+            }
+        }
+        // Never widen the final dispatch test, only allow a fresh customer
+        // response whose clock is later than the disputed manager statement.
+        if (!$docId || $docId>=(int)$item['input_id'] || array_diff_key($current,$ids)) return [];
+        $json=json_encode($selected);
+        return is_string($json)?Manager3TripAnswers::sourceRefs($json,$cursor,$cutoff):[];
     }
 
     /** Activity uses twelve indexed rows and no text. The separate private
@@ -364,9 +408,16 @@ final class Manager3DialogueActivity
         if ((!$launch && $item['channel']!=='max') || !$item['input_id']
             || ($input['ready_to_book'] ?? null)!==false || ($input['support'] ?? null)!==false
             || !array_key_exists('input_at',$input)
-            || array_diff_key($input,['input_at'=>true,'ready_to_book'=>true,'support'=>true,'idea_preview'=>true])
+            || array_diff_key($input,['input_at'=>true,'ready_to_book'=>true,'support'=>true,'idea_preview'=>true,'evidence'=>true])
             || (isset($input['idea_preview']) && (!$launch || !is_string($input['idea_preview'])))) return false;
         $at=$input['input_at'];
+        if (array_key_exists('evidence',$input)) {
+            // The queue may attach the former question to interrupted().
+            // It must corroborate its clock and precede this control.
+            $hint=$input['evidence'];
+            if (!is_int($hint['id']??null) || $hint['id']<1 || $hint['id']>=(int)$item['input_id']
+                || !is_int($at) || ($hint['at']??null)!==$at || ($hint['interest']??null)!==null) return false;
+        }
         return $at===null || (is_int($at) && $at>0 && $at<=($item['input_at'] ?? $now));
     }
 
@@ -464,7 +515,7 @@ final class Manager3DialogueActivity
                     if (array_key_exists('_manager_reply_boundary',$meta)) {
                         $proof=$meta['_manager_reply_boundary'];
                         if (($proof['version'] ?? null)!==1 || count($proof)!==3
-                            || !in_array($proof['customer_message_id'] ?? null,$launch ? [0,$mid] : [0],true)
+                            || !in_array($proof['customer_message_id'] ?? null,[0,$mid],true)
                             || !is_int($proof['request_event_id'] ?? null) || $proof['request_event_id']<0) return [];
                     }
                 } elseif (!$row['automated'] || !in_array($row['sender_type'],['system','ai','bot'],true)) return [];
@@ -511,7 +562,7 @@ final class Manager3DialogueActivity
     {
         $wrapped=CallbackGeneration::parse($raw);
         if ($wrapped && CallbackGeneration::wrap($wrapped['payload'],$wrapped['generation'])!==$raw) return false;
-        return preg_match('/\A(?:show_tours|tours_checked|start_search|search_options|restart'
+        return preg_match('/\A(?:show_tours|tours_checked|start_search|ai_start|search_options|restart'
             .'|(?:edit|back)_(?:params|tourists|city|country|pick_city|pick_country|adults|child|stars|meal|nights|date|calendar|check|phone)'
             .'|pick_(?:city|country)_(?:[1-9]\d*|other)|adults_[1-6]|child_[0-3]|star_[1-5]|meal_(?:[3457]|999)'
             .'|nights_(?:6_8|9_11|12_14|other)|pick_date_\d{2}_\d{2}_\d{4}|month_change_\d{2}\.\d{4})\z/D',

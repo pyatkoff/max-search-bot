@@ -11,7 +11,7 @@ require_once dirname(__DIR__).'/services/ManagerDraftPilotCollector.php';
 /** Exercise the real authorization/snapshot services; only the cache may write. */
 final class PreparedReplyStatement extends PDOStatement
 {
-    protected function __construct(private WeakReference $owner) {}
+    protected function __construct(private WeakReference $owner, private ?Closure $afterPendingRead = null) {}
     public function execute(?array $params = null): bool
     {
         $pdo = $this->owner->get();
@@ -24,6 +24,10 @@ final class PreparedReplyStatement extends PDOStatement
         int $cursorOffset = 0): mixed
     {
         $row = parent::fetch($mode,$cursorOrientation,$cursorOffset);
+        if ($this->afterPendingRead !== null && ($row['status'] ?? null) === 'pending'
+            && str_contains($this->queryString,'FROM manager_prepared_replies')) {
+            ($this->afterPendingRead)();
+        }
         $pdo = $this->owner->get();
         if ($row !== false && $pdo instanceof PreparedReplyPdo && $pdo->shownRowsRead !== null
             && str_contains($this->queryString,"event_type='manager_ghost_shown'")) {
