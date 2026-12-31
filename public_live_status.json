@@ -1,40 +1,47 @@
 {
     "ok": true,
-    "generated_at": "2026-12-31T01:56:11+00:00",
+    "generated_at": "2026-12-31T06:52:49+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 0,
-        "raw_sessions": 0,
+        "sessions": 6,
+        "raw_sessions": 6,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 0,
+            "resolved": 6,
             "unresolved": 0
         },
-        "started": 0,
+        "started": 4,
         "needs_collected": 0,
         "tours_opened": 0,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 0,
-        "manager_replied": 0,
+        "manager_requested": 5,
+        "manager_replied": 1,
         "customer_replied_after_manager": 0,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 0,
-            "still_unanswered": 0,
-            "measured_responses": 0,
-            "avg_seconds": null,
-            "max_seconds": null
+            "answered_after_90s": 1,
+            "still_unanswered": 3,
+            "measured_responses": 1,
+            "avg_seconds": 3103,
+            "max_seconds": 3103
         },
-        "drop_points": [],
-        "flags": []
+        "drop_points": {
+            "manager_requested": 4,
+            "manager_replied": 1,
+            "started_only": 1
+        },
+        "flags": {
+            "manager_requested_no_reply": 3,
+            "repeated_callback_input": 1
+        }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-31T01:56:11Z",
+        "sampled_at": "2026-12-31T06:52:49Z",
         "available": true,
         "error": null,
         "mode": "send",
@@ -53,6 +60,6 @@
         },
         "queue_total": 261
     },
-    "since_utc": "2026-12-31 00:56:11",
+    "since_utc": "2026-12-31 05:52:49",
     "public_redacted": true
 }
