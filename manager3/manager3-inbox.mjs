@@ -118,7 +118,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   pageInfo.setAttribute('role','status');
   pageInfo.tabIndex=-1;
   const pageNumber=el('strong',''), totals=el('span','');
-  pageInfo.append(pageNumber,totals);
+  const salesTotal=el('span','m3in-sales-total');
+  pageInfo.append(pageNumber,salesTotal,totals);
   function goToPage(offset,fromCard=false) {
     if (!ideas || !pagination || !activeFeed() || !canUseList() ||
         pendingDecision || sheet || hold || composingList() || (selected && !rendered) ||
@@ -2349,6 +2350,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     journeys.clear();
     pendingDecision?.controller.abort();
     pendingDecision=null;
+    awaitingReview=null;
     postponed.open=false;
     decisions.clear();
     clearChat();
@@ -2416,7 +2418,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function briefTime(stamp) {
     ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
-    return ideaClock.format(parseMessageTime(stamp));
+    return ideaClock.format(typeof stamp==='number'?stamp*1000:parseMessageTime(stamp));
+  }
+  function reviewLabel(row) {
+    return 'Проверено до '+briefTime(row.review.until || row.review.deadline)+'\u00a0МСК';
   }
   // The server ranks the whole queue. Keep the primary reason and any
   // outstanding deadline visible together, even on a narrow phone.
@@ -2515,6 +2520,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function ideaAction(row) {
     // recorded/day date the last message, never the delivery failure.
     if (row.deliveryCheck) return ['Проверить доставку','После ошибки нет ответа в чате'];
+    if (row.review?.until) return [reviewLabel(row),'Личная отметка'];
     if (row.idea?.backlog) {
       const stamp=row.recorded || row.idea.since;
       const date=stamp?briefTime(stamp)+' МСК':calendarDay(row.day);
@@ -2584,11 +2590,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     reply.setAttribute('aria-haspopup','dialog');
     return reply;
   }
-  // Only an explicit 15-minute deferral is portable. Dismissals, drafts and
-  // all private presentation state remain local to the admitted view.
+  // Timed deferrals and checked offers come from the server. Dismissals
+  // and drafts remain local to this admission.
   const decisions=new Map();
   const versions=new WeakMap();
-  let wake, pendingDecision=null, inboxRequestedAt=0, inboxCheckedAt=0;
+  let wake, pendingDecision=null, awaitingReview=null, inboxRequestedAt=0, inboxCheckedAt=0;
   const optional=row=>row.action==='reply' && row.priority==='recent' && !!row.latest && !row.due &&
     (row.idea ? changeDeferral && row.deferral && !row.idea.at &&
       !['urgent','restricted','review'].includes(row.idea.reason) :
@@ -2616,9 +2622,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function lockDecisions(locked) {
     for (const node of shell.querySelectorAll('.m3in-delay,.m3in-dismiss,.m3in-undo')) node.disabled=locked;
+    for (const node of shell.querySelectorAll('.m3in-review-action')) node.disabled=locked || !!awaitingReview;
   }
   async function saveDecision(row,action,trigger) {
     if (perspective) return false;
+    const review=action==='check' || action==='reopen';
     // A snapshot requested before this write cannot confirm or undo it.
     stopFeed();
     const controller=new AbortController();
@@ -2632,16 +2640,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     let result;
     try {
       result=await boundedManagerRead(controller,signal=>changeDeferral({
-        action,conversation_id:row.id,version:versions.get(row)
+        action,conversation_id:row.id,version:review?row.review.version:versions.get(row)
       },signal),10000);
     } catch { /* The server may have committed even if the response was lost. */ }
     if (pendingDecision!==request) return;
     pendingDecision=null;
+    if (review) awaitingReview=row.id;
     lockDecisions(false);
     label.textContent=original;
     trigger.removeAttribute('aria-busy');
     if (closed || doc.hidden || root.hidden || !root.isConnected || (connect && !doc.hasFocus())) return;
-    if (result && rows.includes(row)) {
+    if (!review && result && rows.includes(row)) {
       applyDeferral(row,result);
       // Move only the confirmed question. A slow or failed poll must not
       // leave the totals contradicting the visible personal deadline.
@@ -2657,6 +2666,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       return;
     }
     if (!rows.includes(row)) return;
+    if (review) {
+      // Only a new ranked read can move the offer or admit another check.
+      // A newer question may already supersede even an acknowledged write.
+      if (sheet?.row===row) dismissPreview(true);
+      notice.textContent=result?'Обновляем список…':'Проверяем отметку…';
+      scheduleFeed(0);
+      return;
+    }
     // The change can also move an idea back into the ranked page.
     if (result) {
       scheduleFeed(100);
@@ -2680,8 +2697,23 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     } else notice.prepend(message+'Обновите список. ');
   }
   function ideaActions(parent,row,item) {
-    if (perspective || !ideas || !optional(row)) return;
+    if (perspective || !ideas) return;
     const controls=el('div','m3in-decide');
+    if (row.review && changeDeferral) {
+      const restore=!!row.review.until;
+      const toggle=button('m3in-review-action',restore?'Вернуть':reviewLabel(row),event=>{
+        if (event.detail>1 || !ideas || !activeFeed() || pendingDecision || awaitingReview ||
+            !controls.isConnected || visible.get(row)!==item || !list.contains(item)) return;
+        saveDecision(row,restore?'reopen':'check',event.currentTarget);
+      });
+      toggle.prepend(icon(restore?'M4 10l5-5 M4 10l5 5 M4 10h10a6 6 0 0 1 6 6v3':'M4 12l5 5L20 6'));
+      toggle.disabled=!!pendingDecision || !!awaitingReview;
+      controls.append(toggle,el('small','m3in-limit',restore?'Снять личную отметку и заново проверить приоритет.':
+        'Только для вас. Вернуть раньше можно в разделе «На разбор».'));
+      parent.append(controls);
+      return;
+    }
+    if (!optional(row)) return;
     async function decide(event,minutes) {
       if (event.detail>1 || !ideas || closed || busy || pendingDecision || root.hidden || doc.hidden ||
           !controls.isConnected || visible.get(row)!==item || !list.contains(item) ||
@@ -3138,9 +3170,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (list.firstChild!==urgentBox) list.prepend(urgentBox);
     if (focus) (target || heading.querySelector('button') || urgentBox.querySelector('button')).focus({preventScroll:true});
   }
-  function searchNotice(matches,q,reviewCount) {
+  function searchNotice(matches,q,reviewCount,sales) {
     if (!matches.length && reviewCount) {
-      notice.textContent=q?'':pagination?.pages>1?'На этой странице только разбор.':'Актуальных идей пока нет.';
+      notice.textContent=q?'':pagination?.pages>1?'На этой странице только разбор.':
+        'Актуальных идей пока нет.'+(sales===0?' Лента обновляется автоматически.':'');
       return;
     }
     if (pagination && !matches.length && !postponed.hidden) {
@@ -3156,10 +3189,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const elsewhere=!busy && selectedChannel && q && !lastFilter.found.length &&
       rows.some(row=>row.channel!==selectedChannel && (!ideas || actionable(row)) && matchesQuery(row,q));
     let message=elsewhere?'Ничего не найдено в канале «'+channel[selectedChannel]+'».':'';
+    if (sales===0 && matches.length) message='Продаж пока нет. Лента обновляется автоматически.';
     if (!matches.length && !other && !elsewhere) {
       if (selectedChannel || q) message=ideas && more
         ? 'Среди загруженных диалогов совпадений нет.' : 'Ничего не найдено.';
-      else message=ideas && reader?.supportsIdeas?.()?'Пока нет новых идей.':
+      else message=ideas && reader?.supportsIdeas?.()?'Пока нет новых идей. Лента обновляется автоматически.':
         ideas && rows.length?'В загруженных диалогах пока нет идей.':'Нет открытых диалогов.';
     }
     if (more && !ideas) message=(message+' Загружены первые '+rows.length+' диалогов.').trim();
@@ -3194,6 +3228,17 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Older servers only ranked Dialogues, so preserve the legacy Ideas order there.
     renderDecisions();
     let matches=ideas ? lastFilter.found.filter(actionable) : lastFilter.found;
+    // Both-lane shortcuts are already counted once in the sales rows.
+    // Never infer a queue-wide total from a filter, a partial page or a local dismissal.
+    let sales;
+    if (ideas && !q && !selectedChannel && pagination?.pages===1) {
+      const active=matches.filter(row=>!row.idea?.backlog);
+      if (active.length===pagination.total-(pagination.backlog??0) && active.every(row=>row.ideaLane)) {
+        sales=active.filter(row=>laneOf(row)==='sale').length;
+      }
+    }
+    const count=sales===undefined?'':'Продаж '+sales+' · ';
+    if (salesTotal.textContent!==count) salesTotal.textContent=count;
     if (q!==prior?.query || selectedChannel!==prior?.channel) {
       foldedSearch=false;
       allUrgent=false;
@@ -3289,7 +3334,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (review.length && !firstReview) insert(reviewGroup);
     visible=next;
     if (!queuedOpen) showIdea(Math.max(0,matches.findIndex(row=>row.id===featuredId)));
-    searchNotice(matches,q,review.length);
+    searchNotice(matches,q,review.length,sales);
     if (!chat.firstChild && !selected && review.length && !matches.length) {
       chat.append(el('p','m3in-empty','Откройте «На разбор», чтобы проверить переписку.'));
     }
@@ -4060,6 +4105,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     feedTimer=page.setTimeout(()=>updateFeed(false),delay);
   }
   function takePage(view) {
+    awaitingReview=null;
     setPagination(view.pagination);
     rows=view.rows;
     if (!perspective && (ideas || !reader.supportsIdeas?.())) syncDeferrals(view);
@@ -4091,7 +4137,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (!activeFeed() || blocked() || feedRequest!==request || (view.state==='ideas')!==ideas) return false;
       inboxCheckedAt=started;
       const moved=(switching && !cardStep) || pagination?.page!==view.pagination?.page;
-      if (!moved && !switching && !feedStale && more===view.hasMore && rows.length===view.rows.length &&
+      if (!moved && !switching && !feedStale && !awaitingReview && more===view.hasMore && rows.length===view.rows.length &&
           pagination?.total===view.pagination?.total && pagination?.deferred===view.pagination?.deferred &&
           pagination?.backlog===view.pagination?.backlog &&
           rows.every((row,i)=>row===view.rows[i]) && (perspective || !Array.from(decisions.values()).some(d=>d.until<=started))) {
@@ -4115,6 +4161,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         allUrgent=false;
         reviewFilter=null;
       }
+      const reviewed=awaitingReview;
       takePage(view);
       searchText.clear();
       // When a namesake joins or leaves, refresh the accessible button labels too.
@@ -4128,7 +4175,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const across=cardStep && moved && pagination?.page===target && !selected && !selectedChannel && !query;
       const currentIdea=row=>!row.idea?.backlog && actionable(row);
       const current=across ? (cardStep<0 ? byLane(rows).findLast(currentIdea) : byLane(rows).find(currentIdea)) :
-        !moved && browsing && rows.find(row=>draftKey(row)===draftKey(browsing[0]));
+        !moved && browsing && rows.find(row=>draftKey(row)===draftKey(browsing[0]) &&
+          !(row.id===reviewed && row.review?.until));
       renderRows(query,true,current?.id ?? null);
       if (moved) {
         side.scrollTop=0;

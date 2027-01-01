@@ -238,6 +238,30 @@ test('only an explicit and current deferral can be written, even if cancellation
   assert.equal(createManager3Transport({currentSession:session}).changeDeferral,undefined);
 });
 
+test('checking an offer reconciles a receipt for that action only and never retries',async()=>{
+  const {actorId,csrf,binding}=session(), signal=new AbortController().signal;
+  const input={action:'check',conversation_id:101,version:'1'.repeat(64)};
+  const review={version:'2'.repeat(64),now:1000,deadline:28800,until:28800};
+  let receipt=review, writes=0;
+  const api=await connectManager3({signal,fetchImpl:(path,options)=>{
+    if (path==='/manager/manager3-read.php') return response({ok:true,actorId,csrf,binding});
+    assert.equal(path,'/manager/manager3-deferral.php');
+    writes++;
+    assert.deepEqual(JSON.parse(options.body),{...input,csrf});
+    return response({ok:true,viewer_id:actorId,review:receipt});
+  }});
+  assert.deepEqual(await api.changeDeferral(input,signal),review);
+  for (const changed of [{until:0},{until:1900},{deadline:999999},{version:input.version},{private:true}]) {
+    receipt={...review,...changed};
+    await assert.rejects(api.changeDeferral(input,signal),/unconfirmed/);
+  }
+  input.action='reopen';
+  input.version=review.version;
+  receipt={...review,version:'3'.repeat(64),until:0};
+  assert.deepEqual(await api.changeDeferral(input,signal),receipt);
+  assert.equal(writes,7);
+});
+
 async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null,reasonVersion=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;

@@ -118,6 +118,10 @@ final class Manager3InboxSnapshot
                 if ($row['due'] !== null) $entry['task_due_at'] = str_replace(' ', 'T', $row['due']).'Z';
                 if ($ideas) {
                     $entry['idea'] = $row['idea'];
+                    if (isset($row['review'])) {
+                        if ($viewManager===null) $entry['review']=$row['review'];
+                        elseif ($row['review']['until']) $entry['review']=['version'=>str_repeat('0',64)]+$row['review'];
+                    }
                     if (isset($row['idea_lane'])) $entry['idea_lane']=$row['idea_lane'];
                     if ($scope==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
                         $entry['delivery_check']=true;
@@ -169,9 +173,13 @@ final class Manager3InboxSnapshot
     public static function withDeferrals(PDO $pdo, int $actor, string $role, array $ranked, int $now, bool $ideas=true): array
     {
         $positions = $ids = [];
+        $reviews = false;
         foreach ($ranked as $i=>$row) {
             if ($row['manager_id'] === null || $row['due'] !== null) continue;
-            if ($ideas) {
+            if ($ideas && isset($row['review_key'])) {
+                $reviews=true;
+                $turn=$tail=$row['latest_message_id'];
+            } elseif ($ideas) {
                 if ($row['idea_next'] !== 'reply' || $row['task_id'] !== null || $row['urgent_signal']
                     || $row['idea']['reason'] === 'urgent' || isset($row['idea']['at'])) continue;
                 $turn = $row['turn'];
@@ -188,6 +196,8 @@ final class Manager3InboxSnapshot
         if (!$ids) return $ranked;
         $marks = implode(',', array_fill(0, count($ids), '?'));
         $columns = self::messageColumns($pdo);
+        if ($reviews) $columns.=', (SELECT e.id FROM conversation_events e
+            WHERE e.conversation_id=m.conversation_id ORDER BY e.id DESC LIMIT 1) AS review_event';
         // Ideas has already excluded every current task. Keep the legacy
         // fingerprint of the next visible deadline for the ordinary inbox.
         $owner = $role === 'manager' ? ' AND lt.assigned_manager_id=?' : '';
@@ -209,13 +219,25 @@ final class Manager3InboxSnapshot
         }
         foreach ($messages as $message) {
             $i = $positions[$message['conversation_id']] ?? null;
-            if ($i === null || (int)$ranked[$i][$ideas ? 'turn' : 'message_id'] !== (int)$message['message_id']) {
+            $review=isset($ranked[$i]['review_key']);
+            if ($i === null || (int)$ranked[$i][$review ? 'latest_message_id' : ($ideas ? 'turn' : 'message_id')] !== (int)$message['message_id']) {
                 if ($ideas) throw new Manager3IdeaChanged();
                 throw new RuntimeException('access_changed');
             }
             if (strlen($message['metadata_json'] ?? '') > 4096
                 || (!isset($message['question_digest']) && !isset($message['question_body']))) continue;
+            if ($review && ($message['sender_type']!=='manager' || $message['direction']!=='outbound')) continue;
             [, $fields] = self::deferral($actor, $role, $ranked[$i] + $message, $message, $now);
+            if ($review) {
+                $ranked[$i]['review']=$fields['review'];
+                if ($fields['review']['until']) {
+                    // Still reachable on the same paginated list, including for older readers.
+                    $ranked[$i]['idea']=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true];
+                    unset($ranked[$i]['idea_lane']);
+                    $ranked[$i]['sort']=[21,$fields['review']['until'],(int)$ranked[$i]['id']];
+                }
+                continue;
+            }
             $ranked[$i]['deferral'] = $fields;
         }
         return $ranked;
@@ -241,10 +263,22 @@ final class Manager3InboxSnapshot
             $row['direction'], $row['sender_type'], $row['created_at'], $digest, $row['metadata_json'],
             $row['next_deadline']], JSON_THROW_ON_ERROR));
         $until = (int)($decision['until_utc'] ?? 0);
+        $revision = (int)($decision['revision'] ?? 0);
+        if (isset($row['review_key'])) {
+            // A distinct purpose in the same personal preference slot. Bind the button
+            // to the displayed opening time so a delayed click cannot buy another day.
+            $opening=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone(ManagerAvailabilityService::BUSINESS_TIMEZONE))
+                ->setTime(ManagerAvailabilityService::WORKDAY_START_HOUR,0);
+            $deadline=($opening->getTimestamp()>$now ? $opening : $opening->modify('+1 day'))->getTimestamp();
+            $question=hash('sha256',json_encode(['offer-check-v1',$question,$row['review_key'],$row['review_event'],
+                $row['lead_stage_key'],$row['lead_outcome']],JSON_THROW_ON_ERROR));
+            if ($until!==$deadline || $question!==$decision['question_hash']) $until=0;
+            $version=hash_hmac('sha256',"manager3-check-v1|$question|$revision|$deadline|$until",session_id());
+            return [$question,['review'=>compact('version','until','now','deadline')]];
+        }
         if ($until <= $now || $until > $now + self::DEFERRAL_SECONDS
             || $question !== $decision['question_hash']) $until = 0;
         // Retain the revision after restore, expiration and a new question (no ABA).
-        $revision = (int)($decision['revision'] ?? 0);
         $version = hash_hmac('sha256', "manager3-idea-v1|$question|$revision|$until", session_id());
         return [$question, ['defer_version'=>$version, 'defer_until'=>$until, 'defer_now'=>$now]];
     }

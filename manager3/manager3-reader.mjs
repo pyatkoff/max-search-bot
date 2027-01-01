@@ -45,6 +45,15 @@ export function parseIdeaDeferral({defer_version:version,defer_until:until,defer
   return Object.freeze({version,until,now});
 }
 
+export function parseOfferReview(input) {
+  if (!input || typeof input!=='object' || Object.keys(input).length!==4) return null;
+  const {version,until,now,deadline}=input;
+  if (typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version) ||
+      !Number.isSafeInteger(now) || now<1 || !Number.isSafeInteger(deadline) || deadline>253402300799 ||
+      deadline<=now || deadline-now>86400 || (until!==0 && until!==deadline)) return null;
+  return Object.freeze({version,until,now,deadline});
+}
+
 const tripReasons = new Map([
   ['reprice',['near_departure','later_departure']],
   ['ask_review',['returned']],
@@ -213,6 +222,12 @@ function inbox(result, ideas = false) {
           const setting=parseIdeaDeferral(row);
           if (setting) item.deferral=setting;
         }
+      }
+    }
+    if (ideas && item.action==='review' && item.priority==='recent' && !item.deliveryCheck && !item.idea.unanswered) {
+      const state=parseOfferReview(row.review);
+      if (state && (state.until ? item.idea.backlog : item.ideaLane==='sale' && item.idea.action==='check_offer')) {
+        item.review=state;
       }
     }
     // The second allowance is exclusively for the deferred section of Ideas.
@@ -504,6 +519,8 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       if (!old || (!managerId && !listed.has(old)) || Object.keys(old).length !== Object.keys(row).length) return row;
       const unchanged = Object.keys(row).every(key => {
         if (key === 'idea') return JSON.stringify(old.idea) === JSON.stringify(row.idea);
+        if (key === 'review') return old.review?.version===row.review.version &&
+          old.review.until===row.review.until && old.review.deadline===row.review.deadline;
         if (key === 'deferral') return old.deferral?.version === row.deferral.version &&
           old.deferral.until === row.deferral.until;
         return old[key] === row[key];

@@ -38,7 +38,7 @@ try {
     $action = $body['action'] ?? null;
     $id = $body['conversation_id'] ?? null;
     $version = $body['version'] ?? null;
-    if (!is_array($body) || count($body) !== 4 || !in_array($action, ['defer','restore'], true)
+    if (!is_array($body) || count($body) !== 4 || !in_array($action, ['defer','restore','check','reopen'], true)
         || !is_int($id) || $id < 1 || $id > 9007199254740991
         || !is_string($version) || !preg_match('/\A[0-9a-f]{64}\z/', $version)) $deny(400);
     $csrf = $body['csrf'] ?? null;

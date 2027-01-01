@@ -516,6 +516,30 @@ test('Ideas lanes keep one row per dialogue, no score and no inherited urgency o
   }
 });
 
+test('personal offer checks survive a poll, then yield to the next version and to urgent work',async()=>{
+  const review={version:'a'.repeat(64),now:1000,deadline:28800,until:0};
+  const offer={...row(3),priority_reason:'recent',next_action:'review',idea_lane:'sale',
+    idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-25T10:00:00Z'},review};
+  const page={...list(),conversations:[offer]};
+  const f=fixture({ideas:()=>page});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  const saved=f.rows[0];
+  assert.deepEqual(saved.review,review);
+  assert.ok(Object.isFrozen(saved.review));
+  page.conversations[0]={...offer,review:{...review,now:1007}};
+  assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0],saved)),true);
+  const checked={...offer,review:{...review,until:28800,version:'b'.repeat(64)},
+    idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  delete checked.idea_lane;
+  page.conversations[0]=checked;
+  assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].review.until,28800)),true);
+  for (const invalid of [{...offer,idea_lane:'both'},{...offer,review:{...review,until:28800}},
+    {...offer,review:{...review,deadline:999999}}, {...checked,review}]) {
+    page.conversations[0]=invalid;
+    assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].review,undefined)),true);
+  }
+});
+
 test('active and deferred ideas have independent caps and a refresh keeps the absolute deadline',async()=>{
   const entry=(id,held)=>({...row(id),priority_reason:'recent',next_action:'reply',latest_message_id:id,
     defer_version:'a'.repeat(64),defer_now:1000,defer_until:held?1900:0,

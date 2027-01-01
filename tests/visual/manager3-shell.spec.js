@@ -3798,6 +3798,124 @@ function perspectiveRow(id,display_name) {
     idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
 }
 
+base('Manager3 Ideas counts sales once and repopulates after the last sale',async({page})=>{
+  await page.clock.install();
+  const sales=Array.from({length:42},(_,i)=>({...perspectiveRow(10+i,'Турист '+i),idea_lane:i?'sale':'both'}));
+  const urgent=[1,2,3].map(id=>({...perspectiveRow(id,'Запрос '+id),idea_lane:'urgent',
+    idea:{action:'reply',reason:'waiting',ghost:false}}));
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:45,deferred_total:0,backlog_total:0,
+    conversations:[...sales,...urgent]};
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas});
+  const info=page.locator('.m3in-page-info'),notice=page.locator('.m3in-notice');
+  await expect(info).toContainText('Продаж 42');
+  await expect(page.locator('.m3in-urgent')).toContainText('Срочные ответы · 4');
+  await page.locator('.m3in-search').fill('Запрос');
+  await expect(info).not.toContainText('Продаж');
+  await expect(notice).not.toContainText('Продаж пока нет');
+  await page.locator('.m3in-search').fill('');
+  Object.assign(smartIdeas,{ideas_total:3,conversations:urgent});
+  await page.clock.fastForward(5100);
+  await expect(info).toContainText('Продаж 0');
+  await expect(notice).toContainText('Продаж пока нет');
+  await expect(page.locator('.m3in-urgent')).toContainText('Срочные ответы · 3');
+  Object.assign(smartIdeas,{ideas_total:0,conversations:[]});
+  await page.clock.fastForward(5100);
+  await expect(notice).toContainText('автоматически');
+  await expect(page.locator('.m3in-row')).toHaveCount(0);
+  Object.assign(smartIdeas,{ideas_total:1,conversations:[sales[0]]});
+  await page.clock.fastForward(5100);
+  await expect(info).toContainText('Продаж 1');
+  await expect(notice).toBeEmpty();
+  expect(calls.every(([action])=>['session','ideas'].includes(action))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
+for (const lost of [false,true]) {
+  base('Manager3 Ideas reconciles a personal offer check and undo '+(lost?'after a lost response':'on success'),async({page},testInfo)=>{
+    const now=Date.parse('2026-12-24T11:00:00Z')/1000,deadline=Date.parse('2026-12-25T08:00:00Z')/1000;
+    await page.clock.install({time:new Date((now+7200)*1000)});
+    const check={id:7,display_name:'Инна',project_key:'anytour',channel:'telegram',next_action:'review',
+      priority_reason:'recent',last_preview_text:'Подборка отправлена'};
+    const active={...check,idea_lane:'sale',idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-23T09:00:00Z'},
+      review:{version:'1'.repeat(64),now,deadline,until:0}};
+    const done={...check,idea:{action:'review',reason:'review',ghost:false,backlog:true},
+      review:{version:'2'.repeat(64),now,deadline,until:deadline}};
+    const next={...perspectiveRow(8,'Зоя'),idea_lane:'both'};
+    const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:2,deferred_total:0,backlog_total:0,conversations:[active,next]};
+    const {calls,errors}=await openCoreInbox(page,null,{smartIdeas});
+    const writes=[],headers={'Cache-Control':'no-store'};
+    await page.route('**/manager/manager3-deferral.php',async route=>{
+      const input=route.request().postDataJSON(),restore=writes.length>0;
+      writes.push(input.action);
+      expect(input).toEqual({action:restore?'reopen':'check',conversation_id:7,csrf:'a'.repeat(48),
+        version:(restore?done:active).review.version});
+      if (restore) active.review.version='3'.repeat(64);
+      smartIdeas.backlog_total=restore?0:1;
+      smartIdeas.conversations=restore?[active,next]:[next,done];
+      if (lost && !restore) return route.fulfill({headers,status:503,json:{ok:false}});
+      await route.fulfill({headers,json:{ok:true,viewer_id:2,review:(restore?active:done).review}});
+    });
+    const card=page.locator('.m3in-first'),rows=page.locator('.m3in-row'),notice=page.locator('.m3in-notice');
+    const label=/Проверено до 25 .*11:00\sМСК/;
+    await expect(card.getByRole('button',{name:label})).toBeVisible();
+    await expect(card).toContainText('На разбор');
+    if (lost) {
+      await page.locator('.m3in-more').first().click();
+      await page.route('**/manager/manager3-read.php',route=>route.fulfill({headers,status:503,json:{ok:false}}),{times:1});
+    }
+    const button=page.getByRole('button',{name:label});
+    for (const width of lost?[320,430,390]:[768,1440]) {
+      await page.setViewportSize({width,height:width===320?480:840});
+      await page.emulateMedia({colorScheme:width===430?'dark':'light',reducedMotion:'reduce'});
+      await bounded(page);
+      await expect(button).toBeVisible();
+      expect(await button.evaluate(b=>b.offsetHeight>=44 && b.scrollWidth<=b.clientWidth+1)).toBe(true);
+      await testInfo.attach('offer-check-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    }
+    await button.click();
+    if (lost) {
+      await expect(notice).toContainText('Повторяем');
+      await expect(rows).toHaveCount(2);
+      await page.locator('.m3in-more').first().click();
+      await expect(page.getByRole('button',{name:label})).toBeDisabled();
+      await page.locator('.m3in-sheet .m3in-close').click();
+      await page.clock.fastForward(5100);
+    }
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText('Зоя');
+    await expect(card).toContainText('Зоя');
+    await expect(page.locator('.m3in-urgent')).toContainText('Срочные ответы · 1');
+    await page.locator('.m3in-review-toggle').click();
+    await expect(rows.last()).toContainText(label);
+    await page.locator('.m3in-more').last().click();
+    await testInfo.attach('offer-undo',{body:await page.screenshot(),contentType:'image/png'});
+    await page.locator('.m3in-sheet').getByRole('button',{name:'Вернуть',exact:true}).click();
+    await expect(rows.first()).toContainText('Инна');
+    await expect(page.locator('.m3in-review-toggle')).toHaveCount(0);
+    expect(writes).toEqual(['check','reopen']);
+    if (!lost) {
+      // The next work period supplies a fresh version. A question arriving
+      // during that check takes priority over the out-of-date button.
+      active.review={version:'4'.repeat(64),now:deadline,deadline:deadline+86400,until:0};
+      await page.clock.fastForward(5100);
+      await page.locator('.m3in-more').first().click();
+      await page.route('**/manager/manager3-deferral.php',route=>{
+        const input=route.request().postDataJSON();
+        expect(input.version).toBe(active.review.version);
+        writes.push(input.action);
+        smartIdeas.conversations=[{...perspectiveRow(7,'Инна'),idea_lane:'both'},next];
+        return route.fulfill({headers,status:409,json:{ok:false}});
+      },{times:1});
+      await page.locator('.m3in-sheet').getByRole('button',{name:/Проверено до 26 .*11:00\sМСК/}).click();
+      await expect(page.locator('.m3in-urgent')).toContainText('Срочные ответы · 2');
+      await expect(page.locator('.m3in-review-action')).toHaveCount(0);
+      expect(writes).toEqual(['check','reopen','check']);
+    }
+    expect(calls.every(([action])=>['session','ideas'].includes(action))).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}
+
 base('Manager3 Ideas separates urgent shortcuts from the sales order through search and refresh',async({page},testInfo)=>{
   // Keep the five viewport checks independent of the five-second feed timer.
   const now=Date.now();

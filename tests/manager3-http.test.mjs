@@ -53,6 +53,39 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
     $changed=in_array($case,['edit','smart-edit'],true);
     $question=$pdo->quote(str_repeat('Детали поездки. ',20).($changed?'Вылет изменился':'Вылет в июне'));
     $pdo->exec("UPDATE messages SET created_at=$stamp,text=$question WHERE id=2");
+    if (str_starts_with($case,'review')) {
+        require_once getenv('TEST_ROOT').'/services/ManagerReplyQueueService.php';
+        $ideasSchema();
+        $now=strtotime(getenv('TEST_TRANSCRIPT_TIME').' UTC');
+        $sent=$now-86400;
+        $clock=static fn(int $at,array $meta=[])=>$pdo->quote(json_encode(ConversationRecordClock::stamp($meta,$at)));
+        $receipt=$clock($sent,[ManagerReplyQueueService::SEND_BOUNDARY=>
+            ['version'=>1,'customer_message_id'=>2,'request_event_id'=>0]]);
+        $pdo->exec("ALTER TABLE customer_channels ADD COLUMN external_chat_id TEXT;
+            CREATE TABLE manager_send_attempts(conversation_id INTEGER,state TEXT,result_json TEXT,updated_at TEXT);
+            INSERT INTO customer_channels VALUES(17,10,'anytour','telegram','guest','room');
+            UPDATE conversations SET customer_channel_id=17,external_chat_id='room',lead_stage_key='offer_sent',
+                last_message_at=datetime($stamp,'-1 day') WHERE id=101;
+            DELETE FROM messages;
+            INSERT INTO messages VALUES
+                (2,101,'inbound','customer','Подберите тур на двоих',datetime($stamp,'-1 day','-2 minutes'),
+                    'telegram',".$clock($sent-120).",'guest','in'),
+                (3,101,'outbound','manager','Ссылка на подборку отелей https://example.invalid/selection',
+                    datetime($stamp,'-1 day'),'telegram',$receipt,'1','out')");
+        if ($case==='review-incoming') $pdo->exec("UPDATE conversations SET last_message_at=$stamp;
+            INSERT INTO messages VALUES(4,101,'inbound','customer','Готовы бронировать',
+                $stamp,'telegram',".$clock($now).",'guest','new')");
+        if ($case==='review-task') $pdo->exec("INSERT INTO lead_tasks VALUES(1,101,1,'open',$stamp)");
+        if ($case==='review-event') $pdo->exec("INSERT INTO conversation_events
+            (id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(99,101,'stage_changed','manager','{}',$stamp)");
+        if ($case==='review-edit') $pdo->exec("UPDATE messages SET text=text||' 2' WHERE id=3");
+        if ($case==='review-near') {
+            $date=gmdate('d.m',$now+2*86400+3*3600);
+            $pdo->exec("UPDATE messages SET text='Подберите тур в Египет с $date на 7 ночей' WHERE id=2;
+                UPDATE messages SET text='✈️ Москва → Египет\n📅 $date на 🌙 7 ночей\n🌴 Test Bay 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 230 000 RUB' WHERE id=3");
+        }
+    }
     if (str_starts_with($case,'smart')) {
         $ideasSchema();
         $when=strtotime(getenv('TEST_TRANSCRIPT_TIME').' UTC');
@@ -94,7 +127,7 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
         'revoke'=>"DELETE FROM manager_projects WHERE manager_id=1",
         'role'=>"UPDATE managers SET role='admin' WHERE id=1",
         'age'=>"UPDATE manager3_idea_deferrals SET until_utc=until_utc-137 WHERE manager_id=1",
-        'expire'=>"UPDATE manager3_idea_deferrals SET until_utc=strftime('%s','now')-1 WHERE manager_id=1",
+        'expire','review-expire'=>"UPDATE manager3_idea_deferrals SET until_utc=strftime('%s','now')-1 WHERE manager_id=1",
         'failure'=>"CREATE TEMP TRIGGER refuse BEFORE INSERT ON personal.manager3_idea_deferrals
             BEGIN SELECT RAISE(ABORT,'PRIVATE fixture failure'); END",
         default=>'SELECT 1',
@@ -405,6 +438,83 @@ test('Manager3 Ideas accepts only a positive safe page and only for the ideas ac
   await invalid({action:'ideas',page:1,viewer_id:1});
   await invalid({action:'inbox',page:1});
   await invalid({action:'conversation',conversation_id:101,page:1});
+});
+
+test('Manager3 checked offer survives login until the next Moscow review and yields to a new request',async t=>{
+  const {login,request}=await ideaApi(t);
+  const manager=await login(1), supervisor=await login(2);
+  const read=async(session,scenario='review')=>{
+    const page=await request(session,{action:'ideas'},{read:true,scenario});
+    assert.deepEqual(page.conversations.map(row=>row.id),[101]);
+    assert.equal(page.deferred_total,0);
+    assert.equal(page.backlog_total??0,Number(!!page.conversations[0].idea.backlog));
+    return page.conversations[0];
+  };
+  const change=(session,action,version,status=200,scenario='review')=>
+    request(session,{action,conversation_id:101,version},{scenario,status});
+  for (const scenario of ['review-task','review-near','review-incoming']) {
+    const active=await read(manager,scenario);
+    assert.equal(active.review,undefined,scenario);
+    assert.equal(active.idea.backlog,undefined,scenario);
+    if (scenario==='review-near') assert.ok(active.idea.offer_at);
+  }
+  const offer=await read(manager);
+  assert.equal(offer.idea_lane,'sale');
+  assert.equal(offer.next_action,'review');
+  assert.equal(offer.idea.action,'check_offer');
+  assert.ok(offer.idea.offer_at);
+  assert.ok(offer.review,'a delivered selection permits a personal check');
+  assert.match(offer.review.version,/^[0-9a-f]{64}$/);
+  assert.equal(offer.review.until,0);
+  const checked=await change(manager,'check',offer.review.version);
+  assert.deepEqual(Object.keys(checked).sort(),['ok','review','viewer_id']);
+  assert.deepEqual(Object.keys(checked.review).sort(),['deadline','now','until','version']);
+  const {version,now,until,deadline}=checked.review;
+  assert.match(version,/^[0-9a-f]{64}$/);
+  assert.notEqual(version,offer.review.version);
+  assert.ok(Number.isSafeInteger(now) && Math.abs(now-Date.now()/1000)<10);
+  assert.equal(until,deadline);
+  assert.equal(until,Math.floor((now-8*3600)/86400+1)*86400+8*3600); // 11:00 MSK
+  await change(manager,'check',offer.review.version,409);
+  const next=await login(1);
+  const held=await read(next);
+  assert.equal(held.idea.backlog,true);
+  assert.equal(held.idea_lane,undefined);
+  assert.equal(held.review.until,until);
+  assert.notEqual(held.review.version,version);
+  await change(next,'reopen',version,409);
+  const team=await read(supervisor);
+  assert.equal(team.idea_lane,'sale');
+  assert.equal(team.review,undefined);
+  const view=await request(supervisor,{action:'ideas',view_manager_id:1},{scenario:'review',read:true});
+  const projected=view.conversations[0];
+  assert.equal(projected.idea.backlog,true);
+  assert.equal(projected.review.until,until);
+  assert.equal(projected.review.version,'0'.repeat(64));
+  await change(supervisor,'reopen',projected.review.version,409);
+  await change(supervisor,'reopen',held.review.version,409);
+  const incoming=await read(next,'review-incoming');
+  assert.equal(incoming.next_action,'reply');
+  assert.equal(incoming.review,undefined);
+  await change(next,'reopen',held.review.version,409,'review-incoming');
+  for (const scenario of ['review-event','review-edit']) {
+    const updated=await read(next,scenario);
+    assert.equal(updated.idea_lane,'sale');
+    assert.equal(updated.review.until,0);
+    await change(next,'reopen',held.review.version,409,scenario);
+  }
+  const reopened=await change(next,'reopen',held.review.version);
+  assert.equal(reopened.review.until,0);
+  assert.equal((await read(manager)).idea_lane,'sale');
+  await change(next,'reopen',held.review.version,409);
+  for (const scenario of ['review-task','review-near','review-incoming']) {
+    await change(next,'check',reopened.review.version,409,scenario);
+  }
+  const saved=await change(next,'check',reopened.review.version);
+  const expired=await read(next,'review-expire');
+  assert.equal(expired.idea_lane,'sale');
+  assert.equal(expired.review.until,0);
+  await change(next,'reopen',saved.review.version,409);
 });
 
 test('Manager3 deferrals persist across logins, stay personal and reject stale decisions',async t=>{
