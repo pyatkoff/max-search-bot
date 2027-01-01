@@ -51,6 +51,89 @@ contractCheck('required CI remains merge gate',strpos($agents,'merge only after 
 contractCheck('production completion requires diagnostics',strpos($ops,'production diagnostics transfer')!==false&&strpos($autopilot,'production diagnostics download')!==false);
 contractCheck('canonical snapshots are documented',strpos($ops,'tools/production_snapshot.php')!==false&&strpos($ops,'tools/live_session_snapshot.php')!==false);
 contractCheck('visual QA baseline is explicit',strpos($agents,'390, 430, 768 and 1440 CSS px')!==false);
-contractCheck('roadmap is not permanent knowledge store',strpos($agents,'issue #55 — current roadmap/checkpoints')!==false&&strpos($autopilot,'Durable rules belong in repository docs')!==false);
+$resume = contractSection($start, '## Resume or start');
+$context = (string)file_get_contents($root.'/docs/CODEX_CONTEXT.md');
+contractCheck('task routing links to verification depth',
+    strpos(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#verification-depth)') !== false
+    && trim(contractSection($context, '## Verification depth')) !== '');
+$corrections = contractSection($context, '## Learning from corrections');
+contractCheck('task routing links to correction handling',
+    str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#learning-from-corrections)')
+    && $corrections !== '');
+$correctionSteps = [
+    'Scope the correction' => ['one-off inputs', 'counterexample'],
+    'Choose the owner' => ['authorized source', 'regression test'],
+    'Verify the write' => ['Read back', 'ID and revision'],
+    'Check later use' => ['new input', 'keep reuse unverified'],
+];
+foreach ($correctionSteps as $step => $requirements) {
+    $parts = explode("**{$step}.**", $corrections, 2);
+    $body = preg_replace('/\s+/', ' ', explode('**', $parts[1] ?? '', 2)[0]);
+    $missing = array_filter($requirements, static fn(string $term): bool => !str_contains($body, $term));
+    contractCheck("correction handling covers {$step}", $missing === []);
+}
+$transfer = contractSection($context, '## Continuing in another chat');
+contractCheck('resume routes a chat change to the existing checkpoint',
+    str_contains($resume, '(docs/CODEX_CONTEXT.md#continuing-in-another-chat)')
+    && str_contains($transfer, '(#leave-one-checkpoint)'));
+$transfer = preg_replace('/\s+/', ' ', $transfer);
+foreach ([
+    'history coverage' => ['decisions and restrictions', 'history boundary', 'material revision'],
+    'destination acceptance' => ['intended chat', 'previous schedule', 'read the checkpoint', 'Never restart a stopped task'],
+    'finding identity' => ['unchanged', 'changed risk', 'novelty unknown', 'confirmed delivery', 'uncertain delivery pending'],
+    'recurrence review' => ['independent failure', 'affected version', 'missed', '(AUTOPILOT.md#manager3-recurring-defects)'],
+] as $topic => $terms) {
+    $missing = array_filter($terms, static fn(string $term): bool => !str_contains($transfer, $term));
+    contractCheck("chat transfer covers {$topic}", $missing === []);
+}
+$checks = contractSection($context, '## Execution checks');
+contractCheck('task routing includes execution checks',
+    str_contains(contractSection($start, '## Task routing'), '(docs/CODEX_CONTEXT.md#execution-checks)'));
+foreach (['Required steps', 'Watching CI', 'Access blockers'] as $heading) {
+    contractCheck("execution checks cover {$heading}", str_contains($checks, "### {$heading}\n"));
+}
+$sections = [];
+foreach (array_slice(preg_split('/^### /m', $checks), 1) as $block) {
+    [$heading, $body] = explode("\n", $block, 2);
+    $sections[trim($heading)] = preg_replace('/\s+/', ' ', $body);
+}
+foreach ([
+    'report limits' => ['Short reports', 'material failure', 'unknown outcome', 'cannot be concluded'],
+    'report coverage' => ['Short reports', 'checked and expected', 'unverified', 'original evidence'],
+    'failure context' => [
+        'Repeated tool failures', 'consult the existing blocker', 'target and version', 'access context', 'retry condition',
+    ],
+    'failure diagnosis' => [
+        'Repeated tool failures', 'authoritative source', 'Do not guess IDs or switch accounts',
+        'check the tree at the exact revision', 'An access error cannot prove absence',
+    ],
+    'safe retry' => [
+        'Repeated tool failures', 'unchanged refusal', 'mandatory fresh checks', 'transient', 'Retry-After',
+        'by ID before repeating', 'Never replay a confirmed write',
+    ],
+] as $topic => $terms) {
+    $heading = array_shift($terms);
+    $body = $sections[$heading] ?? '';
+    $missing = array_filter($terms, static fn(string $term): bool => !str_contains($body, $term));
+    contractCheck("execution policy covers {$topic}", $missing === []);
+}
+contractCheck('resume points to the current checkpoint journal',
+    strpos($resume, '[#1122](https://github.com/pyatkoff/max-search-bot/issues/1122)') !== false);
+contractCheck('roadmap is not permanent knowledge store',
+    strpos(contractSection($autopilot, '## Roadmap rule'), 'Durable rules belong in repository docs') !== false);
+// Check active instructions only: dated evidence must keep its original issue.
+$tasks = (string)file_get_contents($root.'/docs/AGENT_TASKS.md');
+foreach ([
+    'agent instructions' => contractSection($agents, '## Evidence and verification'),
+    'autopilot' => contractSection($autopilot, '## One pass'),
+    'roadmap' => contractSection($autopilot, '## Roadmap rule'),
+    'post-deploy' => contractSection($tasks, '## Stop conditions'),
+    'document owners' => contractSection($tasks, '## Documentation ownership'),
+] as $name => $section) {
+    $target = ($name === 'agent instructions' ? '' : '../').'START_HERE.md#resume-or-start';
+    contractCheck("{$name} uses the shared checkpoint route",
+        strpos($section, '[checkpoint journal]('.$target.')') !== false
+        && !preg_match('~(?:#|/issues/)55\b~', $section));
+}
 echo "\n--------------------------\nTOTAL ".($passed+$failed)." | PASS {$passed} | FAIL {$failed}\n";
 exit($failed?1:0);

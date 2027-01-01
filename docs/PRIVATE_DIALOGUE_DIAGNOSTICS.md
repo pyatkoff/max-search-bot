@@ -199,7 +199,7 @@ ciphertext; changing the recipient is not retroactive revocation.
 
 ## Capture and read
 
-1. Read current `main`, START_HERE and #55. If a full capture is already running,
+1. Read current `main`, START_HERE and the [checkpoint journal](../START_HERE.md#resume-or-start). If a full capture is already running,
    wait for it. Prefer the existing manual production publisher; a publish-job
    rerun is allowed only after its logged TARGET_SHA matches current main and
    production. Never rerun deploy or create a commit just to refresh evidence.
@@ -240,8 +240,9 @@ the repository/SHA/freshness checks of the project command.
 Before activation: required CI, synthetic contact/correlation/volume tests,
 successful own-key decryption, wrong-key/tamper rejection and no plaintext on
 failure. After activation: exact production deploy and all existing gates,
-successful encrypted upload, fresh decrypted report matching main, and #55
-checkpoint. Until that end-to-end check passes, access is prepared, not restored.
+successful encrypted upload, fresh decrypted report matching main, and a record
+in the [checkpoint journal](../START_HERE.md#resume-or-start). Until that
+end-to-end check passes, access is prepared, not restored.
 
 Rollback disables/removes encrypted capture/upload via a forward revert on
 main through the normal gates; public redaction, external AI/MAX log boundaries

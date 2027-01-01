@@ -105,7 +105,7 @@ Current facts:
 - Sales Pipeline outcomes, tasks/reminders and Kanban exist;
 - architecture inventory tooling exists.
 
-Issue #55 is the live roadmap/status. Durable ownership belongs in docs. When main contradicts an unchecked doc item, inspect main and correct the doc rather than reimplementing completed work.
+Use the [checkpoint journal](../START_HERE.md#resume-or-start) for current status. Durable ownership belongs in docs. When main contradicts an unchecked doc item, inspect main and correct the doc rather than reimplementing completed work.
 
 ### 4. Architecture direction is healthy; remaining work is ownership consolidation, not file shuffling
 

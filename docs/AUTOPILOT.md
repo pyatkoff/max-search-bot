@@ -18,7 +18,7 @@ This is the default execution order for autonomous work.
 10. Merge only after required CI is green.
 11. Verify deploy, migrations, smoke, diagnostics and production SHA.
 12. Review fresh live evidence once after deploy when available.
-13. Update issue #55 with verified facts, remaining uncertainty and the next safe priority.
+13. Update the [checkpoint journal](../START_HERE.md#resume-or-start) with verified facts, remaining uncertainty and the next safe priority.
 
 ## Resuming an existing task
 
@@ -183,7 +183,7 @@ Never substitute one for another.
 
 ## Roadmap rule
 
-Issue #55 stores current checkpoints and next priorities. Durable rules belong in repository docs so a new session does not need to reconstruct them from hundreds of comments.
+Use the [checkpoint journal](../START_HERE.md#resume-or-start) for current checkpoints and next priorities. Durable rules belong in repository docs so a new session does not need to reconstruct them from hundreds of comments.
 
 ## Periodic full audit
 

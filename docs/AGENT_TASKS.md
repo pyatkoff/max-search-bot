@@ -179,7 +179,7 @@ Stop the current slice and investigate before another merge when any of these oc
 - a protected product-policy or hard-scope change seems necessary without explicit user authorization;
 - rollback would require destructive data or migration reversal.
 
-After each material, production-verified change, update issue #55 with the PR, CI runs, merge SHA, deploy/diagnostic/TLS/webhook evidence, remaining uncertainty and the next safe item.
+After each material, production-verified change, update the [checkpoint journal](../START_HERE.md#resume-or-start) with the PR, CI runs, merge SHA, deploy/diagnostic/TLS/webhook evidence, remaining uncertainty and the next safe item.
 
 ## Documentation ownership
 
@@ -190,6 +190,6 @@ After each material, production-verified change, update issue #55 with the PR, C
 - `docs/AUTOPILOT.md` — execution loop and evidence gates;
 - `docs/OPERATIONS.md` — production/deploy/diagnostic runbook;
 - `docs/REPO_MAP.md` — fast repository map and hard scope boundaries;
-- issue #55 — current roadmap/checkpoints, not a permanent knowledge dump.
+- [checkpoint journal](../START_HERE.md#resume-or-start) — current roadmap and checkpoints.
 
 When rules conflict, production safety and explicit current user instructions win.
