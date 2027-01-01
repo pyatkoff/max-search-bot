@@ -1415,6 +1415,7 @@ function makeReadApi(token,fetchImpl=globalThis.fetch,{sleep=waitForRetry}={}) {
         &&require('./release_slot_1921_recovery').allowedLog(job))
       || [148280082813,148284036209].includes(job)
       || job === require('./unstarted_1704_forward').JOB
+      || require('./unstarted_2389_forward').allowedLog(job)
       || [138826764785,138849924897].includes(job),'untrusted_terminal_log');
     const response=await request('https://api.github.com'+API_ROOT+'/actions/jobs/'+job+'/logs',headers(false),'manual',2*1024*1024);
     if(Buffer.isBuffer(response))return response;
@@ -1813,6 +1814,7 @@ const UNSTARTED_FORWARD_1839 = Object.freeze({
 });
 
 function unstartedPin(previousPr) {
+  if (previousPr === 2389) return require('./unstarted_2389_forward').FORWARD;
   if (previousPr === 1839) return UNSTARTED_FORWARD_1839;
   if (previousPr === 1692) return UNSTARTED_FORWARD_1692;
   requireValue(previousPr === 1600, 'unknown_unstarted_predecessor');
@@ -2070,6 +2072,22 @@ async function admitForwardInstallation(api,c,event) {
     await recovery.proveForward({api,pr:pulls[0].number,head:commit.parents[1].sha,
       phase:'installation',source:c.sha,runId:c.id,event});
     return {expectedCheckout:managerPartial};
+  }
+  const transfer2389 = require('./unstarted_2389_forward');
+  if (commit.parents.some(parent => parent.sha === transfer2389.BASE) || event.before === transfer2389.BASE) {
+    // The failed transfer never reached the checkout. Only a direct, verified
+    // successor may install against the last accepted application.
+    requireValue(c.event === 'push' && c.attempt === 1 && event.forced === false &&
+      event.before === transfer2389.BASE && event.after === c.sha &&
+      commit.parents.length === 2 && commit.parents[0].sha === transfer2389.BASE,
+    'invalid_transfer_2389_source');
+    const pulls = await get('/commits/' + c.sha + '/pulls?per_page=100');
+    requireValue(Array.isArray(pulls) && pulls.length === 1 && pulls[0].merge_commit_sha === c.sha &&
+      pulls[0].head?.ref === transfer2389.BRANCH, 'untrusted_2389_successor');
+    const proof = await transfer2389.proveForward({api,pr:pulls[0].number,
+      head:commit.parents[1].sha,phase:'installation',source:c.sha,runId:c.id,event});
+    requireValue(proof.expected_checkout_sha === transfer2389.CHECKOUT, 'invalid_transfer_2389_checkout');
+    return {expectedCheckout:proof.expected_checkout_sha};
   }
   const recovery1704 = require('./unstarted_1704_forward');
   if (commit.parents.some(parent => parent.sha === recovery1704.BASE) || event.before === recovery1704.BASE) {
