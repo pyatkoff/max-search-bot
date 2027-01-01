@@ -257,7 +257,11 @@ final class TelegramDelivery
         if(is_string($prior['observed_at']??null)){
             try{$observed=tg279Epoch($prior['observed_at']);}catch(RuntimeException|TypeError){}
         }
-        if($observed!==null && $now-$observed>=129600)return 3;
+        if($observed!==null && $now-$observed>=129600){
+            // Expirations in the same display minute share an age bucket.
+            // Break ties by relative price difference, then by existing order.
+            return 3+intdiv($now,60)-intdiv($observed,60)-2160+($delta>0?$delta/($value+$delta):0);
+        }
         if($delta>0)return 2+$delta/($value+$delta);
         if($observed===null || $observed>$now || !isset($prior['terms_sha256']) || $block==='')return 0;
         // Put a change of dates, meal or room ahead of timestamp-only refreshes.
@@ -287,6 +291,34 @@ final class TelegramDelivery
             if($rest){$id=array_key_first($rest);$parts[6][$id]=true;unset($rest[$id]);}
         }
         return $parts;
+    }
+
+    /** Reorder eligible turns only. Retain the reserved first turn, then
+     * service up to three expired offers per ordinary turn. A pending
+     * withdrawal or recovery retains its position in the existing order. */
+    public static function expiryTurns(array $queue,array $scores,array $protected):array
+    {
+        if(count($queue)<3)return $queue;
+        $first=array_key_first($queue);
+        $urgent=[];
+        foreach($queue as $id=>$item){
+            if($id!==$first && !array_key_exists($id,$protected) && ($scores[$id]??0)>=3)$urgent[$id]=$scores[$id];
+        }
+        if(!$urgent)return $queue;
+        arsort($urgent,SORT_NUMERIC);
+        $fixed=[$first=>true]+$protected;
+        $ordinary=array_diff_key($queue,$fixed,$urgent);
+        $result=[];$burst=0;
+        foreach($queue as $id=>$item){
+            if(array_key_exists($id,$fixed)){$result[$id]=$item;continue;}
+            if(key($urgent)!==null && ($burst<3 || key($ordinary)===null)){
+                $take=key($urgent);next($urgent);++$burst;
+            }else{
+                $take=key($ordinary);next($ordinary);$burst=0;
+            }
+            $result[$take]=$queue[$take];
+        }
+        return $result;
     }
 
     /** Keep the oldest turn first. One carried copy can free its original
@@ -705,10 +737,10 @@ final class TelegramDelivery
                     $out['telegram_ads']['watching']=count($watch);
                     $q['waiting']=array_merge(array_keys($withdrawals),$q['waiting']);
                 }
-                $deltas=[];
+                $deltas=[];$rankAt=time();
                 foreach($q['fresh'] as $id=>$item){
                     $score=self::urgency($ads['confirmed'][$id]??$ads['previous'][$id]??[],
-                        $item['offers'][0]['price'],$telegram[$id]['block']??'',time());
+                        $item['offers'][0]['price'],$telegram[$id]['block']??'',$rankAt);
                     if($score>0)$deltas[$id]=$score;
                 }
                 $queues=self::queues($q['waiting'],$scope,$activity,$deltas);
@@ -721,6 +753,12 @@ final class TelegramDelivery
                     if(isset($queues[6][$id]) && !isset($prior[$id])){
                         $queues[6]=[$id=>true]+$queues[6];
                         break;
+                    }
+                }
+                if($readyMode){
+                    $protected=$withdrawals+$candidates+$ads['pending'];
+                    foreach([6,10] as $channel){
+                        $queues[$channel]=self::expiryTurns($queues[$channel],$deltas,$protected);
                     }
                 }
                 if($readyMode && $carried){
