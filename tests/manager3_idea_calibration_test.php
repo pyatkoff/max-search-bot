@@ -17,6 +17,9 @@ calibrationCheck(Manager3ForecastCalibration::current($pdo,$now)===[],'optional 
 $pdo->exec("CREATE TABLE conversations(id INTEGER PRIMARY KEY,customer_id INTEGER,customer_channel_id INTEGER,
     channel TEXT,external_chat_id TEXT,project_key TEXT,is_test INTEGER DEFAULT 0,lead_outcome TEXT,lead_sale_date TEXT,
     lead_sale_amount TEXT,lead_close_reason TEXT,lead_outcome_note TEXT,lead_outcome_updated_at TEXT,lead_outcome_manager_id INTEGER);
+    CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,
+        actor_type TEXT,actor_id TEXT,payload_json TEXT);
+    CREATE INDEX by_conversation_event ON conversation_events(conversation_id,id);
     CREATE TABLE manager_request_profiles(conversation_id INTEGER,version INTEGER,trip_id TEXT,boundary_message_id INTEGER,
     profile_json TEXT,context_sha256 TEXT,profile_sha256 TEXT,PRIMARY KEY(conversation_id,version));
     CREATE TABLE lead_outcome_trip_bindings(id INTEGER PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,
@@ -49,6 +52,13 @@ $add=static function(int $id,int $age,?bool $won,string $source='sol',int $perce
     SalesOutcomeTripBinding::append($pdo,$c,1,$trip,$sha,['version'=>1,'trip_id'=>$trip,'profile_sha256'=>$sha]);
     $pdo->prepare('UPDATE lead_outcome_trip_bindings SET created_at=? WHERE conversation_id=?')->execute([$at,$id]);
     $pdo->commit();
+    $receipt=ConversationRecordClock::stamp(['version'=>1,'origin'=>'existing_sales_pipeline',
+        'producer'=>'sales_pipeline_manager_assertion','evidence_basis'=>'manager_operational_assertion',
+        'scope'=>['project_key'=>'anytour','platform'=>'telegram','customer_key'=>(string)$id,'conversation_id'=>(string)$id],
+        'actor_role'=>'manager','outcome'=>$c['lead_outcome'],'reason_key'=>$c['lead_close_reason'],
+        'sale_date'=>$c['lead_sale_date'],'sale_amount'=>$c['lead_sale_amount']],$observed+$delay*86400);
+    $pdo->prepare("INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
+        VALUES (?,'sales_pipeline_outcome_observed','manager','1',?)")->execute([$id,json_encode($receipt)]);
 };
 $report=static fn(bool $save=false)=>Manager3ForecastCalibration::report($pdo,$now,$save);
 $active=static fn(int $at)=>Manager3ForecastCalibration::current($pdo,$at);
@@ -61,6 +71,19 @@ calibrationCheck($validation()===['validation_recorded'=>1]+$empty,'even a recor
 $add(11,60,false);
 calibrationCheck($validation()===['validation_recorded'=>1,'validation_observations'=>1,'validation_matched'=>1,'validation_sales'=>0],
     'one confirmed negative example gives a real zero in the matched set');
+foreach ([
+    'repeated'=>"INSERT INTO conversation_events (conversation_id,event_type) VALUES (11,'sales_pipeline_outcome_observed')",
+    'absent'=>"DELETE FROM conversation_events WHERE conversation_id=11",
+    'prior'=>"UPDATE conversation_events SET payload_json=json_set(payload_json,'$._recorded_clock.unix',".($now-61*86400).") WHERE conversation_id=11",
+    'different manager'=>"UPDATE conversation_events SET actor_id='2' WHERE conversation_id=11",
+    'changed outcome'=>"UPDATE conversation_events SET payload_json=json_set(payload_json,'$.outcome','won') WHERE conversation_id=11"
+] as $reason=>$sql) {
+    $pdo->exec('SAVEPOINT original');
+    $pdo->exec($sql);
+    calibrationCheck($validation()===['validation_recorded'=>1,'validation_observations'=>1]+$empty,
+        'calibration excludes an uncertain result when the receipt is invalid ('.$reason.')');
+    $pdo->exec('ROLLBACK TO original; RELEASE original');
+}
 $add(10,30,true,'sol',50,'142857.14',30);
 $add(12,40,true,'sol',50,null);
 $add(13,40,null);
@@ -188,6 +211,8 @@ $sameDay=$pdo->query("SELECT * FROM conversations WHERE id=8001")->fetch(PDO::FE
 $json=json_encode(SalesOutcomeTripBinding::outcome($sameDay),SalesOutcomeTripBinding::FLAGS);
 $pdo->prepare("UPDATE lead_outcome_trip_bindings SET outcome_json=?,outcome_sha256=? WHERE conversation_id=8001")
     ->execute([$json,hash('sha256',$json)]);
+$pdo->prepare("UPDATE conversation_events SET payload_json=json_set(payload_json,'$.sale_date',?) WHERE conversation_id=8001")
+    ->execute([$sameDay['lead_sale_date']]);
 calibrationCheck($retro()['retro_matched']===1,'a sale date without time on the same day is ambiguous');
 calibrationCheck($report()['sources']['sol']['check']['sales']===$beforeSameDay-1,
     'a date-only sale on the forecast day stays unknown for calibration');

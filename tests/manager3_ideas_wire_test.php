@@ -197,6 +197,30 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
 ]]+$app->page;
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
 $original=$app->page;
+foreach (['requested','quoted','mismatch','mismatch_soon'] as $reason) {
+    $item=['idea_lane'=>$reason==='mismatch'?'sale':'both','offer_review_reason'=>$reason,'idea'=>$offer]+$review;
+    $app->page['conversations'][1]=$item+['fresh_question'=>true,'latest_message_id'=>17,'value_rub'=>2500];
+    $extension->page=$app->page+['view_manager_id'=>8];
+    $current=static fn()=>Manager3ReadV1::read($app,'test',str_repeat('a',64),null,null,'',ideas:true,salesChecks:true)[0];
+    $view=Manager3ReadV1::perspective($extension,'test',str_repeat('a',64),8,1,salesChecks:true);
+    if ($current()['conversations'][1]!=$item || $view['conversations'][1]!=$item
+        || $read($app,true)[0]['conversations'][1]['idea_lane']!=='sale'
+        || isset($read($app,true)[0]['conversations'][1]['offer_review_reason'])
+        || isset($read($app,false)[0]['conversations'][1]['offer_review_reason'])) throw new LogicException('unsafe offer review');
+    $feed=$reason==='mismatch'?'sale':'urgent';
+    $snapshot=['ideas_page'=>1,'ideas_pages'=>1,'ideas_total'=>1,'deferred_total'=>0,'observations'=>[],
+        'feeds'=>['selected'=>$feed,'all'=>1,'sale'=>1,'urgent'=>(int)($feed==='urgent'),'watch'=>0,'review'=>0],
+        'conversations'=>[$item]]+$page;
+    if (Manager3ReadV1::project('ideas',$snapshot,'','',feed:$feed)[0]['conversations'][0]!=$item)
+        throw new LogicException('missing offer check in a selected feed');
+    foreach ([['offer_review_reason'=>'private'],['offer_review_reason'=>null],['offer_review_reason'=>[]],
+        ['idea_lane'=>$reason==='mismatch'?'both':'sale'],['next_action'=>'reply'],['idea'=>$live]] as $bad) {
+        $app->page['conversations'][1]=$bad+$item;
+        try { $current(); throw new LogicException('invalid offer review accepted'); }
+        catch (UnexpectedValueException $expected) {}
+    }
+}
+$app->page=$original;
 $receipt=['now'=>123,'deadline'=>28800,'until'=>0,'version'=>str_repeat('c',64)];
 foreach ([1,2] as $slot) {
     $item=&$app->page['conversations'][$slot];

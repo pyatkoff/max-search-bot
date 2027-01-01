@@ -89,6 +89,7 @@ foreach ([
     "INSERT INTO messages(id,conversation_id,direction,sender_type,channel,text) VALUES(12,1,'inbound','customer','max','new trip')",
     "INSERT INTO lead_outcome_trip_bindings VALUES(1,1)",
     "INSERT INTO conversation_events(id,conversation_id,event_type) VALUES(1,1,'tour_booking_record')",
+    "INSERT INTO conversation_events(id,conversation_id,event_type) VALUES(1,1,'sales_pipeline_outcome_observed')",
     "UPDATE sol_dialogue_assessments SET reason_code='support'",
     "INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','max','10','1','{\"access_status\":\"denied\"}')",
     "INSERT INTO modeled_conversion_profile_versions VALUES(1,'anytour','max','10','1','broken')",
@@ -466,4 +467,17 @@ observationCheck(!$exact['crm_matched'] && $exact['crm_trip_pending_sales']===1 
     && Manager3DialogueObservations::report($db,$when+30*86400)['observations_sales']===1
     && Manager3ForecastValidation::dialogue($db,$when)['dialogue_prior_confirmed_sales']===1,
     'after leaving the open queue a verified sale is first provisional, then a single measured result per cohort');
+$checkAt=$t+40*86400;
+observationCheck(Manager3ForecastValidation::collect($db,$checkAt)['validation_sales']===1,
+    'the same unique sale also qualifies for the calibration check');
+$db->exec('PRAGMA query_only=OFF');
+$db->exec("INSERT INTO conversation_events (conversation_id,event_type,actor_type,actor_id,payload_json)
+    SELECT conversation_id,event_type,actor_type,actor_id,json_set(payload_json,'$._recorded_clock.unix',".($t-60).")
+    FROM conversation_events WHERE event_type='sales_pipeline_outcome_observed'");
+$db->exec('PRAGMA query_only=ON');
+observationCheck(!Manager3ForecastValidation::crm($db,$checkAt)['crm_trip_sales']
+    && !Manager3DialogueObservations::report($db,$checkAt)['observations_sales']
+    && Manager3ForecastValidation::collect($db,$checkAt)===['validation_recorded'=>1,'validation_observations'=>1,
+        'validation_matched'=>0,'validation_sales'=>0],
+    'a repeated outcome invalidates the historical pair without erasing the original forecast or treating it as a loss');
 echo "PASS Manager3 live capture through a synthetic CRM closure\n";

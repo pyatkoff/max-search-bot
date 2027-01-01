@@ -131,7 +131,7 @@ final class Manager3IdeaFeed
         $expired=isset($evidence['end']) && $evidence['end']<=$now && $activity===$evidence['at']
             && !isset($input['idea_preview']);
         $stale=$pending && ($legacyOld || $age>=7*self::DAY
-            || (!$support && !$booking && !$urgent && ($age>=3*self::DAY
+            || (!$support && !$booking && !$urgent && (($age>=3*self::DAY && empty($work['open_question']))
                 || $expired || ($age>=self::DAY && in_array($interest,['price','ping'],true)))));
         $currentTask=$task && $at!==null && $at>$now-7*self::DAY && $at<=$now+self::DAY;
         if (($quiet || $stale || !$pending) && !$currentTask) {
@@ -499,13 +499,8 @@ final class Manager3IdeaFeed
         if (empty($forecast['priced']) || !in_array($forecast['days'] ?? null,[1,2,3],true)
             || !empty($forecast['offer_window_conflict']) || !in_array($forecast['fit'] ?? null,['match','partial'],true)
             || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed'])
-            || empty($package['options']) || !empty($package['estimate_only'])) return false;
-        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
-        foreach ($package['options'] as $option) {
-            $day=$option['departure'] ?? null;
-            if (!is_int($day) || $day<=$now || $day>$today+3*self::DAY) return false;
-        }
-        return true;
+            || !empty($package['estimate_only'])) return false;
+        return Manager3IdeaReminders::closeDepartures($package['options']??[],$now);
     }
 
     /** A task, a recorded handoff and a private offer do not override a
@@ -614,6 +609,17 @@ final class Manager3IdeaFeed
             $value = $forecast ? Manager3ForecastCalibration::value($forecast,$calibration) : null;
             $w=$work[$id];
             $input=$inputs[$id] ?? [];
+            // Until day seven keep the real turn, its original service clock
+            // and its ordinary sales key. Afterwards only a dated review can remain.
+            if (isset($sales[$id]['question_since'])) {
+                if (!$forecast || isset($settled[$id]) || ($forecast['days']??0)<0 || !empty($forecast['offer_window_conflict'])
+                    || !empty($forecast['offer_date_changed']) || ($forecast['fit']??null)==='mismatch') {
+                    unset($sales[$id]);
+                } elseif ($sales[$id]['at']>$now-7*self::DAY) {
+                    $w['open_question']=true;
+                    unset($sales[$id]);
+                }
+            }
             $priceArgs=[$now,$value,($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),
                 $forecast['deadline_days'] ?? null,!empty($forecast['offer_date_changed'])];
             $entry=self::rank($row,$w,$input,...$priceArgs);
@@ -670,6 +676,18 @@ final class Manager3IdeaFeed
                     $dueSoon=in_array($entry['sort'][0],[2,4],true);
                     if ($urgent) $entry['urgent_sort']=[0,$pending['sort'][0]===0 ? 0 : ($dueSoon ? 1 : 2),
                         $dueSoon ? $w['due'] : ($w['since']??PHP_INT_MAX),(int)$id];
+                    if ($key && !$reply && $row['manager_id']!==null && $entry['due']===null
+                        && $entry['idea_next']==='review' && $entry['idea']['action']==='check_offer'
+                        && !isset($input['idea_preview']) && ($why=Manager3IdeaReminders::reviewReason(
+                            $row,$entry['idea'],$w,$forecast,$packages[$id]??null,$now))!==null) {
+                        $entry['offer_review_reason']=$why;
+                        if ($why!=='mismatch') {
+                            // Private checks follow all actual replies in Urgent.
+                            // Reuse the sale key within this group and in Sales.
+                            $entry['idea_lane']='both';
+                            $entry['urgent_sort']=[0,3,...$key];
+                        }
+                    }
                     $entry['sort']=$key ?? ($entry['urgent_sort'] ?? [1,...$entry['sort']]);
                 }
                 if (!empty($entry['idea']['baseline']) && !empty($forecast['contextual'])) $entry['idea']['contextual']=true;

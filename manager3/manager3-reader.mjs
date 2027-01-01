@@ -204,6 +204,14 @@ function inbox(result, ideas = false, feed) {
       item.ideaLane=row.idea_lane;
     }
     if (item.idea?.backlog || item.idea?.offerAt || item.idea?.salesCheck) requireValid(row.next_action === 'review');
+    if (ideas && Object.hasOwn(row,'offer_review_reason')) {
+      const reason=row.offer_review_reason, check=item.idea.salesCheck;
+      requireValid(['requested','quoted','mismatch','mismatch_soon'].includes(reason) &&
+        item.ideaLane===(reason==='mismatch'?'sale':'both') && row.next_action==='review' && row.priority_reason==='recent' &&
+        (item.idea.offerAt || ['changes','opportunity'].includes(check) ||
+         (reason==='mismatch_soon' && ['date','origin','party'].includes(check))));
+      item.offerReviewReason=reason;
+    }
     if (ideas && Object.hasOwn(row,'delivery_check')) {
       requireValid(row.delivery_check===true && item.idea.backlog &&
         Object.keys(row.idea).length===(item.idea.unanswered ? 5 : 4));

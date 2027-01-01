@@ -34,7 +34,7 @@ final class Manager3SalesChecks
     /** Source records and exact clocks are discarded within the batch. */
     public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders,array $inputs): array
     {
-        $allowed=$pendingDays=$waitingForms=[];
+        $allowed=$pendingDays=$waitingForms=$questions=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
             $ack=($w['evidence']['interest']??null)==='courtesy';
@@ -49,6 +49,13 @@ final class Manager3SalesChecks
                     && ($input['input_at']??null)===($w['evidence']['at']??0)
                     && in_array($w['series_reason']??null,[null,'booking'],true)) {
                     $pendingDays[$row['id']]=$day;
+                } elseif (!empty($w['evidence']['booking_question']) && $w['evidence']['interest']==='offer'
+                    && isset($w['since']) && $w['since']<=$w['evidence']['at'] && $w['evidence']['at']<=$now-3*self::DAY
+                    && $w['evidence']['at']>$now-366*self::DAY
+                    && ($input['input_id']??null)===$row['latest_message_id'] && $row['latest_message_id']===$w['evidence']['id']
+                    && ($input['input_at']??null)===$w['evidence']['at'] && !isset($input['idea_preview'])
+                    && empty($input['support']) && in_array($w['series_reason']??null,[null,'reply'],true)) {
+                    $questions[$row['id']]=true;
                 } elseif ($row['first_reply'] && isset($w['since'],$w['evidence']['at'])
                     && max($w['since'],$w['evidence']['at'])<=$now-3*self::DAY
                     && $w['evidence']['at']>=$now-14*self::DAY && empty($w['series_reason'])
@@ -60,16 +67,16 @@ final class Manager3SalesChecks
                     $waitingForms[$row['id']]=true;
                 } else continue;
             }
-            // A handoff can still be awaiting assignment at the three-day
-            // boundary. Admit only the imminent form check below, never a reply.
-            $unassignedForm=isset($waitingForms[$row['id']]) && $row['status']==='waiting_manager'
+            // Before assignment a direct question keeps its assign action.
+            // A complete form with a later confirmation remains review-only.
+            $unassigned=(isset($waitingForms[$row['id']]) || isset($questions[$row['id']])) && $row['status']==='waiting_manager'
                 && $row['manager_id']===null;
             if ($w['restricted'] || !$row['customer_channel_id']
-                || (!$unassignedForm && (!$row['manager_id'] || $row['status']!=='manager'))
+                || (!$unassigned && (!$row['manager_id'] || $row['status']!=='manager'))
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
                 || in_array($row['lead_stage_key'],['booking','won','lost'],true)
-                || (empty($w['may_have_decision']) && !isset($reminders[$row['id']]['idea']['offer_at'])
+                || (empty($w['may_have_decision']) && !isset($reminders[$row['id']]['idea']['offer_at']) && !isset($questions[$row['id']])
                     && ($w['evidence']['at']??0)<=$now-30*self::DAY)
                 || ($w['evidence']['at']??0)>$now
                 || in_array($w['evidence']['interest'],['decline','pause'],true)) continue;
@@ -140,6 +147,12 @@ final class Manager3SalesChecks
                     if (!empty($pending['follow_up'])) $out[$id]=$pending;
                     continue;
                 }
+                if (isset($questions[$id])) {
+                    if (($resolution['through_message_id']??0)<$evidence['id']
+                        && ($since=self::questionSince($list,$evidence['at'],$now))!==null)
+                        $out[$id]=['kind'=>'checkout','at'=>$evidence['at'],'priority'=>2,'unresolved'=>true,'question_since'=>$since];
+                    continue;
+                }
                 if (isset($waitingForms[$id])) {
                     $form=self::firstCheck($list,$evidence,$now,false);
                     if (($form['departure_days']??PHP_INT_MAX)<=3) $out[$id]=$form;
@@ -177,7 +190,7 @@ final class Manager3SalesChecks
                     continue;
                 }
                 if ($r['boundary_id']===null) continue;
-                $at=$retained[$id]['at'];
+                $at=$retained[$id]['question_since']??$retained[$id]['at'];
                 if ($r['boundary_unix']!==null) {
                     if ((int)$r['boundary_unix']<$at) continue;
                 } else {
@@ -206,14 +219,37 @@ final class Manager3SalesChecks
         return ($candidate['kind']??null)==='decision' ? $candidate : null;
     }
 
-    private static function clean(array $m, int $now): ?array
+    /** Return the oldest clock needed to prove an unanswered question within
+     * this session. A shared itinerary can limit a review, never price or date the request. */
+    private static function questionSince(array $list,int $at,int $now): ?int
+    {
+        $last=$list[0];
+        if ($last['sender_type']!=='customer' || $last['direction']!=='inbound' || $last['channel']!==$last['message_channel'])
+            return null;
+        $direct=Manager3IdeaInterest::evidence(['input_id'=>$last['mid'],'input_text'=>$last['body'],'input_meta'=>$last['meta']]);
+        if (empty($direct['booking_question']) || $direct['at']!==$at) return null;
+        $before=$list[1]??null;
+        $week=$at>$now-7*self::DAY ? $at : null;
+        if (!$before || $before['sender_type']!=='customer' || $before['direction']!=='inbound'
+            || $before['sender_id']!==$last['sender_id'] || !($copy=self::clean($before,$now,shared:true))
+            || $copy[0]>$at || $at-$copy[0]>120 || !empty($copy[1]['is_bot'])
+            || ($copy[1]['type']??'message')!=='message') return $week;
+        if (self::stopped($copy[2]) || in_array(Manager3IdeaInterest::classify($copy[2],[]),['decline','pause'],true)) return null;
+        if (!preg_match_all('~(?<![\d.])(\d{1,2}\.\d\d(?:\.20\d\d)?)(?:,\s*| на )[1-9]\d?(?:\+\d)? ноч(?:ь|и|ей)\b~iu',$copy[2],$dates))
+            return $week;
+        if (count(array_unique($dates[1]))!==1) return null;
+        $trip=Manager3TripFit::request('с '.$dates[1][0],$copy[0]);
+        return ($trip['from']??0)>$now ? ($week??$copy[0]) : null;
+    }
+
+    private static function clean(array $m, int $now, bool $shared=false): ?array
     {
         $meta=json_decode($m['meta']??'',true,32);
         $at=ConversationRecordClock::read($m['meta']);
         if (!$at || $at>$now || !is_array($meta) || $m['channel']!==$m['message_channel']
             || !empty($meta['is_deleted']) || !empty($meta['is_spam']) || !empty($meta['is_hidden'])
-            || isset($meta['edited_at']) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
-            || !empty($meta['forward_origin']) || !empty($meta['linked_message'])) return null;
+            || isset($meta['edited_at']) || (!$shared && (!empty($meta['is_forwarded']) || !empty($meta['forwarded'])
+                || !empty($meta['forward_origin']) || !empty($meta['linked_message'])))) return null;
         return [$at,$meta,trim(preg_replace('~\s+~u',' ',(string)$m['body'])??'')];
     }
 
@@ -609,7 +645,8 @@ final class Manager3SalesChecks
     {
         $decision=$check['kind']==='decision';
         $kind=$decision && !empty($check['follow_up'])?'checkout':$check['kind'];
-        return ['idea'=>['action'=>$decision?'check_booking':'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>$kind],
+        return ['idea'=>['action'=>in_array($kind,['decision','checkout'],true)?'check_booking':'check_offer',
+                'reason'=>'review','ghost'=>false,'sales_check'=>$kind],
             'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null,'sales_review'=>true,
             'sort'=>[$decision?1:5,$check['priority'],-$value,-$check['at'],1,PHP_INT_MAX,1,1,1,$id]];
     }

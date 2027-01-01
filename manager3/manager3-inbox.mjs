@@ -224,7 +224,16 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   // shortcut to that admitted row, never another card or a second capability.
   const urgentBox=el('section','m3in-urgent'), urgentButtons=new Map();
   const laneLabels={sale:'Продажи',urgent:'Требуют ответа',service:'Другие задачи',watch:'Ищут сами'};
-  let allUrgent=false;
+  let allUrgent=false, unownedOnly=false;
+  const needsOwner=row=>row.action==='assign' && ['urgent','both'].includes(row.ideaLane);
+  const unowned=button('m3in-unowned','',event=>{
+    if (event.detail>1 || unowned.hidden || !canChangeFeed() || pagination?.feeds?.selected!=='urgent') return;
+    unownedOnly=!unownedOnly;
+    renderRows();
+  });
+  unowned.hidden=true;
+  const waitingLabel=el('span','');
+  unowned.append(icon('M3 5h18l-7 8v5l-4 2v-7z'),waitingLabel);
   // Keep the disclosure in the same keyboard sequence as the rows. A search
   // reveals its own matches without changing the manager's unfiltered choice.
   let reviewOpen=false, foldedSearch=false, reviewFilter=null;
@@ -259,7 +268,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   postponed.hidden=true;
   const searchBox=el('div','m3in-query');
   searchBox.append(icon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'),search);
-  side.append(bar,feedsBox,searchBox,pages,orderNotice,notice,postponed,list);
+  side.append(bar,feedsBox,searchBox,pages,orderNotice,notice,postponed,unowned,list);
   const perspectiveLabel='Посмотреть глазами менеджера';
   const viewButton=button('m3in-perspective',perspectiveLabel,openPerspective);
   viewButton.setAttribute('aria-label',perspectiveLabel);
@@ -2364,7 +2373,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     reviewTotal.remove();
     searchText.clear();
     duplicates.clear();
-    allUrgent=false;
+    allUrgent=unownedOnly=false;
+    unowned.hidden=true;
+    waitingLabel.textContent='';
     urgentButtons.clear();
     urgentBox.replaceChildren();
     visible.clear();
@@ -2560,6 +2571,18 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const date=stamp?briefTime(stamp)+' МСК':calendarDay(row.day);
       return [ideaLabels.review,row.idea.unanswered ? ['Без ответа',date].filter(Boolean).join(' · ') : date || 'На разбор'];
     }
+    if (row.offerReviewReason) {
+      const kind=row.offerReviewReason;
+      const specific=['origin','party','date'].includes(row.idea.salesCheck);
+      const conflict=kind==='mismatch' || kind==='mismatch_soon';
+      const action=specific ? salesChecks[row.idea.salesCheck][0] :
+        conflict?'Сверить подборку с запросом':'Проверить отправленную подборку';
+      const why=kind==='quoted'?'В подборке вылет в ближайшие 3 дня':
+        kind==='mismatch'?'Условия подборки отличаются от запроса':'По запросу до вылета не больше 3 дней';
+      return [action,why];
+    }
+    if (needsOwner(row) && row.idea.reason!=='unassigned')
+      return [ideaLabels.assign,'Без менеджера · '+smartReason(row.idea,true)];
     if (row.idea?.salesCheck) return salesChecks[row.idea.salesCheck];
     if (row.idea?.offerAt) return ['Проверить отправленную подборку',smartReason(row.idea)];
     if (row.idea) return [ideaLabels[row.idea.action],smartReason(row.idea)];
@@ -3165,7 +3188,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     return [support?0:idea.at?1:2,idea.at || idea.since || ''];
   }
   function renderUrgent(matches) {
-    const pending=pagination?.feeds && pagination.feeds.selected!=='all'?[]:matches.filter(row=>row.ideaLane==='both'||row.ideaLane==='urgent');
+    const pending=pagination?.feeds && pagination.feeds.selected!=='all'?[]:
+      matches.filter(row=>!row.offerReviewReason && (row.ideaLane==='both'||row.ideaLane==='urgent'));
     const active=doc.activeElement;
     const focus=urgentBox.contains(active);
     const key=focus && Array.from(urgentButtons).find(([,control])=>control===active)?.[0];
@@ -3186,6 +3210,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     more.setAttribute('aria-expanded',String(allUrgent));
     if (pending.length>2) heading.append(more);
     urgentBox.append(heading);
+    const withoutOwner=pending.filter(needsOwner).length;
+    if (withoutOwner) urgentBox.append(el('p','m3in-waiting-owners','Без менеджера · '+withoutOwner+
+      (pagination?.feeds && pagination.total>pagination.page*100?' среди загруженных':'')));
     pending.sort((a,b)=>{
       const [group,left]=urgentOrder(a), [other,right]=urgentOrder(b);
       return group-other || Number(!left)-Number(!right) || left.localeCompare(right);
@@ -3198,7 +3225,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         if (perspective) previewRow(row,item,jump);
         else item.click();
       });
-      const reason=row.idea.salesCheck || editedTurns.has(row) ? ideaFor(row)[1] : smartReason(row.idea,true);
+      const reason=needsOwner(row) || row.idea.salesCheck || editedTurns.has(row) ? ideaFor(row)[1] : smartReason(row.idea,true);
       jump.append(el('strong','',row.name || 'Без имени'),el('small','',channelLabel(row)),
         el('span','',reason),icon('M9 6l6 6-6 6'));
       urgentButtons.set(row,jump);
@@ -3259,6 +3286,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     });
     notice.append(show);
   }
+  function updateWaitingCount(waiting) {
+    // Count only admitted, loaded rows with a server-confirmed start of the wait.
+    const cutoff=Date.now()-86400000;
+    const aged=waiting.filter(row=>row.idea.since && parseMessageTime(row.idea.since)<=cutoff).length;
+    const label='Без менеджера · '+waiting.length+(pagination.total>pagination.page*100?' среди загруженных':'')+
+      (aged?' · Сутки и дольше · '+aged:'');
+    if (waitingLabel.textContent!==label) waitingLabel.textContent=label;
+  }
   // A filter change during composition must use the last committed query.
   function renderRows(q=lastFilter?.query ?? '',restore=false,featuredId=restore?anchor:null,keepSheet=false) {
     if (closed || search.disabled) return;
@@ -3285,8 +3320,20 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (salesTotal.textContent!==count) salesTotal.textContent=count;
     if (q!==prior?.query || selectedChannel!==prior?.channel) {
       foldedSearch=false;
-      allUrgent=false;
+      allUrgent=unownedOnly=false;
       if (prior) reviewFilter=null;
+    }
+    const waiting=ideas && pagination?.feeds?.selected==='urgent' ? matches.filter(needsOwner) : [];
+    if (!waiting.length) {
+      if (doc.activeElement===unowned) search.focus({preventScroll:true});
+      unownedOnly=false;
+      unowned.hidden=true;
+      waitingLabel.textContent='';
+    } else {
+      unowned.hidden=false;
+      unowned.setAttribute('aria-pressed',String(unownedOnly));
+      updateWaitingCount(waiting);
+      if (unownedOnly) matches=waiting;
     }
     const review=ideas ? matches.filter(row=>row.idea?.backlog) : [];
     // Both subsets may contain the same review. Never add their counts or
@@ -3368,9 +3415,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const firstReview=matches.find(row=>row.idea?.backlog);
     let lane;
     for (const [row,item] of next) {
-      if (lane!==laneOf(row)) {
-        lane=laneOf(row);
-        if (lane) insert(el('h2','m3in-lane',laneLabels[lane]));
+      const nextLane=laneOf(row)==='urgent' && row.offerReviewReason?'checks':laneOf(row);
+      if (lane!==nextLane) {
+        lane=nextLane;
+        if (lane) insert(el('h2','m3in-lane',lane==='checks'?'Проверить подборки':laneLabels[lane]));
       }
       if (row===firstReview) insert(reviewGroup);
       insert(item.parentElement);
@@ -4155,6 +4203,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function takePage(view) {
     awaitingReview=null;
     if (view.pagination?.feeds && view.pagination.feeds.selected!==pagination?.feeds?.selected) {
+      unownedOnly=false;
       reviewOpen=view.pagination.feeds.selected==='review';
       foldedSearch=false;
       reviewFilter=null;
@@ -4196,6 +4245,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
           JSON.stringify(pagination?.feeds)===JSON.stringify(view.pagination?.feeds) &&
           rows.every((row,i)=>row===view.rows[i]) && (perspective || !Array.from(decisions.values()).some(d=>d.until<=started))) {
         rows=view.rows;
+        if (!unowned.hidden) updateWaitingCount(lastFilter.found.filter(row=>needsOwner(row) && actionable(row)));
         if (pagination?.revision!==view.pagination?.revision ||
             pagination?.previousRevision!==view.pagination?.previousRevision) setPagination(view.pagination);
         return true;

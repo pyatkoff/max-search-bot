@@ -207,7 +207,8 @@ final class Manager3ForecastObservations
                     AND other.trip_id<>p.trip_id)
                 AND NOT EXISTS (SELECT 1 FROM manager3_forecast_observations o WHERE o.conversation_id=c.id AND o.trip_id=p.trip_id)
                 AND NOT EXISTS (SELECT 1 FROM lead_outcome_trip_bindings h WHERE h.conversation_id=c.id)
-                AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record')
+                AND NOT EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id
+                    AND e.event_type IN ('tour_booking_record','sales_pipeline_outcome_observed'))
                 $access
             ORDER BY c.id LIMIT ".self::PAGE.($lock && $mysql ? ($skipBusy ? ' FOR UPDATE SKIP LOCKED' : ' FOR UPDATE') : '');
         $q = $pdo->prepare($sql);

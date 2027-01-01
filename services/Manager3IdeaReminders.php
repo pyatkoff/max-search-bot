@@ -213,6 +213,45 @@ final class Manager3IdeaReminders
         return $matched ? self::review($row,['last_touch'=>$last]) : null;
     }
 
+    /** A closing window in the quoted options never sets a customer's deadline. */
+    public static function closeDepartures(array $options,int $now): bool
+    {
+        if (!$options) return false;
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+        foreach ($options as $option) {
+            $day=$option['departure'] ?? null;
+            if (!is_int($day) || $day<=$now || $day>$today+3*self::DAY) return false;
+        }
+        return true;
+    }
+
+    /** Annotate an existing private review only. Use the final day of a verified
+     * request even when the response has a different date, route or price. */
+    public static function reviewReason(array $row,array $idea,array $work,array $forecast,?array $estimate,int $now): ?string
+    {
+        $input=$work['evidence']??[];
+        $at=$input['at']??0;
+        $kind=$idea['sales_check']??null;
+        $specific=in_array($kind,['date','origin','party'],true);
+        if ((!isset($idea['offer_at']) && !$specific && !in_array($kind,['changes','opportunity'],true))
+            || $work['task_id']!==null || $work['needed'] || $work['restricted'] || !empty($work['new_handoff'])
+            || $at<$now-Manager3IdeaValue::ACTIVITY_WINDOW || $at>$now || ($input['end']??PHP_INT_MAX)<=$now
+            || !in_array($input['interest']??null,[null,'request','offer','booking'],true)
+            || !empty($input['trip']['unresolved']) || !empty($forecast['offer_date_changed'])
+            || !empty($forecast['historical_fit']) || !empty($forecast['history_only']) || !empty($forecast['aged'])) return null;
+        $requested=in_array($forecast['deadline_days']??null,[0,1,2,3],true);
+        if ($specific) return $requested && ($forecast['sales_check']??null)===$kind ? 'mismatch_soon' : null;
+        $conflict=!empty($forecast['offer_window_conflict']) && empty($forecast['priced'])
+            && in_array($forecast['fit']??null,['partial','mismatch'],true);
+        if ($requested) return $conflict ? 'mismatch_soon' : 'requested';
+        // The delivery calendar also admits links. For a conflict or a quote
+        // without a request deadline, reuse the stricter direct-package check.
+        if (empty($estimate['inspection']) || (!$conflict && !in_array($forecast['days']??null,[1,2,3],true))
+            || !self::potential($row,$work,$forecast,$estimate,false,$now)) return null;
+        if ($conflict) return 'mismatch';
+        return self::closeDepartures($estimate['options'],$now) ? 'quoted' : null;
+    }
+
     /** A check of our own answer, not a contact reminder. No earlier price,
      * mismatched total, Ghost, customer turn, task or reply shortcut. */
     private static function salesCheck(array $row,array $contact): ?array

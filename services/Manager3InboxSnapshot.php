@@ -133,6 +133,7 @@ final class Manager3InboxSnapshot
                         elseif ($row['review']['until']) $entry['review']=['version'=>str_repeat('0',64)]+$row['review'];
                     }
                     if (isset($row['idea_lane'])) $entry['idea_lane']=$row['idea_lane'];
+                    if (isset($row['offer_review_reason'])) $entry['offer_review_reason']=$row['offer_review_reason'];
                     if ($scope==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
                         $entry['delivery_check']=true;
                     }
@@ -243,7 +244,7 @@ final class Manager3InboxSnapshot
                 if ($fields['review']['until']) {
                     // Still reachable on the same paginated list, including for older readers.
                     $ranked[$i]['idea']=['action'=>'review','reason'=>'review','ghost'=>false,'backlog'=>true];
-                    unset($ranked[$i]['idea_lane']);
+                    unset($ranked[$i]['idea_lane'],$ranked[$i]['offer_review_reason']);
                     $ranked[$i]['sort']=[21,$fields['review']['until'],(int)$ranked[$i]['id']];
                 }
                 continue;

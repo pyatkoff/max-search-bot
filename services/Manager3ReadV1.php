@@ -398,7 +398,7 @@ final class Manager3ReadV1
             if (!is_bool($data['has_more']) || count($data['conversations']) > ($action === 'ideas' ? 200 : 100)) {
                 throw new UnexpectedValueException('invalid_manager3_page');
             }
-            $data['conversations'] = self::rows($data['conversations'], static function(array $row) use ($action, $salesChecks) {
+            $data['conversations'] = self::rows($data['conversations'], static function(array $row) use ($action, $salesChecks, $feed) {
                 $entry = self::inboxEntry($row);
                 if ($action === 'ideas') {
                     $idea = self::idea($row['idea'] ?? null);
@@ -412,6 +412,25 @@ final class Manager3ReadV1
                     }
                     if ((isset($idea['backlog']) || isset($idea['offer_at']) || isset($idea['sales_check'])) && $entry['next_action']!=='review') {
                         throw new UnexpectedValueException('invalid_manager3_review');
+                    }
+                    // This optional row label conveys neither dates nor financial evidence.
+                    // Preserve the v1 idea shape, including its legacy check fallback.
+                    if (array_key_exists('offer_review_reason',$row)) {
+                        $why=$row['offer_review_reason'];
+                        $kind=$idea['sales_check']??null;
+                        if (!in_array($why,['requested','quoted','mismatch','mismatch_soon'],true)
+                            || ($entry['idea_lane']??null)!==($why==='mismatch'?'sale':'both')
+                            || $entry['next_action']!=='review' || $entry['priority_reason']!=='recent'
+                            || $idea['action']!=='check_offer' || $idea['reason']!=='review' || $idea['ghost']!==false
+                            || (!isset($idea['offer_at']) && !in_array($kind,['changes','opportunity'],true)
+                                && !($why==='mismatch_soon' && in_array($kind,['date','origin','party'],true)))) {
+                            throw new UnexpectedValueException('invalid_manager3_offer_review');
+                        }
+                        // A selected feed must keep the actual lane, its label and
+                        // the count. Older single-list clients keep a quiet sale.
+                        if ($salesChecks || $feed!==null) $entry['offer_review_reason']=$why;
+                        else $entry['idea_lane']='sale';
+                        unset($entry['fresh_question'],$entry['latest_message_id'],$entry['fresh_deadline']);
                     }
                     // Older v1 readers reject unknown sales_check values. They
                     // can safely show an ordinary review with no reply shortcut.

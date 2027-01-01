@@ -3799,6 +3799,58 @@ function perspectiveRow(id,display_name) {
     idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
 }
 
+base('Manager3 five feeds separate offer checks and filter unassigned replies across refresh',async({page})=>{
+  const assigned={...perspectiveRow(1,'Ирина'),idea_lane:'both'};
+  const waiting={id:2,display_name:'Ольга',project_key:'anytour',channel:'max',priority_reason:'unassigned',
+    idea_lane:'urgent',next_action:'assign',last_preview_text:'Есть варианты в апреле?',
+    idea:{action:'assign',reason:'new_request',ghost:false,since:new Date(Date.now()-90000000).toISOString().slice(0,19)+'Z'}};
+  const quote={id:3,display_name:'Вера',channel:'telegram',project_key:'anytour',priority_reason:'recent',
+    next_action:'review',idea_lane:'both',offer_review_reason:'quoted',last_preview_text:'Два варианта',
+    idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-22T13:00:00Z'}};
+  const conflict={...quote,id:4,display_name:'Лидия',offer_review_reason:'mismatch_soon',
+    idea:{action:'check_offer',reason:'review',ghost:false,date_conflict:true}};
+  const smartIdeas={feeds:{},conversations:[assigned,waiting,quote,conflict]};
+  const onIdeas=({feed})=>{
+    const sale=[quote,assigned,conflict], urgent=[assigned,waiting,conflict,quote];
+    const group={all:[...sale,waiting],urgent,sale}[feed];
+    Object.assign(smartIdeas,{feeds:{selected:feed,all:4,sale:3,urgent:4,review:0,watch:0},
+      ideas_page:1,ideas_pages:1,ideas_total:group.length,deferred_total:0,backlog_total:0,
+      conversations:group,observations:[],has_more:false});
+  };
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,onIdeas});
+  const names=page.locator('.m3in-entry .m3in-person strong'), filter=page.locator('.m3in-unowned');
+  const select=key=>page.locator('.m3in-feeds button[data-feed='+key+']').click();
+  await expect(names).toHaveText(['Вера','Ирина','Лидия','Ольга']);
+  await expect(page.locator('.m3in-urgent-jump')).toHaveCount(2);
+  await expect(page.locator('.m3in-urgent')).toContainText('Без менеджера · 1');
+  await select('urgent');
+  await expect(page.locator('.m3in-lane')).toHaveText(['Требуют ответа','Проверить подборки']);
+  await expect(filter).toContainText('Без менеджера · 1');
+  await expect(filter).toContainText('Сутки и дольше · 1');
+  await expect(page.locator('.m3in-entry').nth(2)).toContainText('Сверить дату вылета');
+  await expect(page.locator('.m3in-entry').nth(2)).toContainText('По запросу до вылета не больше 3 дней');
+  await expect(page.locator('.m3in-entry').nth(3)).toContainText('В подборке вылет в ближайшие 3 дня');
+  for (const width of [320,390,430,768,1440]) {
+    await page.setViewportSize({width,height:width===320?568:844});
+    const box=await filter.boundingBox();
+    expect(box.height).toBeGreaterThanOrEqual(44);
+    expect(await filter.evaluate(b=>b.scrollWidth<=b.clientWidth && b.getBoundingClientRect().right<=innerWidth)).toBe(true);
+  }
+  await filter.press('Enter');
+  await expect(filter).toHaveAttribute('aria-pressed','true');
+  await expect(names).toHaveText(['Ольга']);
+  await page.locator('.m3in-refresh').click();
+  await expect(names).toHaveText(['Ольга']);
+  Object.assign(waiting,{...perspectiveRow(2,'Ольга'),idea_lane:'urgent'});
+  await page.locator('.m3in-refresh').click();
+  await expect(filter).toBeHidden();
+  await expect(names).toHaveText(['Ирина','Ольга','Лидия','Вера']);
+  await select('sale');
+  await expect(names).toHaveText(['Вера','Ирина','Лидия']);
+  expect(calls.every(([name])=>['session','ideas'].includes(name))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 five feeds keep both server streams in place across a page boundary',async({page})=>{
   const batch=(start,n,idea_lane)=>Array.from({length:n},(_,i)=>({
     ...perspectiveRow(start+i,'Карточка '+(start+i)),idea_lane
