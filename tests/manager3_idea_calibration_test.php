@@ -66,6 +66,61 @@ require_once __DIR__.'/../services/Manager3ForecastValidation.php';
 $validation=static fn()=>Manager3ForecastValidation::collect($pdo,$now);
 $empty=['validation_recorded'=>0,'validation_observations'=>0,'validation_matched'=>0,'validation_sales'=>0];
 calibrationCheck($validation()===$empty,'no historical estimates is distinct from a measured zero conversion');
+$ledger=static function(string $json) use($pdo,$now):array {
+    $pdo->exec('PRAGMA query_only=ON');
+    try {return Manager3ForecastCalibration::commissionReport($pdo,$now,$json);}
+    finally {$pdo->exec('PRAGMA query_only=OFF');}
+};
+$lines=[];
+foreach (range(101,120) as $id) {
+    // Deliberately between the training and validation periods. This review
+    // covers mature forecasts, never the gap as a source of training data.
+    $add($id,70,$id<=110);
+    if ($id<=110) {
+        $trip=str_pad(dechex($id),32,'0',STR_PAD_LEFT);
+        $lines[]=[$id,$trip,$trip,800000];
+    }
+}
+$audit=$ledger(json_encode($lines));
+calibrationCheck($audit===['observations'=>20,'sales'=>10,'losses'=>10,'submitted'=>10,'paired_sales'=>10,
+    'ready'=>true,'gross_commission_error_bps'=>2000] && $validation()===['validation_recorded'=>1]+$empty
+    && $pdo->query('SELECT COUNT(*) FROM manager3_forecast_calibration')->fetchColumn()===0,
+    'commission review uses owner-supplied kopecks on matched sales and zero for confirmed losses, never a 7 percent proxy');
+foreach ([1,2,3] as $i) {
+    $wrong=$lines;
+    $wrong[0][$i]=$i===3 ? 99999999 : str_repeat('f',32);
+    $partial=$ledger(json_encode($wrong));
+    calibrationCheck(!$partial['ready'] && $partial['paired_sales']===9 && $partial['gross_commission_error_bps']===null,
+        'a different trip, operation or impossible commission cannot supply a missing label');
+}
+foreach (['{}','[]','bad',json_encode([...$lines,$lines[0]]),json_encode([[101,$trip,$trip,-1]]),
+    json_encode([[101,$trip,$trip,'800000']]),json_encode([[101,$trip,$trip,5000,'private']])] as $bad) {
+    try {
+        $ledger($bad);
+        throw new RuntimeException('unexpected ledger acceptance');
+    } catch (InvalidArgumentException $invalid) {
+        calibrationCheck($invalid->getMessage()==='invalid_commissions','invalid or duplicate commission input fails closed');
+    }
+}
+foreach ([
+    "DELETE FROM conversation_events WHERE conversation_id=101",
+    "INSERT INTO conversation_events (conversation_id,event_type) VALUES (101,'sales_pipeline_outcome_observed')",
+    "UPDATE manager3_forecast_observations SET observed_unix=observed_unix+5*86400-60 WHERE conversation_id=101",
+    "UPDATE manager3_forecast_observations SET observed_unix=observed_unix+6*86400 WHERE conversation_id=101",
+    "UPDATE conversations SET external_chat_id='another' WHERE id=101",
+    "UPDATE manager3_forecast_observations SET observed_unix=$now-86400,horizon_unix=$now+86400 WHERE conversation_id=101"
+] as $change) {
+    $pdo->exec('SAVEPOINT invalid_pair; '.$change);
+    $invalid=$ledger(json_encode($lines));
+    calibrationCheck($invalid['paired_sales']===9 && !$invalid['ready'] && $invalid['gross_commission_error_bps']===null,
+        'actual commission cannot qualify an ambiguous, late or immature forecast');
+    $pdo->exec('ROLLBACK TO invalid_pair; RELEASE invalid_pair');
+}
+$pdo->exec('DELETE FROM manager3_forecast_observations; DELETE FROM conversation_events;
+    DELETE FROM lead_outcome_trip_bindings; DELETE FROM manager_request_profiles; DELETE FROM conversations');
+$none=$ledger(json_encode($lines));
+calibrationCheck(!$none['observations'] && !$none['paired_sales'] && !$none['ready']
+    && $none['gross_commission_error_bps']===null,'a ledger alone cannot supply a historical forecast or measured zero');
 $add(14,29,true);
 calibrationCheck($validation()===['validation_recorded'=>1]+$empty,'even a recorded win cannot leak into an immature control cohort');
 $add(11,60,false);
@@ -145,6 +200,13 @@ calibrationCheck($factors===['saved'=>1.2,'sol'=>0.8] && $key($sol,[])<$key($sav
     && $key($sol,$factors)>$key($saved,$factors),'the refreshed aggregate actually changes the order within a commercial group');
 calibrationCheck($active($now+172799)===$factors && !$active($now+172800) && !$active($now-1),
     'future and expired calibration cannot change the feed');
+$pdo->exec("SAVEPOINT inconsistent; UPDATE manager3_forecast_calibration SET report_json=json_set(report_json,
+    '$.sources.saved.adjusted_check.brier',1,'$.sources.sol.adjusted_check.sales',0)");
+calibrationCheck(!$active($now),'invalid improvement evidence cannot enable a saved adjustment');
+$pdo->exec('ROLLBACK TO inconsistent; RELEASE inconsistent');
+$pdo->exec("UPDATE manager3_forecast_calibration SET report_json=json_set(report_json,
+    '$.sources.saved.train.matched',0,'$.sources.sol.check.priced_sales',0)");
+calibrationCheck(!$active($now),'a validation label without sufficient underlying evidence cannot change the feed');
 $pdo->exec("UPDATE manager3_forecast_calibration SET report_json='broken'");
 calibrationCheck(!$active($now),'invalid calibration cannot hide a dialogue');
 foreach (range(1,30) as $id) $add(7000+$id,40,null);

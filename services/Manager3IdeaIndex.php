@@ -8,7 +8,7 @@ require_once __DIR__.'/Manager3IdeaValue.php';
 final class Manager3IdeaIndex
 {
     // Revisit even dormant rows when the scoring rules change.
-    private const VERSION=17;
+    private const VERSION=18;
     private const BATCH=200;
     private const QUIET=255;
 
@@ -84,7 +84,7 @@ final class Manager3IdeaIndex
                 c.source_id,c.lead_stage_key,c.lead_outcome,c.last_message_at,
                 (SELECT m.id FROM messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) AS mid,
                 (SELECT e.id FROM conversation_events e WHERE e.conversation_id=c.id ORDER BY e.id DESC LIMIT 1) AS eid,
-                $profile AS pid,i.version_id,i.scope_sha256,i.message_id,i.event_id,i.profile_id,i.evaluated_unix,i.next_check_unix
+                $profile AS pid,i.version_id,i.scope_sha256,i.message_id,i.event_id,i.profile_id,i.evaluated_unix,i.next_check_unix,i.review_unix
             FROM conversations c LEFT JOIN manager3_idea_index i ON i.conversation_id=c.id
             WHERE $open AND NOT $owner ORDER BY c.id");
         $rows=[];
@@ -94,7 +94,7 @@ final class Manager3IdeaIndex
             $key=[$scope,(int)$r['mid'],(int)$r['eid'],(int)$r['pid']];
             $changed=(int)$r['version_id']!==self::VERSION ||
                 $key!==[$r['scope_sha256'],(int)$r['message_id'],(int)$r['event_id'],(int)$r['profile_id']];
-            $rows[(int)$r['id']]=[$key,$changed,(int)$r['evaluated_unix'],(int)$r['next_check_unix']];
+            $rows[(int)$r['id']]=[$key,$changed,(int)$r['evaluated_unix'],(int)$r['next_check_unix'],(int)$r['review_unix']];
         }
         return $rows;
     }
@@ -139,17 +139,23 @@ final class Manager3IdeaIndex
         $midnight=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))
             ->modify('tomorrow')->getTimestamp();
         $records=[];
-        foreach ($scores as $id=>[$band,$rub]) {
+        foreach ($scores as $id=>[$band,$rub,$reason,$review]) {
             if (!isset($after[$id]) || $rows[$id]!==$after[$id]) continue;
-            $due=min($midnight,$now+($band===self::QUIET ? 21600 : 300));
-            $records[]=[$id,self::VERSION,...$rows[$id][0],$now,$due,$band,$rub];
+            // Before a fixed slot, a technical tick can only bring it forward.
+            // A new turn, changed scope or outcome must discard the old slot.
+            [$key,$changed,$at,,$previous]=$rows[$id];
+            if ($review!==null && !$changed && $at<=$now && $previous>$now) $review=min($previous,$review);
+            $due=min($midnight,$now+($band===self::QUIET ? 21600 : 300),$review??PHP_INT_MAX);
+            $records[]=[$id,self::VERSION,...$key,$now,$due,$band,$rub,$reason,$review];
         }
         $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
-        $cols=['version_id','scope_sha256','message_id','event_id','profile_id','evaluated_unix','next_check_unix','priority_band','expected_rub'];
+        $cols=['version_id','scope_sha256','message_id','event_id','profile_id','evaluated_unix','next_check_unix',
+            'priority_band','expected_rub','review_reason','review_unix'];
         $set=array_map(static fn($c)=>$mysql ? "$c=VALUES($c)" : "$c=excluded.$c",$cols);
+        $tuple='(?'.str_repeat(',?',count($cols)).')';
         foreach (array_chunk($records,50) as $page) {
             $q=$pdo->prepare('INSERT INTO manager3_idea_index (conversation_id,'.implode(',',$cols).') VALUES '
-                .implode(',',array_fill(0,count($page),'(?,?,?,?,?,?,?,?,?,?)'))
+                .implode(',',array_fill(0,count($page),$tuple))
                 .($mysql ? ' ON DUPLICATE KEY UPDATE ' : ' ON CONFLICT(conversation_id) DO UPDATE SET ').implode(',',$set));
             $q->execute(array_merge(...$page));
         }

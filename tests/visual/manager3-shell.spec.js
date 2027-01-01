@@ -3987,6 +3987,68 @@ base('Manager3 Ideas counts sales once and repopulates after the last sale',asyn
   expect(errors).toEqual([]);
 });
 
+base('Manager3 sales guidance and a dated private review survive a refresh',async({page},testInfo)=>{
+  const now=Date.parse('2026-12-24T11:00:00Z')/1000,deadline=Date.parse('2026-12-25T08:00:00Z')/1000;
+  await page.clock.install({time:new Date(now*1000)});
+  const check={id:7,display_name:'Инна',project_key:'anytour',channel:'telegram',next_action:'review',
+    priority_reason:'recent',last_preview_text:'Отправила два варианта на февраль'};
+  const active={...check,idea_lane:'sale',idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-23T09:00:00Z'},
+    sales_plan:{reason:'match',fit:'match',next_at:now+3600,commission:'1000-2999',chance:'10-19'},
+    review:{version:'1'.repeat(64),now,deadline,until:0}};
+  const done={...check,idea:{action:'review',reason:'review',ghost:false,backlog:true},
+    review:{version:'2'.repeat(64),now,deadline,until:deadline+172800,outcome:'waiting'}};
+  const next={...perspectiveRow(8,'Зоя'),idea_lane:'both',
+    sales_plan:{reason:'first',fit:'unknown',next_at:now+3600,commission:'unknown',chance:'unknown'}};
+  const smartIdeas={ideas_page:1,ideas_pages:1,ideas_total:2,deferred_total:0,backlog_total:0,conversations:[active,next]};
+  const {errors}=await openCoreInbox(page,null,{smartIdeas});
+  const writes=[];
+  await page.route('**/manager/manager3-deferral.php',async route=>{
+    const input=route.request().postDataJSON();
+    writes.push(input);
+    Object.assign(smartIdeas,{backlog_total:1,conversations:[next,done]});
+    await route.fulfill({headers:{'Cache-Control':'no-store'},json:{ok:true,viewer_id:2,review:done.review}});
+  });
+  const card=page.locator('.m3in-first');
+  await expect(card).toContainText('Ожидаемая комиссия');
+  await expect(card).toContainText(/1\s000–2\s999 ₽/);
+  await expect(card).toContainText(/Пересчёт приоритета .*15:00 МСК/);
+  for (const width of [1440,768,430,390,320]) {
+    await page.setViewportSize({width,height:width===320?480:844});
+    await page.emulateMedia({colorScheme:width===430||width===768?'dark':'light',reducedMotion:'reduce'});
+    if (width===430) await page.locator('.m3in-more').first().click();
+    const host=width<701?page.locator('.m3in-sheet'):card;
+    await expect(host.locator('.m3in-plan')).toContainText('Проверенные условия совпадают');
+    await testInfo.attach('guidance-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    const editor=host.locator('.m3in-plan-editor');
+    await editor.locator('summary').click();
+    await editor.getByLabel('Результат').selectOption('waiting');
+    await editor.getByLabel('Перепроверить').selectOption(String(done.review.until));
+    await page.clock.fastForward(5100);
+    await expect(editor.getByLabel('Результат')).toHaveValue('waiting');
+    const submit=editor.getByRole('button',{name:'Запланировать'});
+    await submit.scrollIntoViewIfNeeded();
+    await bounded(page);
+    expect(await editor.evaluate(node=>[node,...node.querySelectorAll('select,button')].every(e=>
+      e.scrollWidth<=e.clientWidth+1&&e.clientHeight>=42))).toBe(true);
+    await testInfo.attach('personal-review-'+width,{body:await page.screenshot(),contentType:'image/png'});
+    if (width===320) await submit.click();
+    else {
+      await editor.locator('summary').click();
+      await host.evaluate(node=>node.scrollTop=0);
+    }
+  }
+  await expect(page.locator('.m3in-row')).toHaveCount(1);
+  expect(writes).toEqual([{action:'plan',conversation_id:7,version:active.review.version,csrf:'a'.repeat(48),
+    outcome:'waiting',until:done.review.until}]);
+  await page.locator('.m3in-more').first().click();
+  await expect(page.locator('.m3in-sheet')).toContainText('Заявка без ответа');
+  await expect(page.locator('.m3in-sheet .m3in-estimate')).toHaveCount(0);
+  await page.locator('.m3in-sheet .m3in-close').click();
+  await page.locator('.m3in-review-toggle').click();
+  await expect(page.locator('.m3in-row').last()).toContainText(/Ждём решения · 27 .*11:00 МСК/);
+  expect(errors).toEqual([]);
+});
+
 for (const lost of [false,true]) {
   base('Manager3 Ideas reconciles a personal offer check and undo '+(lost?'after a lost response':'on success'),async({page},testInfo)=>{
     const now=Date.parse('2026-12-24T11:00:00Z')/1000,deadline=Date.parse('2026-12-25T08:00:00Z')/1000;

@@ -7,6 +7,7 @@ final class Manager3ForecastCalibration
     private const DAY = 86400;
     private const SOURCES = ['saved','sol','baseline'];
     private const VERSION = 1;
+    public const MAX_LEDGER_BYTES = 1048576;
 
     public static function value(array $f,array $factors): int
     {
@@ -29,7 +30,8 @@ final class Manager3ForecastCalibration
                 $part=$report['sources'][$source] ?? null;
                 if (($part['decision'] ?? null)!=='validated') continue;
                 $factor=$part['factor'] ?? null;
-                if (is_float($factor) && $factor>=0.8 && $factor<=1.2) $out[$source]=$factor;
+                if (is_float($factor) && $factor===self::candidate($part['train']??null,$part['check']??null)
+                    && self::improved($part['check'],$part['adjusted_check']??null)) $out[$source]=$factor;
             }
             return $out;
         } catch (PDOException|JsonException $ignored) {
@@ -50,15 +52,7 @@ final class Manager3ForecastCalibration
             $key=$row['source'];
             if (!isset($groups[$key])) continue;
             $sample=(int)$row['observed_unix']<=$now-90*self::DAY ? 'train' : 'check';
-            try {
-                $outcome=self::matched($pdo,$row);
-            } catch (JsonException $ignored) {
-                $outcome=null;
-            } catch (RuntimeException $invalid) {
-                if (!in_array($invalid->getMessage(),['outcome_profile_invalid','outcome_binding_invalid'],true)) throw $invalid;
-                $outcome=null;
-            }
-            $groups[$key][$sample][]=$outcome;
+            $groups[$key][$sample][]=self::verified($pdo,$row);
         }
         $report=['version'=>self::VERSION,'as_of'=>$now,'horizon_days'=>30,'sources'=>[]];
         foreach ($groups as $key=>$sets) $report['sources'][$key]=self::evaluate($sets);
@@ -76,11 +70,65 @@ final class Manager3ForecastCalibration
         return $report;
     }
 
+    /**
+     * Private, read-only reconciliation of owner-supplied gross commissions.
+     * JSON rows: [conversation_id, trip_id, binding_operation_id, gross_kopecks].
+     * One final RUB figure per sale. No names, messages, estimates or rates.
+     * Neither a missing row nor the CRM sale amount represents a commission.
+     */
+    public static function commissionReport(PDO $pdo,int $now,string $json): array
+    {
+        if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $now<1) throw new LogicException('cli_only');
+        require_once __DIR__.'/Manager3ForecastObservations.php';
+        require_once __DIR__.'/Manager3ObservationQuality.php';
+        $rows=strlen($json)<=self::MAX_LEDGER_BYTES ? json_decode($json,false,4) : null;
+        if (!is_array($rows) || !$rows || count($rows)>10000) throw new InvalidArgumentException('invalid_commissions');
+        $ledger=$operations=[];
+        foreach ($rows as $line) {
+            if (!is_array($line) || count($line)!==4 || !is_int($line[0]) || $line[0]<1
+                || !SalesOutcomeTripBinding::hex($line[1],32) || !SalesOutcomeTripBinding::hex($line[2],32)
+                || !is_int($line[3]) || $line[3]<0 || $line[3]>999999999999
+                || isset($ledger[$line[0]]) || isset($operations[$line[2]])) throw new InvalidArgumentException('invalid_commissions');
+            $ledger[$line[0]]=$line;
+            $operations[$line[2]]=true;
+        }
+        $count=$sales=$losses=$paired=$actual=$expected=0;
+        foreach (self::history($pdo,$now,true) as $row) {
+            if (!in_array($row['source'],self::SOURCES,true)) continue;
+            ++$count;
+            $outcome=self::verified($pdo,$row,$operation);
+            if (!$outcome) continue;
+            if ($outcome[2]) {
+                ++$sales;
+                $line=$ledger[$row['id']]??null;
+                if (!$line || $line[1]!==$row['trip_id'] || $line[2]!==$operation) continue;
+                $amount=$row['lead_sale_amount'];
+                if ($amount!==null && (!preg_match('/\A[0-9]{1,10}\.[0-9]{2}\z/D',$amount)
+                    || $line[3]>(int)str_replace('.','',$amount))) continue;
+                ++$paired;
+                $actual+=$line[3];
+            } else ++$losses;
+            // Compare the frozen estimate (including confirmed losses) to
+            // the actual gross total. Never cap or infer an actual payment.
+            $expected+=(int)$row['value_rub']*100;
+        }
+        $ready=$paired>=10 && $losses>=10 && $paired*5>=$sales*4 && ($sales+$losses)*5>=$count*4;
+        return ['observations'=>$count,'sales'=>$sales,'losses'=>$losses,'submitted'=>count($ledger),'paired_sales'=>$paired,
+            'ready'=>$ready,'gross_commission_error_bps'=>$ready
+                ? (int)round(10000*abs($expected-$actual)/max(1,$expected,$actual)) : null];
+    }
+
     /** A closed conversation can have a valid result. Recheck scope and exclude owner/test data. */
-    private static function history(PDO $pdo,int $now): Generator
+    private static function history(PDO $pdo,int $now,bool $allMature=false): Generator
     {
         [$join,$access]=Manager3ForecastObservations::accessSql($pdo);
         $owner=InternalOwnerDialogueScope::conversationSql('c');
+        // The separate ledger review can include the gap. It never writes
+        // factors or changes the independent train and check windows.
+        $period=$allMature ? 'o.observed_unix BETWEEN ? AND ? AND o.horizon_unix<=?'
+            : '((o.observed_unix BETWEEN ? AND ?) OR (o.observed_unix BETWEEN ? AND ?))';
+        $times=$allMature ? [$now-150*self::DAY,$now,$now]
+            : [$now-150*self::DAY,$now-90*self::DAY,$now-60*self::DAY,$now-30*self::DAY];
         $q=$pdo->prepare("SELECT o.trip_id,o.profile_version,o.profile_sha256,o.observed_unix,o.horizon_unix,o.scope_sha256,
                 o.source,o.probability_ppm,o.value_rub,o.base_rub,c.id,c.customer_id,c.customer_channel_id,
                 c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
@@ -97,7 +145,7 @@ final class Manager3ForecastCalibration
                 AND NOT EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id AND t.event_type=e.event_type AND t.id<>e.id)
             $join
             WHERE (o.conversation_id>? OR (o.conversation_id=? AND o.trip_id>?))
-                AND ((o.observed_unix BETWEEN ? AND ?) OR (o.observed_unix BETWEEN ? AND ?))
+                AND $period
                 AND c.project_key='anytour' AND c.is_test=0 AND NOT $owner
                 AND o.channel=c.channel AND o.customer_id=c.customer_id AND o.customer_channel_id=c.customer_channel_id
                 $access
@@ -105,7 +153,7 @@ final class Manager3ForecastCalibration
         $cursor=0;
         $trip='';
         do {
-            $q->execute([$cursor,$cursor,$trip,$now-150*self::DAY,$now-90*self::DAY,$now-60*self::DAY,$now-30*self::DAY]);
+            $q->execute([$cursor,$cursor,$trip,...$times]);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
             foreach ($rows as $row) {
                 $cursor=(int)$row['id'];
@@ -115,8 +163,21 @@ final class Manager3ForecastCalibration
         } while (count($rows)===200);
     }
 
+    private static function verified(PDO $pdo,array $r,?string &$operation=null): ?array
+    {
+        $operation=null;
+        try {
+            return self::matched($pdo,$r,$operation);
+        } catch (JsonException $ignored) {
+            return null;
+        } catch (RuntimeException $invalid) {
+            if (!in_array($invalid->getMessage(),['outcome_profile_invalid','outcome_binding_invalid'],true)) throw $invalid;
+            return null;
+        }
+    }
+
     /** Unmatched, unresolved, revised or reopened cases are unknown, never negative examples. */
-    private static function matched(PDO $pdo,array $r): ?array
+    private static function matched(PDO $pdo,array $r,?string &$operation): ?array
     {
         $start=(int)$r['observed_unix'];
         $end=(int)$r['horizon_unix'];
@@ -156,6 +217,7 @@ final class Manager3ForecastCalibration
                 ? (int)min(ModeledConversionDealValue::CAP,round((float)$amount*ModeledConversionDealValue::COMMISSION_RATE))
                 : null;
         } elseif ($amount!==null || $r['lead_sale_date']!==null || trim((string)$r['lead_close_reason'])==='') return null;
+        $operation=$head['operation_id'];
         return [$p,$base,(int)$won,$commission];
     }
 
@@ -185,8 +247,37 @@ final class Manager3ForecastCalibration
 
     private static function enough(array $m,int $min): bool
     {
-        return $m['matched']>=$min && $m['matched']*5 >= $m['observations']*4
-            && $m['sales']>0 && $m['sales']<$m['matched'] && $m['predicted_sales']>0;
+        foreach (['observations','matched','sales','priced_sales'] as $name) {
+            if (!is_int($m[$name]??null) || $m[$name]<0) return false;
+        }
+        return $m['matched']>=$min && $m['observations']>=$m['matched'] && $m['matched']*5 >= $m['observations']*4
+            && $m['sales']>0 && $m['sales']<$m['matched'] && $m['priced_sales']<=$m['sales']
+            && (is_float($m['predicted_sales']??null) || is_int($m['predicted_sales']??null))
+            && $m['predicted_sales']>0 && $m['predicted_sales']<=$m['matched'];
+    }
+
+    // Both computation and use enforce the same evidence thresholds. A saved
+    // "validated" label alone cannot activate an incomplete projection.
+    private static function candidate(mixed $train,mixed $check): ?float
+    {
+        if (!is_array($train) || !is_array($check) || !self::enough($train,50) || !self::enough($check,25)
+            || $check['priced_sales']*5 < $check['sales']*4) return null;
+        return round(max(0.8,min(1.2,$train['sales']/$train['predicted_sales'])),6);
+    }
+
+    private static function improved(array $check,mixed $after): bool
+    {
+        if (!is_array($after)) return false;
+        foreach (['observations','matched','sales','priced_sales','crm_commission_proxy_rub'] as $key) {
+            if (!is_int($check[$key]??null) || $check[$key]<0 || ($after[$key]??null)!==$check[$key]) return false;
+        }
+        foreach ([$check,$after] as $set) {
+            if (!is_int($set['expected_rub']??null) || $set['expected_rub']<0
+                || !(is_float($set['brier']??null) || is_int($set['brier']??null))
+                || $set['brier']<0 || $set['brier']>1) return false;
+        }
+        $gap=static fn(array $m)=>abs($m['expected_rub']-$m['crm_commission_proxy_rub']);
+        return $after['brier']<$check['brier'] && $gap($after)<$gap($check);
     }
 
     private static function evaluate(array $sets): array
@@ -194,14 +285,12 @@ final class Manager3ForecastCalibration
         $train=self::metrics($sets['train']);
         $check=self::metrics($sets['check']);
         $result=['train'=>$train,'check'=>$check,'decision'=>'insufficient','factor'=>1.0];
-        if (!self::enough($train,50) || !self::enough($check,25)
-            || $check['priced_sales']*5 < $check['sales']*4) return $result;
-        $factor=round(max(0.8,min(1.2,$train['sales']/$train['predicted_sales'])),6);
+        $factor=self::candidate($train,$check);
+        if ($factor===null) return $result;
         $after=self::metrics($sets['check'],$factor);
         $result['candidate']=$factor;
         $result['adjusted_check']=$after;
-        $gap=static fn(array $m)=>abs($m['expected_rub']-$m['crm_commission_proxy_rub']);
-        if ($after['brier']<$check['brier'] && $gap($after)<$gap($check)) {
+        if (self::improved($check,$after)) {
             $result['factor']=$factor;
             $result['decision']='validated';
         } else $result['decision']='no_improvement';

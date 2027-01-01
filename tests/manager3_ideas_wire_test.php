@@ -234,6 +234,54 @@ foreach ([1,2] as $slot) {
             ($slot===2 ? ['version'=>str_repeat('0',64)]+$item['review'] : null)) throw new LogicException('personal offer check');
     unset($item);
 }
+// New commercial hints and personal outcomes are independent opt-ins.
+// Neither the projection nor a perspective can transfer scoring inputs or write authority.
+(static function() use ($original,$app,$extension,$read,$perspective,$receipt):void {
+    $project=static fn()=>Manager3ReadV1::read($app,'test',str_repeat('a',64),null,null,'',ideas:true,salesChecks:true)[0];
+    $plan=['reason'=>'match','next_at'=>strtotime('2028-03-01 11:00:00 Europe/Moscow'),'fit'=>'match',
+        'commission'=>'1000-2999','chance'=>'10-19'];
+    $hold=['until'=>$receipt['deadline']+6*86400,'outcome'=>'waiting']+$receipt;
+    $app->page=$original;
+    $app->page['conversations'][1]+=['idea_lane'=>'sale','sales_plan'=>$plan+['amount'=>210000,'draft'=>'private'],
+        'review'=>$receipt];
+    $app->page['conversations'][2]['review']=$hold+['note'=>'private','actor'=>9];
+    $extension->page=$app->page+['view_manager_id'=>8];
+    $mine=$project()['conversations'];
+    $view=Manager3ReadV1::perspective($extension,'test',str_repeat('a',64),8,1,salesChecks:true)['conversations'];
+    if (($mine[1]['sales_plan']??null)!=$plan || ($view[1]['sales_plan']??null)!=$plan
+        || ($mine[1]['review']??null)!=$receipt || isset($view[1]['review'])
+        || ($mine[2]['review']??null)!=$hold || ($view[2]['review']??null)!=(['version'=>str_repeat('0',64)]+$hold))
+        throw new LogicException('unsafe plan, result or perspective projection');
+    $legacy=$read($app,true)[0]['conversations'];
+    if (($legacy[1]['review']??null)!=$receipt) throw new LogicException('ordinary review lost to legacy reader');
+    foreach ([$legacy,$read($app,false)[0]['conversations'],$perspective($extension,8)['conversations']] as $rows) {
+        if (array_column($rows,'sales_plan') || isset($rows[2]['review'])) throw new LogicException('legacy plan leak');
+    }
+    foreach (['sale'=>1,'review'=>2] as $feed=>$i) {
+        $snapshot=['ideas_total'=>1,'observations'=>[],
+            'feeds'=>['selected'=>$feed,'all'=>1,'sale'=>1,'urgent'=>0,'watch'=>0,'review'=>1],
+            'conversations'=>[$app->page['conversations'][$i]]]+$original;
+        if ($feed==='sale') unset($snapshot['backlog_total']);
+        $actual=Manager3ReadV1::project('ideas',$snapshot,'','',feed:$feed)[0]['conversations'][0];
+        if ($actual!=$mine[$i]) throw new LogicException('selected feed lost personal result or safe bands');
+    }
+    foreach ([['until'=>$hold['until']+86400],['until'=>$receipt['deadline']+1],['until'=>0],
+        ['outcome'=>'sold'],['outcome'=>null],['outcome'=>['waiting']]] as $bad) {
+        $app->page['conversations'][2]['review']=$bad+$hold;
+        if (isset($project()['conversations'][2]['review'])) throw new LogicException('invalid personal result accepted');
+    }
+    $app->page['conversations'][2]['review']=$hold;
+    foreach ([['commission'=>12345],['chance'=>'100%'],['reason'=>'private'],['fit'=>'private'],['next_at'=>'tomorrow'],
+        ['commission'=>'unknown'],['fit'=>'partial'],['next_at'=>$plan['next_at']+1]] as $bad) {
+        $app->page['conversations'][1]['sales_plan']=$bad+$plan;
+        if (isset($project()['conversations'][1]['sales_plan'])) throw new LogicException('invalid plan accepted');
+    }
+    $app->page['conversations'][0]+=['sales_plan'=>$plan,'idea_lane'=>'urgent'];
+    $app->page['conversations'][2]['sales_plan']=$plan;
+    if (array_column($project()['conversations'],'sales_plan')) throw new LogicException('plan outside sale');
+    $app->page['conversations'][0]['idea_lane']='both';
+    if (array_column($project()['conversations'],'sales_plan')!=[$plan]) throw new LogicException('missing dual-purpose plan');
+})();
 $app->page=$original;
 $app->page['lane_offsets']=['active'=>40,'urgent'=>20,'service'=>40];
 foreach (['sale','urgent','both','service'] as $lane) {

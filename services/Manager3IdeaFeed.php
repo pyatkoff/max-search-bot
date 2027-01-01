@@ -712,6 +712,12 @@ final class Manager3IdeaFeed
                     $entry['review_key']=[$entry['idea']['sales_check']??'offer',$entry['idea']['offer_at']??null,
                         $forecast['fit']??null,$w['evidence']['id']??null];
                 }
+                // A verified decision can replace a pending reply after its
+                // private hold is checked. Describe the final action in that case.
+                $planned=$afterHold[count($ranked)]??[];
+                if ($forecast && $value!==null && ($plan=Manager3SalesCoverage::plan($planned+$entry,$forecast,$value,$now))) {
+                    $entry['sales_plan']=$plan;
+                }
                 $ranked[] = $row + $entry;
             }
         }
@@ -746,18 +752,42 @@ final class Manager3IdeaFeed
         if (ManagerConversationAccessPolicy::visibleRows($actor,$rows)!==$rows) throw new Manager3IdeaChanged();
         $calibration=Manager3ForecastCalibration::current($pdo,$now);
         $out=[];
-        $collect=static function($rows,$work,$signals,$values,$settled,$entries)use(&$out,$calibration):void {
+        $collect=static function($rows,$work,$signals,$values,$settled,$entries)use(&$out,$calibration,$now):void {
             $cards=array_column($entries,null,'id');
             foreach ($rows as $row) {
                 $id=(int)$row['id'];
-                $commercial=isset($values[$id]) && self::commercial($row,$work[$id],$signals[$id]??[],isset($settled[$id]));
+                $w=$work[$id];
+                $signal=$signals[$id]??[];
+                $commercial=isset($values[$id]) && self::commercial($row,$w,$signal,isset($settled[$id]));
                 $card=$cards[$id]??null;
                 $band=match($card['idea_lane']??null) {
                     'both','sale'=>$card['sort'][1],
                     'urgent','service'=>19,
                     default=>$card ? 20 : 255,
                 };
-                $out[$id]=[$band,$commercial ? Manager3ForecastCalibration::value($values[$id],$calibration) : null];
+                // A shared review is never a personal hold or permission to contact.
+                // Reuse the sale plan. Also schedule independent attention signals
+                // that fell outside Sales, without promoting them into that lane.
+                $interest=$w['evidence']['interest']??null;
+                $blocked=match(true) {
+                    $w['restricted'],($signal['next_action']??null)==='no_contact'=>'restricted',
+                    $interest==='decline'=>'declined',
+                    $interest==='pause'=>'pause',
+                    isset($settled[$id]),!in_array($row['lead_outcome'],[null,'open'],true),
+                    in_array($row['lead_stage_key'],['won','lost'],true)=>'settled',
+                    default=>null,
+                };
+                $plan=$card['sales_plan']??null;
+                $reason=$blocked??$plan['reason']??match(true) {
+                    !$commercial=>'service',
+                    ($card['idea_lane']??null)==='urgent'=>'reply',
+                    isset($card['delivery_check'])=>'delivery',
+                    default=>Manager3SalesCoverage::attention($w,$signal,$values[$id],$card??[],$now)
+                        ?: ($w['needed']?'unanswered':($card?'review':'quiet')),
+                };
+                $review=$blocked!==null ? null : ($plan['next_at']??Manager3SalesCoverage::next($now,
+                    in_array($reason,['reply','delivery','service','booking','soon','handoff','quote'],true)));
+                $out[$id]=[$band,$commercial ? Manager3ForecastCalibration::value($values[$id],$calibration) : null,$reason,$review];
             }
         };
         self::ranked($pdo,$actor,'admin',$rows,$now,$calibration,$collect);

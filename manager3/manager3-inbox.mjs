@@ -2275,6 +2275,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       const [action,why]=ideaFor(row);
       dialog.append(el('small','m3in-why',[action,why].filter(Boolean).join(' · ')));
       explainRank(dialog,row.idea);
+      explainPlan(dialog,row);
     }
     if (!row.queueReason && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
     if (!perspective && row.ideaLane!=='watch') actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
@@ -2464,7 +2465,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     ideaClock??=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
     return ideaClock.format(typeof stamp==='number'?stamp*1000:parseMessageTime(stamp));
   }
+  const reviewOutcomes={
+    revisit:'Вернуться к диалогу',sent:'Подборка отправлена',waiting:'Ждём решения',
+    booking:'Оформляем',irrelevant:'Пока неактуально'
+  };
   function reviewLabel(row) {
+    if (row.review.outcome) return reviewOutcomes[row.review.outcome]+' · '+briefTime(row.review.until)+' МСК';
     return 'Проверено до '+briefTime(row.review.until || row.review.deadline)+'\u00a0МСК';
   }
   // The server ranks the whole queue. Keep the primary reason and any
@@ -2560,6 +2566,30 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (idea?.profit || idea?.baseline)
       parent.append(el('small','m3in-forecast',idea.profit?'С учётом прогноза':
         idea.contextual?'Оценка по переписке':'Базовый прогноз'));
+  }
+  function explainPlan(parent,row) {
+    const plan=row.salesPlan;
+    if (!plan) return;
+    const steps={
+      first:'Заявка без ответа по существу. Проверьте запрос и предложите варианты.',
+      booking:'Есть вопрос по оформлению. Проверьте, что ещё нужно для бронирования.',
+      correct:'Условия расходятся с запросом. Проверьте, что нужно изменить в подборке.',
+      terms:'Остались вопросы по условиям. Сверьте детали с предложением.',
+      near:'Возможен близкий вылет. Проверьте наличие мест и цену на нужную дату.',
+      reply:'Проверьте последнее обращение и уточните, что нужно туристу сейчас.',
+      confirm:'Не все условия подтверждены. Сверьте даты, состав и общий бюджет.',
+      match:'Уточните, какой вариант заинтересовал и что мешает бронированию.',
+      request:'Есть интерес к туру. Сверьте последние пожелания с доступными вариантами.'
+    };
+    const fit={match:'Проверенные условия совпадают',partial:'Частичное совпадение',mismatch:'Есть расхождение',unknown:'Мало данных для сравнения'};
+    const panel=el('div','m3in-plan');
+    panel.append(el('strong','',fit[plan.fit]),el('span','',steps[plan.reason]));
+    if (plan.commission!=='unknown') {
+      const band=value=>value.replace('under','до ').replace('-','–').replace(/([0-9])([0-9]{3})(?![0-9])/g,'$1 $2');
+      panel.append(el('span','m3in-estimate','Шанс покупки ≈ '+band(plan.chance)+' % · Ожидаемая комиссия ≈ '+band(plan.commission)+' ₽'));
+    }
+    panel.append(el('small','','Пересчёт приоритета · '+briefTime(plan.next_at)+' МСК'));
+    parent.append(panel);
   }
   function ideaAction(row) {
     if (row.ideaLane==='watch') return ['Ищет тур самостоятельно',briefTime(row.recorded)+' МСК · Наблюдение'];
@@ -2681,9 +2711,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     for (const node of shell.querySelectorAll('.m3in-delay,.m3in-dismiss,.m3in-undo')) node.disabled=locked;
     for (const node of shell.querySelectorAll('.m3in-review-action')) node.disabled=locked || !!awaitingReview;
   }
-  async function saveDecision(row,action,trigger) {
+  async function saveDecision(row,action,trigger,plan=null) {
     if (perspective) return false;
-    const review=action==='check' || action==='reopen';
+    const review=action==='check' || action==='reopen' || action==='plan';
     // A snapshot requested before this write cannot confirm or undo it.
     stopFeed();
     const controller=new AbortController();
@@ -2697,7 +2727,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     let result;
     try {
       result=await boundedManagerRead(controller,signal=>changeDeferral({
-        action,conversation_id:row.id,version:review?row.review.version:versions.get(row)
+        action,conversation_id:row.id,version:review?row.review.version:versions.get(row),...plan
       },signal),10000);
     } catch { /* The server may have committed even if the response was lost. */ }
     if (pendingDecision!==request) return;
@@ -2753,6 +2783,41 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (await loadList() && !closed && !busy && rows.length) notice.prepend(message+'Список обновлён. ');
     } else notice.prepend(message+'Обновите список. ');
   }
+  let editingUntil=0;
+  function planEditor(row,item) {
+    const editor=el('details','m3in-plan-editor');
+    editor.append(el('summary','','Результат и дата возврата'));
+    const choose=(title,choices)=>{
+      const label=el('label','',title);
+      const select=el('select','');
+      for (const [value,name] of choices) {
+        const option=el('option','',name);
+        option.value=value;
+        select.append(option);
+      }
+      label.append(select);
+      editor.append(label);
+      return select;
+    };
+    const outcome=choose('Результат',Object.entries(reviewOutcomes));
+    const date=choose('Перепроверить',Array.from({length:7},(_,i)=>{
+      const until=row.review.deadline+i*86400;
+      return [String(until),briefTime(until)+' МСК'];
+    }));
+    const submit=button('m3in-review-action','Запланировать',event=>{
+      if (event.detail>1 || !ideas || !activeFeed() || pendingDecision || awaitingReview ||
+          !editor.isConnected || visible.get(row)!==item || !list.contains(item)) return;
+      saveDecision(row,'plan',event.currentTarget,{outcome:outcome.value,until:Number(date.value)});
+    });
+    submit.disabled=!!pendingDecision || !!awaitingReview;
+    editor.append(el('small','','Личная отметка. При новом обращении пересчитаем приоритет раньше. Статус сделки не изменится.'),submit);
+    // Keep an in-progress choice stable during passive desktop refreshes.
+    // Switching feeds, saving and returning from the background still reconcile.
+    for (const event of ['toggle','focusin','change']) editor.addEventListener(event,()=>{
+      if (editor.open) editingUntil=Date.now()+60000;
+    });
+    return editor;
+  }
   function ideaActions(parent,row,item) {
     if (row.ideaLane==='watch') return;
     if (perspective || !ideas) return;
@@ -2768,6 +2833,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       toggle.disabled=!!pendingDecision || !!awaitingReview;
       controls.append(toggle,el('small','m3in-limit',restore?'Снять личную отметку и заново проверить приоритет.':
         'Только для вас. Вернуть раньше можно в разделе «На разбор».'));
+      if (!restore) controls.append(planEditor(row,item));
       parent.append(controls);
       return;
     }
@@ -2973,6 +3039,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       heading.append(pager);
     }
     card.append(heading,el('h2','',action),person,el('p','m3in-quote',row.preview || 'Нет текста'));
+    explainPlan(card,row);
     if (row.idea?.ghost) who.append(el('span','m3in-ready','Ghost готов'));
     if (!perspective && row.ideaLane!=='watch') addCardActions(card,row,item);
     chat.append(card);
@@ -4227,7 +4294,9 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0,feed=pagination?.feeds?.selected,grow=false) {
     feedTimer=null;
     if (!activeFeed() || feedRequest || (!switching && !ideas) || (perspective && !perspective.id)) return;
-    const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered);
+    const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered) ||
+      (!switching && !feedStale && !awaitingReview && target===pagination?.page && Date.now()<editingUntil &&
+        chat.querySelector('.m3in-plan-editor[open]'));
     if (blocked()) {
       feedTimer=page.setTimeout(()=>updateFeed(switching,target,cardStep,feed,grow),500);
       return;

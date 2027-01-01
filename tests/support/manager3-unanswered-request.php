@@ -70,6 +70,68 @@ declare(strict_types=1);
         UPDATE messages SET text='Возможно с 21 декабря на 7 ночей 2 взрослых. Вылет из Москвы' WHERE id=92100");
     preparedReplyCheck('A hypothetical date cannot create a first response review',!$check($now));
 
+    // A single greeting can leave a concrete search request unfinished
+    // even without all four questionnaire fields. Never invent a date.
+    $ask=static fn(string $text)=>$pdo->mutate("UPDATE messages SET text=".$pdo->quote($text)." WHERE id=92100");
+    $ask('Подберите тур в Египет с 15 июня');
+    preparedReplyCheck('An incomplete request with a distant departure survives just the first greeting',
+        $private($now) && $check($now)['departure_days']===177 && !$check($reviewAt-1)
+        && $private($reviewAt) && !$check($touch+14*$day));
+    $ask('Подберите тур в Египет с 17 по 21 декабря');
+    $end=strtotime('2026-12-21 21:00:00 UTC');
+    preparedReplyCheck('The named range expires at the end of its Moscow day without a guessed countdown',
+        $private($now) && !isset($check($now)['departure_days']) && $check($end-1) && !$check($end));
+    $ask('С 15 июня по 20 июня на 10 ночей 2 взрослых. Вылет из Москвы');
+    preparedReplyCheck('A complete distant travel window needs no fabricated day to retain a private check',
+        $private($now) && !isset($check($now)['departure_days']));
+    $direct='Здравствуйте! Подберите, пожалуйста, тур в Египет на двоих.';
+    $ask($direct);
+    preparedReplyCheck('An explicit undated search warrants review only, in the same position in both roles',
+        $private($now) && !isset($check($now)['departure_days']));
+    $pdo->mutate("INSERT INTO messages VALUES
+        (92098,921,'inbound','customer','Подберите тур в Турцию с 12 июня','".$utc($touch-180)."','telegram',"
+            .$pdo->quote($stamp($touch-180)).",'guest921','original'),
+        (92099,921,'outbound','ai','На сколько ночей планируете поездку?','".$utc($touch-150)."','telegram',"
+            .$pdo->quote($stamp($touch-150)).",NULL,'prompt')");
+    $ask('8');
+    preparedReplyCheck('An explicit request survives a partial questionnaire with a verified answer',
+        $private($now) && $check($now)['departure_days']===174);
+    $pdo->mutate("UPDATE messages SET text='Хорошо' WHERE id=92099");
+    preparedReplyCheck('Never silently skip unrelated bot text to find a prior request',!$check($now));
+    $pdo->mutate("UPDATE messages SET text='Подберите тур на двоих' WHERE id=92098;
+        UPDATE messages SET text='Какая ориентировочная дата вылета?' WHERE id=92099");
+    $ask('Июнь 2027');
+    preparedReplyCheck('A prompted future month retains only the original request, without a countdown',
+        $private($now) && !isset($check($now)['departure_days']));
+    $ask('Ноябрь 2026');
+    preparedReplyCheck('A prompted past month ends the incomplete request',!$check($now));
+    $pdo->mutate("DELETE FROM messages WHERE id IN (92098,92099)");
+    foreach (['Доброе утро', 'Египет', 'На двоих', 'Подберите тур в Египет. Пока подумаем.',
+        'Подберите тур в Египет, если решим', 'Подберите тур в Египет. Не пишите больше',
+        'Подберите тур в Египет. Уже купили', 'Подберите тур на завтра', 'Подберите тур с 12 декабря',
+        'Подберите тур на 31.02.2027', 'Подберите тур, нас не заселяют в отель',
+        'С 15 июня по 20 июня на 10 ночей 2 взрослых. Вылет из Москвы. Пока подумаем.'] as $i=>$text) {
+        $ask($text);
+        preparedReplyCheck("A fragment, reversal, incident or uncertain date cannot reopen a first check $i",!$check($now));
+    }
+    $ask($direct);
+    $pdo->mutate("UPDATE messages SET metadata_json='{}' WHERE id=92102");
+    preparedReplyCheck('An untimed greeting does not restore an incomplete request',!$check($now));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($boundary)." WHERE id=92102;
+        UPDATE messages SET sender_id='other' WHERE id=92100");
+    preparedReplyCheck('An unrelated sender cannot supply the incomplete request',!$check($now));
+    $pdo->mutate("UPDATE messages SET sender_id='guest921' WHERE id=92100;
+        UPDATE conversations SET manager_id=2 WHERE id=921");
+    preparedReplyCheck('A greeting cannot carry a review into a different scope',
+        !isset($testCards($now)[921]) && !isset(array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id')[921]['idea']['sales_check']));
+    $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=921;
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json)
+            VALUES(4923,921,'manager_reassigned','manager',".$pdo->quote($stamp($touch+60)).")");
+    preparedReplyCheck('A later reassignment ends the first greeting check even after the owner changed back',!$check($now));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id=4923;
+        UPDATE messages SET text='Уточните даты, пожалуйста.' WHERE id=92102");
+    preparedReplyCheck('A substantive clarification ends the review of an incomplete request',!$check($now));
+
     $today=strtotime('2026-12-31 21:00:00 UTC');
     $now=$today+12*3600;
     $at=$now-4*$day;

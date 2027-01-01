@@ -45,13 +45,42 @@ export function parseIdeaDeferral({defer_version:version,defer_until:until,defer
   return Object.freeze({version,until,now});
 }
 
+// 11:00 Moscow is 08:00 UTC. The server alone determines the next opening.
+export function validOfferPlan(outcome,until) {
+  return ['sent','waiting','booking','irrelevant','revisit'].includes(outcome) &&
+    Number.isSafeInteger(until) && until>0 && until<=253402300799 && until%86400===28800;
+}
+
 export function parseOfferReview(input) {
-  if (!input || typeof input!=='object' || Object.keys(input).length!==4) return null;
+  if (!input || typeof input!=='object' || Array.isArray(input)) return null;
+  const planned=Object.hasOwn(input,'outcome');
+  if (Reflect.ownKeys(input).length!==(planned?5:4) ||
+      !['version','until','now','deadline'].every(key=>Object.hasOwn(input,key))) return null;
   const {version,until,now,deadline}=input;
   if (typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version) ||
       !Number.isSafeInteger(now) || now<1 || !Number.isSafeInteger(deadline) || deadline>253402300799 ||
-      deadline<=now || deadline-now>86400 || (until!==0 && until!==deadline)) return null;
+      deadline<=now || deadline-now>86400 || deadline%86400!==28800) return null;
+  if (planned) {
+    const {outcome}=input;
+    if (!validOfferPlan(outcome,until) || until<deadline || until>deadline+6*86400) return null;
+    return Object.freeze({version,until,now,deadline,outcome});
+  }
+  if (until!==0 && until!==deadline) return null;
   return Object.freeze({version,until,now,deadline});
+}
+
+// Optional display-only data. An invalid band never suppresses the dialogue.
+function parseSalesPlan(raw) {
+  if (!raw || typeof raw!=='object' || Array.isArray(raw) || Reflect.ownKeys(raw).length!==5 ||
+      !['reason','next_at','fit','commission','chance'].every(key=>Object.hasOwn(raw,key))) return null;
+  const {reason,next_at,fit,commission,chance}=raw;
+  if (!['first','booking','correct','terms','near','reply','confirm','match','request'].includes(reason) ||
+      !Number.isSafeInteger(next_at) || next_at<1 || next_at>253402300799 || next_at%3600!==0 ||
+      !['unknown','match','partial','mismatch'].includes(fit)) return null;
+  if ((commission!=='unknown' || chance!=='unknown') && (fit!=='match' ||
+      !['under500','500-999','1000-2999','3000-4999','5000-9999','10000+'].includes(commission) ||
+      !['under5','5-9','10-19','20-39','40+'].includes(chance))) return null;
+  return Object.freeze({reason,next_at,fit,commission,chance});
 }
 
 const tripReasons = new Map([
@@ -256,6 +285,10 @@ function inbox(result, ideas = false, feed) {
       if (state && (state.until ? item.idea.backlog : item.ideaLane==='sale' && item.idea.action==='check_offer')) {
         item.review=state;
       }
+    }
+    if (ideas && (item.ideaLane==='sale' || item.ideaLane==='both') && !row.defer_until) {
+      const plan=parseSalesPlan(row.sales_plan);
+      if (plan) item.salesPlan=plan;
     }
     // The second allowance is exclusively for the deferred section of Ideas.
     requireValid((item.deferral?.until ? ++deferred : ++active) <= 100);
@@ -559,9 +592,10 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, feed
       const old = prior.get(row.id);
       if (!old || (!managerId && old.ideaLane!=='watch' && !listed.has(old)) || Object.keys(old).length !== Object.keys(row).length) return row;
       const unchanged = Object.keys(row).every(key => {
-        if (key === 'idea') return JSON.stringify(old.idea) === JSON.stringify(row.idea);
+        if (key === 'idea' || key === 'salesPlan') return JSON.stringify(old[key]) === JSON.stringify(row[key]);
         if (key === 'review') return old.review?.version===row.review.version &&
-          old.review.until===row.review.until && old.review.deadline===row.review.deadline;
+          old.review.until===row.review.until && old.review.deadline===row.review.deadline &&
+          old.review.outcome===row.review.outcome;
         if (key === 'deferral') return old.deferral?.version === row.deferral.version &&
           old.deferral.until === row.deferral.until;
         return old[key] === row[key];

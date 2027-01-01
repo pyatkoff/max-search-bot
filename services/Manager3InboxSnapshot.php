@@ -11,6 +11,7 @@ require_once __DIR__.'/ManagerCallbackPresentationService.php';
 final class Manager3InboxSnapshot
 {
     public const DEFERRAL_SECONDS = 900;
+    public const REVIEW_OUTCOMES = ['sent','waiting','booking','irrelevant','revisit'];
 
     public static function fromSession(string $csrf, bool $ideas=false, int $page=1, ?int $target=null,
         ?int $viewManager=null, ?string $feed=null): ?array
@@ -133,6 +134,8 @@ final class Manager3InboxSnapshot
                         elseif ($row['review']['until']) $entry['review']=['version'=>str_repeat('0',64)]+$row['review'];
                     }
                     if (isset($row['idea_lane'])) $entry['idea_lane']=$row['idea_lane'];
+                    if (isset($row['sales_plan'],$row['idea_lane']) && empty($row['deferral']['defer_until'])
+                        && in_array($row['idea_lane'],['sale','both'],true)) $entry['sales_plan']=$row['sales_plan'];
                     if (isset($row['offer_review_reason'])) $entry['offer_review_reason']=$row['offer_review_reason'];
                     if ($scope==='admin' && $next==='review' && !empty($row['idea']['backlog']) && !empty($row['delivery_check'])) {
                         $entry['delivery_check']=true;
@@ -216,7 +219,10 @@ final class Manager3InboxSnapshot
             WHERE lt.conversation_id=m.conversation_id AND lt.status='open'$owner)";
         $args = !$ideas && $owner !== '' ? [$actor, $actor] : [$actor];
         try {
-            $q = $pdo->prepare("SELECT m.conversation_id,$columns,d.question_hash,d.revision,d.until_utc,
+            // The private preference may predate the optional review_outcome
+            // column. Read it in the same batch, without probing the schema.
+            $preferences=$reviews ? 'd.*' : 'd.question_hash,d.revision,d.until_utc';
+            $q = $pdo->prepare("SELECT m.conversation_id AS selected_id,$columns,$preferences,
                     $deadline AS next_deadline
                 FROM messages m LEFT JOIN manager3_idea_deferrals d
                     ON d.manager_id=? AND d.conversation_id=m.conversation_id
@@ -229,7 +235,7 @@ final class Manager3InboxSnapshot
             throw $error;
         }
         foreach ($messages as $message) {
-            $i = $positions[$message['conversation_id']] ?? null;
+            $i = $positions[$message['selected_id']] ?? null;
             $review=isset($ranked[$i]['review_key']);
             if ($i === null || (int)$ranked[$i][$review ? 'latest_message_id' : ($ideas ? 'turn' : 'message_id')] !== (int)$message['message_id']) {
                 if ($ideas) throw new Manager3IdeaChanged();
@@ -263,6 +269,18 @@ final class Manager3InboxSnapshot
             SUBSTR(m.metadata_json,1,4097) AS metadata_json,$digest";
     }
 
+    /** The next seven daily Moscow openings, including the displayed one. */
+    public static function reviewOpening(int $until,int $deadline): bool
+    {
+        return $until>=$deadline && $until<=$deadline+6*86400 && ($until-$deadline)%86400===0;
+    }
+
+    /** The outcome and date belong to this particular review only. */
+    public static function planQuestion(string $question,string $outcome,int $until): string
+    {
+        return hash('sha256',"offer-plan-v1|$question|$outcome|$until");
+    }
+
     /** @return array{string,array} Private durable fingerprint and a session-bound wire projection. */
     public static function deferral(int $actor, string $role, array $row, ?array $decision, int $now): array
     {
@@ -283,7 +301,13 @@ final class Manager3InboxSnapshot
             $deadline=($opening->getTimestamp()>$now ? $opening : $opening->modify('+1 day'))->getTimestamp();
             $question=hash('sha256',json_encode(['offer-check-v1',$question,$row['review_key'],$row['review_event'],
                 $row['lead_stage_key'],$row['lead_outcome']],JSON_THROW_ON_ERROR));
-            if ($until!==$deadline || $question!==$decision['question_hash']) $until=0;
+            $outcome=$decision['review_outcome']??null;
+            if (in_array($outcome,self::REVIEW_OUTCOMES,true) && self::reviewOpening($until,$deadline)
+                && self::planQuestion($question,$outcome,$until)===($decision['question_hash']??null)) {
+                $version=hash_hmac('sha256',"manager3-plan-v1|$question|$revision|$deadline|$until|$outcome",session_id());
+                return [$question,['review'=>compact('version','until','now','deadline','outcome')]];
+            }
+            if ($until!==$deadline || $question!==($decision['question_hash']??null)) $until=0;
             $version=hash_hmac('sha256',"manager3-check-v1|$question|$revision|$deadline|$until",session_id());
             return [$question,['review'=>compact('version','until','now','deadline')]];
         }

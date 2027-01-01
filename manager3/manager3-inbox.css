@@ -467,3 +467,16 @@
   .m3in-side:has(.m3in-feeds:not([hidden]))>*{flex:none}
   .m3in-side:has(.m3in-feeds:not([hidden])) .m3in-list{overflow:visible}
 }
+
+.m3in-plan{display:grid;gap:4px;padding:12px 14px;border-radius:12px;background:var(--pane);
+  font-size:14px;line-height:1.45;margin:0 0 16px;flex:none;text-wrap:pretty}
+.m3in-plan strong,.m3in-plan-editor summary{color:var(--green);font-weight:600}
+.m3in-plan small,.m3in-plan-editor small{color:var(--gray);font-size:13px}
+.m3in-estimate{font-variant-numeric:tabular-nums}
+.m3in-plan-editor{flex:1 0 100%;min-width:0;margin-top:8px;border-top:1px solid var(--rule)}
+.m3in-plan-editor summary{min-height:44px;padding:12px 4px;cursor:pointer}
+.m3in-plan-editor label{display:block;color:var(--gray);font-size:13px;margin:4px 0 10px}
+.m3in-plan-editor select{display:block;background:var(--paper);color:var(--ink);border:1px solid var(--rule);
+  border-radius:10px;width:100%;min-height:44px;margin-top:4px;padding:6px 10px;font:inherit;font-size:16px}
+.m3in-plan-editor button{display:flex;width:100%;margin-top:10px;border-radius:12px;color:var(--paper);background:var(--green)}
+.m3in-sheet:has(.m3in-plan,.m3in-plan-editor) p{flex:none;max-height:24dvh}

@@ -39,6 +39,59 @@ final class Manager3SalesCoverage
         return '';
     }
 
+    /** A check is internal work, never a message or permission to contact.
+     * Anchor to fixed Moscow slots so rereading the card cannot move its date. */
+    public static function next(int $now,bool $urgent): int
+    {
+        if ($urgent) return (intdiv($now,3600)+1)*3600;
+        $day=intdiv($now+10800,86400)*86400-10800;
+        foreach ([11,15,19,21] as $hour) {
+            $at=$day+$hour*3600;
+            if ($at>$now) return $at;
+        }
+        return $day+35*3600;
+    }
+
+    /** Only safe display bands leave the scorer. Do not reconstruct money from
+     * an illustrative fallback, an outdated tariff or an incompatible quote. */
+    public static function plan(array $card,array $forecast,int $value,int $now): ?array
+    {
+        $lane=$card['idea_lane']??null;
+        if (!in_array($lane,['both','sale'],true) || !empty($card['idea']['backlog'])) return null;
+        $check=$card['idea']['sales_check']??'';
+        $current=empty($forecast['historical_fit']) && empty($forecast['history_only'])
+            && empty($forecast['offer_date_changed']) && empty($forecast['aged']);
+        $fit=$current && in_array($forecast['fit']??null,['match','partial','mismatch'],true)
+            ? $forecast['fit'] : 'unknown';
+        $reason=match (true) {
+            $check==='first_check'=>'first',
+            in_array($check,['decision','checkout'],true) || ($card['idea']['reason']??'')==='booking'=>'booking',
+            $fit==='mismatch',isset($card['offer_review_reason']) && str_starts_with($card['offer_review_reason'],'mismatch'),
+            in_array($check,['date','origin','party'],true)=>'correct',
+            $check==='terms'=>'terms',
+            in_array($card['offer_review_reason']??'', ['quoted','requested'],true),
+            !empty($card['idea']['departure_soon']),in_array($forecast['deadline_days']??null,[0,1,2,3],true)=>'near',
+            $lane==='both'=>'reply',
+            $fit==='partial'=>'confirm',
+            $fit==='match'=>'match',
+            default=>'request',
+        };
+        $next_at=self::next($now,$lane==='both'||in_array($reason,['booking','first','near'],true));
+        $commission=$chance='unknown';
+        if ($current && !empty($forecast['priced']) && empty($forecast['offer_window_conflict'])
+            && $fit==='match' && $value>0 && ($forecast['base_rub']??0)>=$value) {
+            $commission=match(true) {
+                $value<500=>'under500',$value<1000=>'500-999',$value<3000=>'1000-2999',
+                $value<5000=>'3000-4999',$value<10000=>'5000-9999',default=>'10000+',
+            };
+            $pct=100*$value/$forecast['base_rub'];
+            $chance=match(true) {
+                $pct<5=>'under5',$pct<10=>'5-9',$pct<20=>'10-19',$pct<40=>'20-39',default=>'40+',
+            };
+        }
+        return compact('reason','next_at','fit','commission','chance');
+    }
+
     /** Compare every batch to the actual first 50 visible sales. Independent
      * sort, no paging replay or extra database work. Amounts and IDs stay local. */
     public static function summary(array $keys,array $signals,array $prefix): array

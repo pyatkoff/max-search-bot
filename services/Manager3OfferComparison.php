@@ -198,7 +198,7 @@ final class Manager3OfferComparison
             }
             // A missing party can be confirmed after delivery. A new
             // itinerary or contradictory party requires another quote.
-            $extra=self::criteria($text,$t['at'],$legacy);
+            $extra=($legacy ? [] : self::tourLimit($text)) ?: self::criteria($text,$t['at'],$legacy);
             foreach (['adults','children'] as $name) {
                 if (isset($extra[$name]) && !isset($wanted[$name])) $wanted[$name]=$extra[$name];
             }
@@ -542,11 +542,29 @@ final class Manager3OfferComparison
         return preg_match('~\A(?:спасибо(?: большое)?|большое спасибо|благодарю)[.!]*\z~iu',trim($text))===1;
     }
 
+    /** A separate explicit ceiling for the entire trip or named group.
+     * Never multiply a per-person price or guess a currency or group composition. */
+    private static function tourLimit(string $text): array
+    {
+        if (!preg_match('~\b(?:двоих|троих|четверых|тур|поездку)\b~iu',$text)) return [];
+        $text=preg_replace('~\h+~u',' ',trim($text));
+        $scope='(?:(?:на|за) (?:двоих|троих|четверых|весь тур|всю поездку)|за тур)';
+        $limit='(?:до|не более|не больше|максимум) [1-9][\pL\d .,₽]{1,34}';
+        if (!preg_match('~\A(?:(?:общий )?бюджет:? )?(?:('.$scope.'):? ('.$limit.')|('.$limit.') ('.$scope.'))[.!]?\z~iu',$text,$m)) return [];
+        $money=BudgetParser::parse('общий бюджет '.($m[2]?:$m[3]));
+        $fields=$money['changes']??[];
+        $amount=$fields['budget.max']??null;
+        if (empty($money['only_budget']) || ($fields['budget.basis']??'')!=='total' || ($fields['budget.currency']??'')!=='RUB'
+            || !is_int($amount) || $amount<10000 || $amount>10000000) return [];
+        $size=['двоих'=>2,'троих'=>3,'четверых'=>4][mb_strtolower(explode(' ',$m[1]?:$m[4])[1],'UTF-8')]??null;
+        return ['budget'=>$amount]+($size ? ['party_size'=>$size] : []);
+    }
+
     /** null means evidence was blocked, [] means verified but insufficient. */
     private static function request(array $turns,int $offer,array $invalid,int $now,bool &$fresh,bool $legacy,string &$reason,bool $calendarOnly): ?array
     {
         $request=[];
-        $first=$last=null;
+        $first=$last=$terms=null;
         $restricted=false;
         for ($i=0;$i<$offer;++$i) {
             $row=$turns[$i];
@@ -564,6 +582,7 @@ final class Manager3OfferComparison
                 $request=$form ?? [];
                 $first=$at;
                 $last=$turns[$i]['at'];
+                $terms=$i;
                 continue;
             }
             if ($row['role']!=='customer') continue;
@@ -579,6 +598,23 @@ final class Manager3OfferComparison
                 $restricted=!empty($row['questionnaire_only']);
                 continue;
             }
+            if (!$legacy && ($limit=self::tourLimit($text))) {
+                // A price alone cannot supply an itinerary, cross a manager
+                // reply, or extend the lifetime of an older request.
+                $handoff=$i+2===$offer && !isset($invalid[$i+1]) && in_array($turns[$i+1]['role'],['ai','system'],true)
+                    && ManagerRequestService::isConfirmation($turns[$i+1]['text'],true);
+                if (!isset($request['from'],$request['min_nights']) || $terms!==$i-1
+                    || (!$handoff && $i+1!==$offer) || $at-$last>86400 || $at-$first>2*86400) {
+                    $request=[];
+                    continue;
+                }
+                if (isset($limit['party_size'])) {
+                    if (!isset($request['adults'],$request['children'])) $request['unresolved']=true;
+                    elseif ($request['adults']+$request['children']!==$limit['party_size']) return null;
+                }
+                $request=$limit+$request;
+                continue;
+            }
             $fields=self::criteria($text,$at,$legacy);
             if (!$fields) continue;
             if (!$request || $at-$last>86400 || $at-$first>2*86400
@@ -587,6 +623,7 @@ final class Manager3OfferComparison
                 $first=$at;
             }
             $request=$fields+$request;
+            $terms=$i;
             $last=$at;
             $restricted=false;
         }

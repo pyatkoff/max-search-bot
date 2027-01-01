@@ -359,3 +359,27 @@ $inventory=[...$history,...$live];
 $seen=[...$page1,...$select($inventory,2)[0],...$select($inventory,3)[0]];
 fairCheck(array_slice($seen,0,12)===range(1,12) && count(array_unique($seen))===217 && $stats['backlog_total']===205
     && $stats['ideas_total']===217,'active and collapsed rows cross page boundaries without reordering or loss');
+
+(static function():void {
+    $time=strtotime('2027-02-01 10:37 Europe/Moscow');
+    $opening=strtotime('2027-02-01 11:00 Europe/Moscow');
+    $f=['priced'=>true,'fit'=>'match','probability'=>0.27,'value_rub'=>3200,'base_rub'=>11852,'source'=>'baseline'];
+    $sale=['idea_lane'=>'sale','idea'=>['sales_check'=>'first_check']];
+    $plan=static fn(array $card,array $fields,int $now=0)=>Manager3SalesCoverage::plan($card,$fields,3200,$now?:$time);
+    $first=$plan($sale,$f);
+    fairCheck($first['reason']==='first' && $first['next_at']===$opening && $first['fit']==='match'
+        && $first['chance']==='20-39' && $first['commission']==='3000-4999'
+        && count($first)===5,'a sales plan has a stable next check and indicative bands, never the source forecast');
+    $mismatch=$plan(['idea_lane'=>'both','idea'=>[]],['fit'=>'mismatch']+$f);
+    fairCheck($mismatch['reason']==='correct' && $mismatch['commission']==='unknown' && $mismatch['chance']==='unknown'
+        && $plan(['idea_lane'=>'sale','idea'=>[]],['historical_fit'=>true]+$f)['fit']==='unknown'
+        && $plan(['idea_lane'=>'sale','idea'=>[]],['priced'=>false]+$f)['commission']==='unknown',
+        'an unsuitable or stale quote cannot become an apparent financial forecast');
+    $hour=$plan(['idea_lane'=>'sale','idea'=>['sales_check'=>'checkout']],$f,$opening+37);
+    fairCheck($hour['reason']==='booking' && $hour['next_at']===$opening+3600
+        && $plan(['idea_lane'=>'sale','idea'=>[]],$f,$opening+37)['next_at']===$opening+4*3600
+        && $plan(['idea_lane'=>'sale','idea'=>[]],$f,$opening+10*3600)['next_at']===$opening+86400,
+        'after an opening, use Moscow business checkpoints without drifting on refresh');
+    foreach (['urgent','service',null] as $lane)
+        fairCheck($plan(['idea_lane'=>$lane],$f)===null,'no sale narrative outside a commercial lane '.($lane??'backlog'));
+})();

@@ -249,6 +249,27 @@ valueCheck($forecast([$rows[13]],$booking,$at+86399)===[13=>$expected($priors['g
 $pause = $forTurn('Подумаем');
 valueCheck($forecast([$rows[13]],$pause)===[13=>$expected(0.025)+['contextual'=>true]],
     'an explicit pause supersedes the booking stage');
+$paused=[13=>$inputs[13]+$pause[13]];
+valueCheck($forecast([$rows[13]],$paused)===[13=>$expected(0.025,'sol')]
+    && $read([$rows[13]],$paused)===[13=>8300],
+    'a current pause caps the live estimate without overwriting the original assessment');
+$objection=$forTurn('Да, очень дорогие варианты');
+$objectionValue=$forecast([$rows[13]],[13=>$inputs[13]+$objection[13]]);
+$lower=$forTurn('Дорого, можно что-то дешевле?');
+$active=[13=>$inputs[13]+$lower[13]];
+valueCheck($forecast([$rows[13]],$active)===[13=>$expected(0.83,'sol')]
+    && $objectionValue===[13=>$expected(0.025,'sol')],
+    'a fresh request for cheaper options remains distinct from an objection alone');
+$older=$forecast([$rows[13]],$active,$at+4*86400)[13];
+valueCheck($older['value_rub']<8300 && $older['value_rub']>0
+    && $forecast([$rows[13]],$active,$at+6*86400)[13]['value_rub']<$older['value_rub']
+    && $forecast([$rows[13]],$active,$at+86400)[13]===$expected(0.83,'sol'),
+    'an unanswered assessment ages after a day without a stage change');
+$frozen=[10=>$inputs[10]+['evidence'=>['id'=>100,'at'=>$at,'interest'=>'request']]];
+$laterSaved=$forecast($one,$frozen,$at+6*86400)[10];
+valueCheck($laterSaved['value_rub']>0 && $laterSaved['value_rub']<$current[10]['value_rub']
+    && $laterSaved['horizon_unix']===$current[10]['horizon_unix'] && $read($one,$frozen,$at+6*86400)===[10=>1750],
+    'time changes the active projection of a verified frozen forecast, never the source or its horizon');
 $pdo->exec("UPDATE conversations SET lead_stage_key='new' WHERE id=13");
 $turn = $forTurn($question);
 $answeredRow = [array_replace($rows[13],['latest_message_id'=>131])];
@@ -630,6 +651,16 @@ $send=$pdo->prepare("INSERT INTO messages VALUES(101,10,'outbound','manager','О
 $send->execute([json_encode(ConversationRecordClock::stamp([], $answerAt))]);
 $recentInputs=[10=>['evidence'=>['id'=>100,'at'=>$at,'interest'=>'request','trip'=>['min_nights'=>7,'max_nights'=>7]]]];
 $answered=static fn(int $t)=>$forecast($after,$recentInputs,$t)[10];
+$compareSilence=static function(int $nights,int $days) use($pdo,$after,$recentInputs,$answerAt):float {
+    $depart=(new DateTimeImmutable('@'.$answerAt))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->modify('+26 days');
+    $package=['id'=>101,'at'=>$answerAt,'rub'=>200000,'options'=>[
+        ['amount'=>200000,'departure'=>$depart->getTimestamp(),'nights'=>$nights]]];
+    $projection=Manager3IdeaValue::forecasts($pdo,$after,$recentInputs,$answerAt+$days*86400,$done,[10=>$package])[10];
+    $p=$projection['probability'];
+    return $p/(1-$p);
+};
+valueCheck($compareSilence(7,4)/$compareSilence(7,0)>$compareSilence(5,4)/$compareSilence(5,0)+0.05,
+    'silence after an exact selection retains more of its initial odds than after a conflicting delivery');
 $recent=$answered($at+9*86400);
 valueCheck($recent['source']==='baseline' && !empty($recent['contextual']) && $recent['base_rub']===10000
     && $recent['value_rub']>0 && $recent['value_rub']<250 && $read($after,[],$at+9*86400)===[],

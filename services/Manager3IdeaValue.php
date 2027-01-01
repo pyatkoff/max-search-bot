@@ -204,6 +204,22 @@ final class Manager3IdeaValue
                 }
                 if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
                 if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null,$pair);
+                // Only the current unanswered turn. An answered or historical
+                // exchange already has its own clock. Raw reads stay frozen.
+                if ($cover) foreach ($current as $id=>$item) {
+                    if (!$item['fresh'] || $item['excluded'] || (int)$item['input_id']!==(int)$item['latest_message_id']
+                        || !in_array($out[$id]['source']??null,['saved','sol'],true)) continue;
+                    $v=$out[$id];
+                    $p=$v['probability'];
+                    if (in_array($item['context']['interest']??null,['decline','pause','price'],true)) {
+                        $p=min($p,self::baseline('new',false,$item['context'])['probability']);
+                    }
+                    // A long wait never raises expected commission. Preserve
+                    // the first day and discount only the remaining probability.
+                    $age=max(0,$now-(int)$item['input_at']-86400);
+                    if ($age) $p=round($p*pow(0.5,$age/(5*86400)),6);
+                    if ($p!==$v['probability']) $out[$id]=self::estimate($p,$v['source'],$v['base_rub'])+$v;
+                }
                 // Aggregate cause of a remaining general estimate, for the
                 // private inventory audit only. Never change its eligibility.
                 if ($gaps!==null) {
@@ -402,7 +418,15 @@ final class Manager3IdeaValue
         // A slow response and subsequent silence are distinct observations.
         // Repeated questionnaire fields help modestly, never without limit.
         $factor*=1/(1+min(4.0,$delay/21600)*0.20);
-        $factor*=pow(0.5,$silence/(5*86400));
+        // Fit already sets the initial odds. Its effect on the lifetime of a
+        // verified reply is separate. These half-lives are ranking assumptions.
+        $halfLife=match (true) {
+            in_array($kind,['decline','pause','price','ping','courtesy'],true)=>2,
+            !empty($estimate['offer_window_conflict']) || in_array($estimate['fit']??null,['partial','mismatch'],true)=>3,
+            !empty($estimate['priced']) && ($estimate['fit']??null)==='match'=>7,
+            default=>5,
+        };
+        $factor*=pow(0.5,$silence/($halfLife*86400));
         if (in_array($kind,[null,'request','offer','booking'],true)) {
             $factor*=1+0.035*min(5,max(0,$turns-1));
             if (isset($trip['adults'],$trip['min_nights'])) $factor*=1.08;

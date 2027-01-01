@@ -188,6 +188,10 @@ final class Manager3SalesChecks
             $bound=array_keys(array_intersect_key($links,$retained));
             $boundary=$bound ? " OR (e.event_type IN ('waiting_manager','manager_reassigned','manager_released')
                 AND e.conversation_id IN (".implode(',',array_fill(0,count($bound),'?'))."))" : '';
+            $greeted=array_keys(array_filter($retained,static fn(array $v,int $id)=>
+                $v['kind']==='first_check' && !$allowed[$id]['first_reply'],ARRAY_FILTER_USE_BOTH));
+            if ($greeted) $boundary.=" OR (e.event_type IN ('manager_reassigned','manager_released')
+                AND e.conversation_id IN (".implode(',',array_fill(0,count($greeted),'?'))."))";
             $clock=ConversationRecordClock::sql('s.payload_json',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
             $q=$pdo->prepare("SELECT c.id conversation_id,s.id boundary_id,s.created_at,$clock AS boundary_unix,
                     (SELECT m.id FROM messages m WHERE m.conversation_id=c.id
@@ -196,7 +200,7 @@ final class Manager3SalesChecks
                     WHERE e.conversation_id=c.id AND (e.event_type IN
                     ('bot_started','ai_resumed','conversation_closed','conversation_reopened')$boundary) ORDER BY e.id DESC LIMIT 1)
                 WHERE c.id IN ($marks)");
-            $q->execute([...$bound,...array_keys($retained)]);
+            $q->execute([...$bound,...$greeted,...array_keys($retained)]);
             $zone=new DateTimeZone('Europe/Moscow');
             while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
                 $id=(int)$r['conversation_id'];
@@ -405,6 +409,8 @@ final class Manager3SalesChecks
         } elseif (!$reply || !isset($boundary)) return null;
         if (($list[0]['mid']??null)!==$evidence['id']) return null;
         $answers=0;$date=false;$departure=null;$complete=false;$fields=[];
+        $greeting=$reply && isset($boundary) && !self::holdingReply($reply[2]);
+        $request=null;$previous=$at;$single=false;
         $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
         foreach ($list as $i=>$m) {
             if ($m['sender_type']!=='customer' || $m['direction']!=='inbound') continue;
@@ -421,17 +427,41 @@ final class Manager3SalesChecks
                 && $q[0]<=$v[0] && $v[0]-$q[0]<=3600 && ($q[1]['type']??'message')==='message'
                 && empty($q[1]['attachments']) && ($q[1]['project_key']??'anytour')==='anytour'
                 ? Manager3TripAnswers::prompt((string)$prompt['body']) : null;
-            if ($field && ModeledConversionQuestionnaireContext::accepts($field,$v[2],$v[0])) $fields[$field]=true;
+            if ($request!==null) {
+                // Older turns can disqualify a check but cannot supply its date.
+                if ($field==='date' || preg_match('~\b(?:с|со|вылет|на) \d~iu',$v[2])) return null;
+                continue;
+            }
             // Month-only answers support an internal review, never a countdown.
-            if ($manual && (!$field || $field==='date') && preg_match('~\A(\pL+) (20\d\d)[.]?\z~iu',$v[2],$month)) {
+            $monthOnly=(($manual && !$field) || (($manual || $greeting) && $field==='date'))
+                && preg_match('~\A(\pL+) (20\d\d)[.]?\z~iu',$v[2],$month);
+            if ($monthOnly) {
                 $names=explode(' ','январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь');
                 $index=array_search(mb_strtolower($month[1],'UTF-8'),$names,true);
                 $local=(new DateTimeImmutable('@'.$today))->setTimezone(new DateTimeZone('Europe/Moscow'));
-                if ($index===false || $date || (int)$month[2]*100+$index+1<(int)$local->format('Ym')) return null;
+                $period=(int)$month[2]*100+$index+1;
+                if ($index===false || $date || $period<(int)$local->format('Ym')
+                    || (!$manual && $period>(int)$local->modify('+1 year')->format('Ym'))) return null;
                 $date=true;
-                continue;
+                if ($manual) continue;
             }
+            $accepted=$monthOnly || ($field && ModeledConversionQuestionnaireContext::accepts($field,$v[2],$v[0]));
+            // From the last customer turn walk only adjacent verified pairs
+            // back to a direct request. An isolated number is not a request.
+            if ($greeting) {
+                $direct=$i===2*($answers-1) && $v[0]<=$previous && $v[0]>$now-14*self::DAY
+                    && (string)$m['sender_id']===(string)$last['peer'] && trim((string)$m['external_message_id'])
+                    && !preg_match('~\b(?:не|если|возможно|уже|пока|позже|отлож\pL*|обсуди\pL*|(?:по)?дума\pL*)\b~iu',$v[2])
+                    && !in_array(Manager3IdeaInterest::classify($v[2],$v[1]),['decline','pause','courtesy'],true);
+                if (!$i) $single=$direct;
+                if ($direct && self::searchRequest($v[2])) $request=$v[0];
+                $greeting=$direct && $accepted && !isset($fields[$field]);
+                if ($greeting) $previous=$q[0];
+            }
+            if ($accepted) $fields[$field]=true;
+            if ($monthOnly) continue;
             if ($field!=='date' && !preg_match('~\b(?:с|со|вылет) +\d~iu',$v[2])
+                && !($request!==null && preg_match('~\bна \d~iu',$v[2]))
                 && !($manual && self::future($v[2],$v[0],$now)!==null)) continue;
             $trip=Manager3TripFit::request($v[2],$v[0]);
             if (!isset($trip['from'],$trip['until']) || !empty($trip['unresolved'])
@@ -444,9 +474,24 @@ final class Manager3SalesChecks
         }
         // The old manually reviewed form can be incomplete. Never use a
         // count of arbitrary messages alone to promote a new waiting form.
-        $full=isset($fields['date'],$fields['adults'],$fields['children'],$fields['nights']);
-        if (!$date || (!$complete && !$full && (!$manual || $answers<4)) || (!$manual && $departure===null)) return null;
-        return ['kind'=>'first_check','at'=>$at,'priority'=>1]+($departure===null?[]:['departure_days'=>$departure]);
+        $full=$complete || isset($fields['date'],$fields['adults'],$fields['children'],$fields['nights']);
+        $form=$full && ($departure!==null || $greeting || ($single && $complete));
+        if ($request===null && !($date && ($form || ($manual && ($full || $answers>=4))))) return null;
+        return ['kind'=>'first_check','at'=>$request??$at,'priority'=>1]+($departure===null?[]:['departure_days'=>$departure]);
+    }
+
+    /** A literal search request can stand on its own. Leave all dates to
+     * the trip reader and never reinterpret a fragment or other response. */
+    private static function searchRequest(string $text): bool
+    {
+        $day='\d{1,2}(?:[./]\d\d(?:[./](?:20)?\d\d)?| \pL+(?: 20\d\d)?)?';
+        return preg_match('~\A(?:(?:здравствуйте|добрый день|пожалуйста)[ ,.!]+){0,2}'
+            .'(?:подберите|рассчитайте|найдите|можете подобрать|можно подобрать|ищу|ищем)'
+            .'(?:,? пожалуйста,?)? (?:(?:нам|мне) )?(?:тур|туры|пут[её]вку|варианты)'
+            .'(?: (?:в|на) ((?!двоих|троих|четверых)[\pL-]{2,30}))?'
+            .'(?: на (?:двоих|троих|четверых))?'
+            .'(?:[,;.]? (?:с|со|вылет|на) '.$day.'(?:(?: по | до | *[-–—] *)'.$day.')?)?'
+            .'[.?! ]*\z~iu',$text,$m)===1 && (!isset($m[1]) || Manager3TripFit::destination($m[1])!==null);
     }
 
     /** The tourist checked the price validity and where to book. Review only

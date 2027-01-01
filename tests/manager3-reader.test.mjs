@@ -562,6 +562,60 @@ test('personal offer checks survive a poll, then yield to the next version and t
   }
 });
 
+test('only held reviews can carry a private result for one of seven Moscow openings',async()=>{
+  const review={version:'b'.repeat(64),now:1000,deadline:28800,until:28800+6*86400,outcome:'revisit'};
+  const held={...row(3),priority_reason:'recent',next_action:'review',review,
+    idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  const page={...list(),conversations:[held]}, f=fixture({ideas:()=>page});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  const saved=f.rows[0];
+  assert.deepEqual(saved.review,review);
+  assert.ok(Object.isFrozen(saved.review));
+  page.conversations=[{...held,review:{...review,now:2000}}];
+  assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0],saved)),true);
+  for (const outcome of ['sent','waiting','booking','irrelevant','revisit']) {
+    page.conversations=[{...held,review:{...review,outcome,until:28800}}];
+    assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].review.outcome,outcome)),true);
+  }
+  for (const patch of [{outcome:'closed'},{outcome:['sent']},{outcome:null},{until:0},{until:'28800'},{until:28801},
+    {until:28800+7*86400},{deadline:28801,until:28801},{deadline:28800+86400},{now:28800},{private:true}]) {
+    page.conversations=[{...held,review:{...review,...patch}}];
+    assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].review,undefined)),true);
+  }
+  page.conversations=[{...held,idea_lane:'sale',
+    idea:{action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-25T10:00:00Z'}}];
+  assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].review,undefined)),true);
+});
+
+test('only active sales expose complete display bands and stable, bounded follow-up plans',async()=>{
+  const plan={reason:'near',next_at:28800,fit:'match',commission:'3000-4999',chance:'10-19'};
+  const active={...row(1),next_action:'reply',priority_reason:'recent',idea_lane:'both',latest_message_id:1,
+    idea:{action:'reply',reason:'waiting',ghost:false},sales_plan:plan,
+    defer_version:'b'.repeat(64),defer_now:1000,defer_until:0};
+  const page={...list(),conversations:[active,{...active,id:2,idea_lane:'sale'},{...active,id:3,idea_lane:'urgent'},
+    {...active,id:4,idea_lane:'service'},{...active,id:5,defer_until:1900}]};
+  const f=fixture({ideas:()=>page});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.deepEqual(f.rows.map(r=>r.salesPlan),[plan,plan,undefined,undefined,undefined]);
+  const saved=f.rows[0];
+  assert.ok(Object.isFrozen(saved.salesPlan));
+  page.conversations=[{...active,sales_plan:{chance:plan.chance,...plan},defer_now:1010}];
+  assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0],saved)),true);
+  const unknown={commission:'unknown',chance:'unknown'};
+  for (const patch of [{next_at:32400},{commission:'under500'},{commission:'10000+'},{chance:'40+'},
+    unknown,{...unknown,fit:'partial',reason:'confirm'},{...unknown,fit:'mismatch',reason:'correct'},
+    {...unknown,fit:'unknown',reason:'first'}]) {
+    page.conversations=[{...active,sales_plan:{...plan,...patch}}];
+    assert.equal(await f.reader.refreshIdeas(v=>assert.deepEqual(v.rows[0].salesPlan,{...plan,...patch})),true);
+  }
+  for (const patch of [{next_at:0},{next_at:28801},{next_at:'28800'},{next_at:253402300800},{fit:'partial'},
+    {fit:'unknown'},{fit:'mismatch'},{chance:'unknown'},{commission:'unknown'},{chance:10},{commission:'3000'},
+    {reason:'raw'},{reason:['booking']},{fit:'other',...unknown},{private:'PRIVATE'}]) {
+    page.conversations=[{...active,sales_plan:{...plan,...patch}}];
+    assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].salesPlan,undefined)),true);
+  }
+});
+
 test('active and deferred ideas have independent caps and a refresh keeps the absolute deadline',async()=>{
   const entry=(id,held)=>({...row(id),priority_reason:'recent',next_action:'reply',latest_message_id:id,
     defer_version:'a'.repeat(64),defer_now:1000,defer_until:held?1900:0,

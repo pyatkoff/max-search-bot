@@ -1558,10 +1558,10 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         }
         return array_column($live,null,'id');
     };
-    $refresh=static function()use($pdo,$now):int {
+    $refresh=static function(?int $at=null)use($pdo,$now):int {
         $before=preparedReplySourceState($pdo);
         $pdo->guard=false;
-        try { $count=Manager3IdeaIndex::refresh($pdo,$now); }
+        try { $count=Manager3IdeaIndex::refresh($pdo,$at??$now); }
         finally { $pdo->guard=true; }
         preparedReplyCheck('Refreshing the index preserves the source state',preparedReplySourceState($pdo)===$before);
         return $count;
@@ -1585,13 +1585,20 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('The lowest dialogue ID is a current booking',array_keys($before)===[101]
         && $before[101]['idea']['reason']==='booking');
     $ddl=file_get_contents(dirname(__DIR__,2).'/migrations/130_manager3_idea_index.sql');
+    $schedule=file_get_contents(dirname(__DIR__,2).'/migrations/132_manager3_idea_calendar.sql');
     $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
     if (!$mysql) {
         $ddl=preg_replace(['/ CHARACTER SET ascii COLLATE ascii_bin/','/ ENGINE=InnoDB[^;]+;/'],['',';'],$ddl);
+        preg_match_all("~ALTER TABLE manager3_idea_index ADD COLUMN [^']+~",$schedule,$alters);
+        $schedule=str_replace(' CHARACTER SET ascii COLLATE ascii_bin','',implode(';',$alters[0]));
     }
     try {
         if ($mysql) $pdo->mutate(file_get_contents(dirname(__DIR__,2).'/migrations/066_modeled_conversion_profiles.sql'));
         $pdo->mutate($ddl);
+        $pdo->mutate($schedule);
+        if ($mysql) $pdo->mutate($schedule);
+        $calendar=static fn()=>$pdo->query('SELECT conversation_id,review_reason,review_unix,next_check_unix
+            FROM manager3_idea_index')->fetchAll(PDO::FETCH_UNIQUE|PDO::FETCH_ASSOC);
         $count=static fn()=>(int)$pdo->query('SELECT COUNT(*) FROM manager3_idea_index')->fetchColumn();
         preparedReplyCheck('First refresh is bounded and keeps the hot low ID visible',
             $refresh()===200 && $count()===200 && in_array(101,$liveIds(),true));
@@ -1615,6 +1622,13 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('Only qualified sales get a commercial band, including when a reply is urgent',
             (int)$bands[101]===1 && (int)$bands[509]===19 && (int)$bands[102]===255
             && $before[101]['sort'][0]===-$values[101] && $before[101]['sort'][1]===(int)$bands[101]);
+        $slots=$calendar();
+        preparedReplyCheck('Every indexed row has a reason and a schedule, including urgent replies and quiet non-sales',
+            count(array_filter(array_column($slots,'review_reason')))===409
+            && $slots[101]['review_reason']==='booking' && $slots[101]['review_unix']===Manager3SalesCoverage::next($now,true)
+            && $slots[509]['review_reason']==='reply' && $slots[509]['review_unix']===$slots[101]['review_unix']
+            && $slots[102]['review_reason']==='quiet' && $slots[102]['review_unix']===Manager3SalesCoverage::next($now,false)
+            && !array_filter($slots,static fn($r)=>$r['next_check_unix']>$r['review_unix']));
         $ids=$liveIds();
         if (!$mysql) {
             // Count actual historical send inspections rather than asserting
@@ -1750,6 +1764,45 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         if (!$mysql) preparedReplyCheck('An insufficient last send consults the canonical queue history',$readCount()>0);
         if (!$mysql) preparedReplyCheck('A changed frontier reopens both lists using the full queue history',
             $frontierReads($obligations,[105])===[1,true] && $frontierReads($inbox,$inboxArgs)===[1,true]);
+        // The reply turns three days old between two ticks. The earlier
+        // review must survive the technical refresh and still fire at 14:00.
+        $day=intdiv($now+10800,86400)*86400-10800+86400;
+        $start=$day+13*3600+60;
+        $hour=$day+14*3600;
+        $pdo->mutate("UPDATE conversations SET status='closed' WHERE id NOT IN (101,118,119,120,509);
+            UPDATE messages SET metadata_json=".$stamp($start-3*86400+60)." WHERE id=2000;
+            INSERT INTO messages VALUES(2118,118,'inbound','customer','Спасибо, не поедем','".$utc($start-60)."',
+                'telegram',".$stamp($start-60).",'guest118','decline')");
+        $refresh($start);
+        $initial=$calendar();
+        preparedReplyCheck('Refusal waits for a new event while the live reply keeps the next whole hour',
+            $initial[118]['review_reason']==='declined' && $initial[118]['review_unix']===null
+            && $initial[509]['review_unix']===$hour && $initial[509]['next_check_unix']===$start+300);
+        $pdo->mutate("INSERT INTO messages VALUES(2120,120,'inbound','customer','Какие есть варианты?',
+            '".$utc($start+30)."','telegram',".$stamp($start+30).",'guest120','ask')");
+        $refresh($start+300);
+        $later=$calendar();
+        preparedReplyCheck('A five-minute refresh cannot postpone an earlier check when a reply ages out of urgency',
+            $later[509]['review_reason']==='unanswered' && $later[509]['review_unix']===$hour);
+        preparedReplyCheck('A new question advances a dormant check to an earlier hour',
+            $initial[120]['review_unix']===$day+15*3600 && $later[120]['review_unix']===$hour);
+        $answered=$stamp($start+360,[ManagerReplyQueueService::SEND_BOUNDARY=>
+            ['version'=>1,'customer_message_id'=>2120,'request_event_id'=>0]]);
+        $pdo->mutate("INSERT INTO messages VALUES(2121,120,'outbound','manager','Уточните даты поездки',
+            '".$utc($start+360)."','telegram',$answered,'1','answer')");
+        $refresh($start+360);
+        preparedReplyCheck('A changed turn cannot inherit an old urgent appointment',
+            $calendar()[120]['review_unix']===$day+15*3600);
+        $refresh($hour-1);
+        preparedReplyCheck('The index wakes at the exact review boundary without a new message',
+            $calendar()[509]['next_check_unix']===$hour && $refresh($hour)>0
+            && $calendar()[509]['review_unix']===$day+15*3600);
+        $night=$day+86400;
+        $refresh($night-60);
+        $late=$calendar();
+        preparedReplyCheck('Quiet rows still cross Moscow midnight before the next 11:00 check',
+            $late[119]['next_check_unix']===$night && $late[119]['review_unix']===$night+11*3600
+            && $refresh($night)>0 && $calendar()[119]['next_check_unix']===$night+21600);
     } finally {
         $pdo->mutate('DROP TABLE IF EXISTS manager3_idea_index');
         if ($mysql) $pdo->mutate('DROP TABLE IF EXISTS modeled_conversion_profile_versions,
