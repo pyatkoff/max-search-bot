@@ -31,8 +31,10 @@ final class Probe {
     public static string $fault;
     public static array $durable,$evidence;
     public static int $edits,$registered,$pace;
+    public static string $phase;
     public static function reset(string $fault):void {
         self::$fault=$fault;
+        self::$phase='idle';
         self::$edits=self::$registered=self::$pace=0;
         self::$durable=self::$evidence=[];
     }
@@ -52,7 +54,11 @@ final class Probe {
             $permit=['telegram_ads'=>Probe::$fault!=='permit_lost'];
             return time()+600;
         };
-        $pace=static function(bool $sent,?int $at=null):void {if($sent)++Probe::$pace;};
+        $pace=static function(bool $sent,?int $at=null):void {if($sent){++Probe::$pace;return;}
+            faultAssert(Probe::$phase==='channel','cooldown must overlap channel checks');
+            if(Probe::$fault==='pace_failed')throw new RuntimeException('pacing_failed');
+            Probe::$phase='spaced';
+        };
         $out['minima_sha256']=hash('sha256','minimum');
         $out['vitrine_generation']=hash('sha256','generation');
         TelegramDelivery::run($state,$lock,$out,$permit,INSTALLED_TEST,
@@ -134,8 +140,9 @@ final class TelegramDeliveryStore {
         return [FICTIONAL_TV=>[['publication_id'=>FICTIONAL_PUB,'version_id'=>1+Probe::$registered,'snapshot_json'=>'{}']]];
     }
     public static function observed(...$args):int {throw new RuntimeException('no matching native event');}
-    public static function checkChannel(...$args):void {}
+    public static function checkChannel(...$args):void {Probe::$phase='channel';}
     public static function page(array $s):string {
+        if(!Probe::$edits)faultAssert(Probe::$phase==='spaced','page read before cooldown');
         if(Probe::$fault==='public_page'||Probe::$fault==='readback'&&Probe::$registered>0)
             throw new RuntimeException('public_telegram_unavailable');
         return 'html';
@@ -230,6 +237,7 @@ $cases=[
     'http429'=>[1,0],'code429'=>[1,0],'register'=>[1,0],
     'journal_queue'=>[0,0,'hook_journal_write_failed'],'journal_intent'=>[0,0,'hook_journal_write_failed'],
     'journal_evidence'=>[1,0,'hook_journal_write_failed'],'journal_registered'=>[1,1,'hook_journal_write_failed'],
+    'pace_failed'=>[0,0,'pacing_failed'],
     'permit_throws'=>[0,0,'hook_native_authority'],'permit_lost'=>[0,0,'tg279_telegram_approval'],
     'runtime_drift'=>[0,0,'tg279_telegram_approval'],
     'template_drift'=>[0,0,'tg279_telegram_template'],'route_drift'=>[0,0,'tg279_telegram_route'],

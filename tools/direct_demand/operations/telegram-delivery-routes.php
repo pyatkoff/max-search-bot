@@ -357,6 +357,37 @@ final class TelegramDeliveryRoutes
         return hash('sha256',$old)===$prior['terms_sha256'];
     }
 
+    /** A newer XML observation can have the same visible terms as BOTH confirmed
+     * destinations. This comparison never supplies an edit proof or renews a mark. */
+    private static function heldCopyUnchanged(array $s,array $state,array $ads,array $offer,array $next,int $now):bool
+    {
+        $tv=$s['tv'];$saved=$state['telegram_ads']??[];$receipt=$state['ready_cycle']['receipt']??[];
+        $copy=$saved['confirmed'][$tv]??null;$original=$state['telegram_confirmed'][$tv]??null;
+        $h=$state['holds'][$tv]??[];
+        if(!self::partialTarget($tv)||!defined('PRICE_TG_ADS_ENABLED')||PRICE_TG_ADS_ENABLED!==true
+            ||($h['reason']??null)!=='partial_write_or_readback_unavailable'
+            ||($state['completed'][$tv]['operation']??null)===($h['operation']??null)
+            ||isset($state['pending'])||isset($state['feed_batch'])||isset($state['xml_pending'])
+            ||array_key_exists($tv,$state['telegram_withdrawal']??[])
+            ||($receipt['kind']??null)!=='ready-generation-v2'||($receipt['admit_until']??0)<=$now
+            ||!function_exists('price_ready_pass_matches')||!price_ready_pass_matches($state,$receipt)
+            ||($saved['scope']??null)!==self::digest()||!is_array($copy)||!is_array($original)
+            ||($ads['confirmed'][$tv]??null)!==$copy)return false;
+        foreach(['held','pending','declined','unknown'] as $key)
+            if(array_key_exists($tv,$saved[$key]??[])||array_key_exists($tv,$ads[$key]??[]))return false;
+        [$old,$mid,$pub]=self::PARTIAL_COPIES[$tv];
+        $origin='https://t.me/any_toour/'.$old;$url='https://t.me/anytour/'.$mid;
+        return $s['group']==='moved'&&$s['cid']===6&&$s['mid']===$mid&&$s['publication']===$pub&&$s['url']===$url
+            &&monitor_hook_transferred_telegram_target($tv)===[$origin,$url,$pub,$mid]
+            &&monitor_hook_telegram_redirect($tv)===[$origin,$url]
+            &&($copy['platform']??null)==='telegram'&&($copy['publication_id']??null)===$pub
+            &&($copy['amount']??null)===$offer['price']&&($original['price']??null)===$offer['price']
+            &&($original['record_id']??null)===($copy['record_id']??null)
+            &&($original['observed_at']??null)===($copy['observed_at']??null)
+            &&self::sameFreshTerms($s,$copy,$next,$now)
+            &&tg279Epoch($copy['observed_at'])<tg279Epoch($next['observed_at']);
+    }
+
     /** Retain only destination IDs. The next pass *must* load a new, matched pair of XMLs. */
     public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
     {
@@ -376,9 +407,12 @@ final class TelegramDeliveryRoutes
             // Old pending intents remain verifiable, but only the original's own queue may edit it.
             if($s['url']!==$map[$tv]){$held[]=$tv;continue;}
             if(isset($s['hold'])||array_key_exists($tv,$ads['held'])||isset($state['tv'.$tv.'_hold'])
-                || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])
-                || (array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv])
-                    && (($lookup[$tv]['state']??null)!=='no_fresh_observation' || !self::blankAllowed($s,$state)))){$held[]=$tv;continue;}
+                || isset($state['telegram_pending'][$tv]) || isset($state['telegram_verify'][$tv])){$held[]=$tv;continue;}
+            $readOnly=array_key_exists($tv,$state['holds']??[]) && !isset($maxOnly[$tv])
+                && (($lookup[$tv]['state']??null)!=='no_fresh_observation' || !self::blankAllowed($s,$state));
+            if($readOnly && (!self::partialTarget($tv)||isset($refusals[$tv])||$lookup[$tv]['state']!=='observed')){
+                $held[]=$tv;continue;
+            }
             $prior=$ads['confirmed'][$tv]??$ads['previous'][$tv]??null;
             try{
                 if(($prior['state']??null)==='withdrawn')tg279Need(
@@ -390,6 +424,11 @@ final class TelegramDeliveryRoutes
                 tg279PlainRoom($o['roomType']);
                 if(array_key_exists($tv,$state['holds']??[])){
                     $price=tg279Price($tv,$o,$snapshot['generatedAt'],$now)+['price'=>$o['price']];
+                    if($readOnly){
+                        if(self::heldCopyUnchanged($s,$state,$ads,$o,$price,$now))$unchanged[]=$tv;
+                        else $held[]=$tv;
+                        continue;
+                    }
                     tg279Need(self::maxOnlyMatches($s,$state,$maxOnly[$tv],$price),'legacy_copy');
                 }
                 if(($prior['record_id']??null)===$o['recordId']){

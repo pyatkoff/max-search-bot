@@ -1877,12 +1877,12 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 // only when there is time for both. Never extend the writer window.
                 $now=time();
                 $useful=$until-$now-75-15;
-                if($useful>=3)$adsUntil=min($until,$now+75+intdiv($useful,3));
-                // A carried copy can also block its original. The copy loop stops
-                // admitting edits 75 s BEFORE its deadline. Keep 30 s reserved
-                // for originals even if a copy consumes the entire safety margin.
-                if($useful>=3 && !empty($state['telegram_ads']['waiting'])){
-                    $adsUntil=max($adsUntil,$until-30);
+                // New copy edits are discovered inside run(), after this split.
+                // A zero backlog therefore says nothing about a fresh batch.
+                // Offer the same window on its first pass and on retries. Keep
+                // the short-slot split, and return unused time to originals.
+                if($useful>=3){
+                    $adsUntil=max($now+75+intdiv($useful,3),$until-30);
                 }
             }
             TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly,$pinnedReady);
