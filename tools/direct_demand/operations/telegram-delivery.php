@@ -91,6 +91,20 @@ final class TelegramDelivery
                     && TelegramDeliveryStore::lostReply($response);
                 if(!$lost)TelegramDeliveryStore::checkedMessage($s,$plan,$response);
                 $row=TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0];
+                if($lost && (int)$row['version_id']===$plan['version_id'] && isset($ads['confirmed'][$tv])
+                    && !isset($ads['held'][$tv]) && TelegramDeliveryRoutes::adRoute($tv,$s['url'])){
+                    $now=time();$previous=$ads['confirmed'][$tv];
+                    $read=$row;$read['public_html']=TelegramDeliveryStore::page($s);
+                    $mark=self::publicOutcome($s,$read,$previous,$intent,$plan,$digest,$now);
+                    $read['public_html']=TelegramDeliveryStore::page($s);
+                    tg279Need(self::publicOutcome($s,$read,$previous,$intent,$plan,$digest,$now)===$mark,'transport_readback');
+                    TelegramDeliveryStore::assertCurrent($s,$row,$plan,TelegramDeliveryStore::records(ConversationDb::connection(),[$tv=>$s])[$tv][0]);
+                    if(($ads['previous'][$tv]??null)===$previous)unset($ads['previous'][$tv]);
+                    $ads['confirmed'][$tv]=$mark;
+                    unset($ads['pending'][$tv]);
+                    $out['telegram_ads']['confirmed'][]=$tv;
+                    continue;
+                }
                 if($s['cid']===6){
                     $meta=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR)['metadata']??[];
                     if(tg259NativeEvent($row,$meta)){
@@ -164,6 +178,44 @@ final class TelegramDelivery
         }
         if($changed)hook_append($lock,$state);
         $out['telegram_ads']['pending']=count($ads['pending']);
+    }
+
+    /** No new DB version and no synthetic provider receipt. Revalidate the
+     * previous native row and both complete public reads before closing. */
+    private static function publicOutcome(array $s,array $row,array $previous,array $intent,array $plan,
+        string $digest,int $now):array
+    {
+        $copy=isset($s['previous_price']);
+        $hash=$plan['hash'];unset($plan['hash']);
+        $parts=explode("\n\n💰 ",$plan['caption']);
+        $amount=$intent['amount'];
+        tg279Need($hash===tg279Hash($plan) && $hash===$intent['plan'] && $s['cid']===6
+            && $intent['tv']===$s['tv'] && $intent['url']===$s['url'] && $plan['tv']===$s['tv'] && $plan['mid']===$s['mid']
+            && $intent['publication_id']===$plan['publication_id'] && $plan['publication_id']===(int)$row['publication_id']
+            && $plan['version_id']===(int)$row['version_id'] && is_int($intent['at']) && $intent['at']>$previous['at']
+            && $now>=intdiv($intent['at'],1000)+300 && intdiv($intent['at'],1000)>=tg279Epoch($plan['observed_at'])
+            && intdiv($intent['at'],1000)<tg279Epoch($plan['expires_at'])
+            && $previous['state']==='verified' && $previous['next_hash']!==hash('sha256',$plan['caption'])
+            && preg_match('/^[a-f0-9]{64}$/D',$digest)===1 && count($parts)===2
+            && hash('sha256','💰 '.$parts[1])===$intent['terms_sha256']
+            && (is_int($amount)||is_float($amount)) && $amount>0
+            && str_starts_with($parts[1],'От '.rtrim(rtrim(number_format($amount,2,',',' '),'0'),',')." ₽ за двоих\n")
+            && !array_intersect_key($intent,array_flip(['withdrawal','restore','registered','recovered_event','unknown_origin','copy_hold'])),
+            'public_transport_plan');
+        $prior=isset($previous['public_readback'])?tg259RegistryPrior($s,$row,$previous):$previous;
+        $proof=['kind'=>'transport-public-v1','registry'=>$prior,'evidence'=>$digest,'checked'=>$now,
+            'row'=>tg259Hash([$row['snapshot_json'],$row['receipt_json']])];
+        $proof['seal']=tg259Hash([$digest,$proof['row'],$now,$prior,$hash,$plan['record_id'],$plan['observed_at'],
+            hash('sha256',$plan['caption']),$intent['terms_sha256'],$amount,$intent['at']]);
+        $mark=['public_readback'=>$proof,'plan_hash'=>$hash,'record_id'=>$plan['record_id'],'observed_at'=>$plan['observed_at'],
+            'next_hash'=>hash('sha256',$plan['caption']),'terms_sha256'=>$intent['terms_sha256'],'at'=>$intent['at'],'amount'=>$amount]
+            +array_intersect_key($prior,array_flip(['state','tv','mid','platform','url','publication_id','new_version','binding_sha256','source_hash']));
+        $current=tgAnyTourCurrent($s,$row,$mark,$copy);
+        foreach(['source_hash','binding_sha256','version_id','publication_id','media','photo','caption'] as $field)
+            tg279Need($current[$field]===$plan[$field],'public_transport_identity');
+        tg279Need($parts[0]===$current['base'] && $plan['reply_markup']===['inline_keyboard'=>[[$current['button']]]]
+            && tg279Canonical($current['caption_entities']??[])===tg279Canonical($plan['caption_entities']),'public_transport_markup');
+        return $mark;
     }
 
     /** Called only after observed() proves a consecutive, authenticated version

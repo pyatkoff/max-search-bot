@@ -41,6 +41,7 @@ final class TelegramDeliveryJournal
      * an initial pin. Source hash and markup get a second check in *Current(). */
     private static function confirmed(array $s,array $row,array $r):bool
     {
+        if(isset($r['public_readback']))$r=tg259RegistryPrior($s,$row,$r);
         $tv=$s['tv']; $pub=(int)$row['publication_id']; $ver=(int)$row['version_id'];
         if(($r['tv']??null)!==$tv || ($r['mid']??null)!==$s['mid'] || ($r['publication_id']??null)!==$pub
             || $ver<=($s['version']??0) || !self::digest($r['source_hash']??null) || !self::digest($r['plan_hash']??null)
@@ -75,6 +76,7 @@ final class TelegramDeliveryJournal
     {
         $s=TelegramCopyRoster::all()[$tv]??null;
         $r=$ads['confirmed'][$tv]??null;
+        if(isset($r['public_readback']) && is_array($s))$r=tg259RegistryPrior($s,$row,$r);
         $meta=$post['snapshot']['metadata']??null;
         if(!is_array($meta) || array_key_exists('hotel_catalog_id',$meta)
             || !is_array($r) || !isset($r['observed_event']) || !is_array($s)

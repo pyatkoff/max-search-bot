@@ -194,6 +194,25 @@ function tg259ObservedPrior(array $row,array $meta,array $r):bool
         && ($r['observed_snapshot']??null)===tg259Hash([$row['snapshot_json'],$row['receipt_json']]);
 }
 
+/** A confirmed public price can be newer than the last native registry row.
+ * Keep that row's complete receipt as the only authority for registry fields. */
+function tg259RegistryPrior(array $s,array $row,array $mark):array
+{
+    $proof=$mark['public_readback'];$prior=$proof['registry'];
+    tg259Need(!isset($prior['public_readback']) && $s['cid']===6
+        && ($proof['kind']??null)==='transport-public-v1'
+        && ($prior['state']??null)==='verified' && ($mark['state']??null)==='verified'
+        && (int)$row['version_id']===$mark['new_version'] && (int)$row['publication_id']===$mark['publication_id']
+        && $mark['tv']===$s['tv'] && $mark['mid']===$s['mid'] && $mark['url']===$s['url']
+        && $mark['at']>$prior['at'] && $proof['checked']>=intdiv($mark['at'],1000)+300
+        && $proof['row']===tg259Hash([$row['snapshot_json'],$row['receipt_json']])
+        && $proof['seal']===tg259Hash([$proof['evidence'],$proof['row'],$proof['checked'],$prior,
+            $mark['plan_hash'],$mark['record_id'],$mark['observed_at'],$mark['next_hash'],$mark['terms_sha256'],$mark['amount'],$mark['at']]),'public_transport');
+    foreach(['tv','mid','url','platform','publication_id','new_version','binding_sha256','source_hash']as $key)
+        tg259Need($mark[$key]===$prior[$key],'public_transport_pin');
+    return $prior;
+}
+
 function tg259Current(array $spec, array $row, ?array $prior=null): array
 {
     return tgAnyTourCurrent($spec,$row,$prior,false);
@@ -221,7 +240,12 @@ function tgAnyTourCurrent(array $spec, array $row, ?array $prior, bool $copy): a
         && in_array($raw['message_id']??null,[$mid,(string)$mid],true),'raw_identity');
     $seen=tgAnyTourPublic($row['public_html'],$s,$copy);
     $button=['text'=>$row['button_text'],'url'=>'https://t.me/anyru_bot?start='.$row['start_payload']];
-    tg259Need($seen['caption']===$text && $seen['buttons']===[$button]
+    $public=$prior['public_readback']??null;
+    if($public!==null){
+        tg259Need(hash('sha256',$seen['caption'])===$prior['next_hash'],'public_transport_caption');
+        $prior=tg259RegistryPrior($s,$row,$prior);
+    }
+    tg259Need(($public!==null || $seen['caption']===$text) && $seen['buttons']===[$button]
         && ($raw['reply_markup']['inline_keyboard']??null)===($v['keyboard']??null),'public_mismatch');
     $media=$v['attachments'][0]['file_unique_id']??null;
     tg259Need(is_string($media) && $media!=='' && is_array($raw['photo']??null)
@@ -278,7 +302,7 @@ function tgAnyTourCurrent(array $spec, array $row, ?array $prior, bool $copy): a
     }
     if ($prior!==null && !$legacy) tg259Need(($prior['binding_sha256']??null)===$binding,'changed');
     $extra=$copy ? ['caption_entities'=>$markup,'legacy_observed'=>$legacy ? $stamp->getTimestamp() : null] : [];
-    return $extra+['base'=>$base,'caption'=>$text,'version_id'=>$ver,'publication_id'=>$pub,'source_hash'=>$sourceHash,
+    return $extra+['base'=>$base,'caption'=>$seen['caption'],'version_id'=>$ver,'publication_id'=>$pub,'source_hash'=>$sourceHash,
         'binding_sha256'=>$binding,'button'=>$button,'photo'=>$seen['photo'],'media'=>$media];
 }
 
