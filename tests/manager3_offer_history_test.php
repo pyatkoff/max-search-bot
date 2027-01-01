@@ -113,6 +113,53 @@ $check(($away['fit'] ?? null)==='mismatch' && $away['value_rub']<$missed['value_
         'incomplete child tariff cannot restore the price or urgency of an incompatible route');
     $db->exec('ROLLBACK TO family_price; RELEASE family_price');
 })();
+// A late, short answer can hide the customer's last possible departure
+// when removing an incompatible quote. Never transfer its date or price.
+(static function() use ($db,$now,$message,$current,$stamp,$check):void {
+    $midnight=strtotime('2026-12-25 00:00:00 Europe/Moscow');
+    $r=$current[10]+['project_key'=>'anytour','lead_outcome'=>'open','lead_stage_key'=>'working'];
+    $run=static function(string $date,int $readAt,string $offered='25.12',bool $missing=false,int $age=3)
+        use ($db,$message,$r,$stamp,$now):array {
+        $db->exec('SAVEPOINT short_form; DELETE FROM messages WHERE conversation_id=10');
+        $sent=$now-$age*86400;
+        $at=$sent-1000;
+        $i=80;
+        foreach (['date'=>$date,'city'=>'Казань','country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'6_7'] as $field=>$answer) {
+            $prompt=ModeledConversionQuestionnaireContext::QUESTIONS[$field];
+            $message->execute([++$i,10,'outbound','ai',$prompt,$stamp(++$at),null,null]);
+            $message->execute([++$i,10,'inbound','customer',$answer,$stamp(++$at),'user10','got'.$i]);
+        }
+        $offer="✈️ из Москвы → Египет, Хургада\n📅 $offered на 🌙 6 ночей\n🌴 Palm Beach 4*\n🛌 Standard, 2 взрослых\n🍽 AI\n🔥 170 000 RUB";
+        $meta=$stamp($sent,['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>$i,'request_event_id'=>0]]);
+        $message->execute([100,10,'outbound','manager',$offer,$meta,'7',$missing?'':'sent100']);
+        $options=(new ReflectionMethod(Manager3IdeaOutreach::class,'options'))->invoke(null,$offer,$sent,$readAt);
+        $input=['evidence'=>Manager3IdeaInterest::evidence(['input_id'=>$i,'input_text'=>$answer,'input_meta'=>$stamp($at)])];
+        $work=$input+['needed'=>false,'restricted'=>false,'task_id'=>null];
+        $package=['id'=>100,'at'=>$sent,'rub'=>170000,'potential'=>true,'inspection'=>true,'estimate_only'=>false,'options'=>$options];
+        $v=Manager3IdeaValue::forecasts($db,[$r],[10=>$input],$readAt,$done,[10=>$package])[10];
+        $review=Manager3IdeaReminders::potential($r,$work,$v,$package,false,$readAt);
+        $reason=Manager3IdeaReminders::reviewReason($r,['offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$sent)],$work,$v,$package,$readAt);
+        $db->exec('ROLLBACK TO short_form; RELEASE short_form');
+        return [$reason,Manager3SalesCoverage::attention($work,$input,$v,[],$readAt),$v,$review];
+    };
+    [$why,$audit,$v,$review]=$run('25.12.2026',$now);
+    [$distant,,$later]=$run('30.12.2026',$now);
+    $check($why==='mismatch_soon' && $audit==='soon' && ($review['idea_next']??null)==='review'
+        && $review['turn']===null && !$review['idea']['ghost'] && $v['probability']===$later['probability'] && $v['value_rub']===$later['value_rub']
+        && !isset($v['priced']) && !isset($v['days']) && !isset($v['deadline_days']),
+        'the complete current form preserves a private check without repricing a different city');
+    $check($run('25.12.2026',$midnight-1,'28.12')[0]==='mismatch_soon'
+        && $run('25.12.2026',$midnight,'28.12')[0]!=='mismatch_soon'
+        && $run('25.12.2026',$now,'25.12',true)[0]!=='mismatch_soon'
+        && $distant!=='mismatch_soon'
+        && $run('25.12.2026-30.12.2026',$now)[0]!=='mismatch_soon'
+        && $run('25.12.2026-27.12.2026',$now)[0]==='mismatch_soon',
+        'only the last future day of a verified request counts, never the nearby substitute');
+    [$quiet,$attention,$old,$review]=$run('25.12.2026',$now,age:10);
+    $check($quiet==='mismatch_soon' && $attention==='soon' && ($review['idea_next']??null)==='review'
+        && $old['value_rub']<$v['value_rub'] && !$run('25.12.2026',$now,age:14)[3]
+        && !$run('30.12.2026',$now,age:10)[3], 'old delivery remains discounted, bound to its request and original lifetime');
+})();
 $check(!$project(['restricted'=>true]) && !$project(['support'=>true])
     && !isset($project([])['fit']),'no carry-over across restrictions or new handoff');
 $db->exec("UPDATE messages SET text=REPLACE(REPLACE(text,'27.01','12.01'),'из Москвы','из Казани') WHERE id=99");

@@ -34,7 +34,7 @@ final class Manager3SalesChecks
     /** Source records and exact clocks are discarded within the batch. */
     public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders,array $inputs): array
     {
-        $allowed=$pendingDays=$waitingForms=$questions=[];
+        $allowed=$pendingDays=$waitingForms=$questions=$links=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
             $ack=($w['evidence']['interest']??null)==='courtesy';
@@ -56,6 +56,13 @@ final class Manager3SalesChecks
                     && ($input['input_at']??null)===$w['evidence']['at'] && !isset($input['idea_preview'])
                     && empty($input['support']) && in_array($w['series_reason']??null,[null,'reply'],true)) {
                     $questions[$row['id']]=true;
+                } elseif (!empty($w['may_need_links']) && !$row['first_reply'] && isset($w['since'],$w['evidence']['at'])
+                    && $w['since']===$w['evidence']['at'] && $w['since']>$now-14*self::DAY
+                    && ($input['input_id']??null)===$row['latest_message_id'] && $row['latest_message_id']===$w['evidence']['id']
+                    && ($input['input_at']??null)===$w['since'] && !isset($input['idea_preview'])
+                    && empty($input['support']) && empty($input['ready_to_book'])
+                    && in_array($w['series_reason']??null,[null,'reply'],true)) {
+                    $links[$row['id']]=true;
                 } elseif ($row['first_reply'] && isset($w['since'],$w['evidence']['at'])
                     && max($w['since'],$w['evidence']['at'])<=$now-3*self::DAY
                     && $w['evidence']['at']>=$now-14*self::DAY && empty($w['series_reason'])
@@ -94,7 +101,7 @@ final class Manager3SalesChecks
                     CASE WHEN LENGTH(m.text)<=16384 THEN m.text END body,
                     CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END meta
                     FROM (
-                    SELECT c.id,c.manager_id,c.customer_id,c.customer_channel_id,c.channel,
+                    SELECT c.id,c.manager_id,c.customer_id,c.customer_channel_id,c.channel,cc.external_user_id AS peer,
                     (SELECT t.id FROM messages t WHERE t.conversation_id=c.id ORDER BY t.id DESC LIMIT 1 OFFSET 15) oldest,
                     EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='tour_booking_record') has_sale,
                     EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id AND (a.state IS NULL OR a.state NOT IN ('confirmed','cancelled','rejected') OR (a.state='confirmed' AND a.updated_at IS NULL))) uncertain,
@@ -153,6 +160,12 @@ final class Manager3SalesChecks
                         $out[$id]=['kind'=>'checkout','at'=>$evidence['at'],'priority'=>2,'unresolved'=>true,'question_since'=>$since];
                     continue;
                 }
+                if (isset($links[$id])) {
+                    if (($resolution['through_message_id']??0)<$evidence['id']
+                        && ($sent=self::hotelLinksSince($list,$evidence['at'],$now))!==null)
+                        $out[$id]=['kind'=>'links','at'=>$evidence['at'],'priority'=>2,'unresolved'=>true,'question_since'=>$sent];
+                    continue;
+                }
                 if (isset($waitingForms[$id])) {
                     $form=self::firstCheck($list,$evidence,$now,false);
                     if (($form['departure_days']??PHP_INT_MAX)<=3) $out[$id]=$form;
@@ -172,15 +185,18 @@ final class Manager3SalesChecks
         $retained=array_filter($out,static fn(array $v)=>!empty($v['unresolved']) || $v['kind']==='first_check');
         if ($retained) {
             $marks=implode(',',array_fill(0,count($retained),'?'));
+            $bound=array_keys(array_intersect_key($links,$retained));
+            $boundary=$bound ? " OR (e.event_type IN ('waiting_manager','manager_reassigned','manager_released')
+                AND e.conversation_id IN (".implode(',',array_fill(0,count($bound),'?'))."))" : '';
             $clock=ConversationRecordClock::sql('s.payload_json',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
             $q=$pdo->prepare("SELECT c.id conversation_id,s.id boundary_id,s.created_at,$clock AS boundary_unix,
                     (SELECT m.id FROM messages m WHERE m.conversation_id=c.id
                         AND m.sender_type='manager' AND m.direction='outbound' ORDER BY m.id LIMIT 1) first_send
                 FROM conversations c LEFT JOIN conversation_events s ON s.id=(SELECT e.id FROM conversation_events e
-                    WHERE e.conversation_id=c.id AND e.event_type IN
-                    ('bot_started','ai_resumed','conversation_closed','conversation_reopened') ORDER BY e.id DESC LIMIT 1)
+                    WHERE e.conversation_id=c.id AND (e.event_type IN
+                    ('bot_started','ai_resumed','conversation_closed','conversation_reopened')$boundary) ORDER BY e.id DESC LIMIT 1)
                 WHERE c.id IN ($marks)");
-            $q->execute(array_keys($retained));
+            $q->execute([...$bound,...array_keys($retained)]);
             $zone=new DateTimeZone('Europe/Moscow');
             while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
                 $id=(int)$r['conversation_id'];
@@ -240,6 +256,38 @@ final class Manager3SalesChecks
         if (count(array_unique($dates[1]))!==1) return null;
         $trip=Manager3TripFit::request('с '.$dates[1][0],$copy[0]);
         return ($trip['from']??0)>$now ? ($week??$copy[0]) : null;
+    }
+
+    /** Admit the direct question only with the adjacent owner's receipted
+     * selection. The calendar limits the check. It cannot establish request fit. */
+    private static function hotelLinksSince(array $list,int $at,int $now): ?int
+    {
+        if (!isset($list[1])) return null;
+        [$last,$offer]=$list;
+        if ($last['sender_type']!=='customer' || $last['direction']!=='inbound'
+            || (string)$last['sender_id']!==(string)$last['peer'] || !trim((string)$last['external_message_id'])
+            || $offer['sender_type']!=='manager' || $offer['direction']!=='outbound'
+            || (string)$offer['sender_id']!==(string)$last['manager_id'] || !trim((string)$offer['external_message_id'])
+            || !($q=self::clean($last,$now)) || $q[0]!==$at || !($sent=self::clean($offer,$now))
+            || $sent[0]>$at || $at-$sent[0]>3*3600 || !$sent[2] || self::stopped($sent[2])) return null;
+        foreach ([$q[1],$sent[1]] as $meta) {
+            if (($meta['type']??'message')!=='message' || !empty($meta['attachments'])
+                || !empty($meta['is_bot']) || ($meta['project_key']??'anytour')!=='anytour') return null;
+        }
+        $links='ссылк[уи] на (?:эти |этот |предложенные )?от[еэ]л[ьи](?: из (?:вашей |этой )?подборки)?';
+        if (!preg_match('~\A(?:(?:добрый день|здравствуйте|спасибо|а)[,.! ]+){0,2}(?:'
+            .'(?:можно|пришлите|отправьте|скиньте|можете (?:прислать|отправить|скинуть))(?:,? пожалуйста,?)? '.$links
+            .'|'.$links.' можно)(?:,? пожалуйста)?[.!? ]*\z~iu',$q[2])) return null;
+        // A flight schedule after the final total contains a second, return
+        // date. Validate all the hotel rows and discard amounts within this read.
+        $body=html_entity_decode($offer['body'],ENT_QUOTES|ENT_HTML5,'UTF-8');
+        $price=strrpos($body,'🔥');
+        if ($price===false || !str_contains($body,'📅')) return null;
+        $end=strpos($body,"\n",$price);
+        $options=Manager3IdeaOutreach::comparisonOptions($end===false?$body:substr($body,0,$end),$sent[0]);
+        if (!$options || count($options)!==substr_count($body,'📅') || count($options)!==substr_count($body,'🔥')
+            || min(array_column($options,'departure'))<=$now) return null;
+        return $sent[0];
     }
 
     private static function clean(array $m, int $now, bool $shared=false): ?array
@@ -645,8 +693,9 @@ final class Manager3SalesChecks
     {
         $decision=$check['kind']==='decision';
         $kind=$decision && !empty($check['follow_up'])?'checkout':$check['kind'];
-        return ['idea'=>['action'=>in_array($kind,['decision','checkout'],true)?'check_booking':'check_offer',
-                'reason'=>'review','ghost'=>false,'sales_check'=>$kind],
+        $idea=['action'=>in_array($kind,['decision','checkout'],true)?'check_booking':'check_offer','reason'=>'review','ghost'=>false];
+        if ($kind!=='links') $idea['sales_check']=$kind;
+        return ['idea'=>$idea,
             'idea_next'=>'review','turn'=>null,'due'=>null,'task_id'=>null,'sales_review'=>true,
             'sort'=>[$decision?1:5,$check['priority'],-$value,-$check['at'],1,PHP_INT_MAX,1,1,1,$id]];
     }

@@ -48,6 +48,17 @@ $form=['fresh'=>false,'reply_at'=>$last,'review'=>['fit'=>'partial','departure'=
 $quote=$adjust->invoke(null,Manager3IdeaValue::general(),$form,$now);
 $assert(!empty($quote['review_request']) && empty($quote['priced']) && $read($quote+['priced'=>false],$receipt,$short)===$review,
     'confirmed form survives a different departure even if the last answer was just the night count');
+$wrongCity=$form;
+$wrongCity['context']['interest']=null;
+$wrongCity['context']['trip']+=['city_key'=>Manager3OfferGap::cityKey('Казань'),'children'=>0,'destination'=>'Египет'];
+$wrongCity['review']=['fit'=>'mismatch','wrong_origin'=>true]+$option;
+$window=static fn(array $item)=>$adjust->invoke(null,Manager3IdeaValue::general(),$item,$now);
+$city=$window($wrongCity);
+$assert(!empty($city['review_request']) && !empty($city['review_soon']) && !isset($city['deadline_days'])
+    && empty($city['priced']) && Manager3IdeaReminders::reviewReason($row,$review['idea'],$short+$work,
+        $city,$receipt+$pkg,$now)==='mismatch_soon', 'verified form checks the city without a new contact deadline');
+$wrongCity['context']['trip']['until']+=$day;
+$assert(empty($window($wrongCity)['review_soon']), 'a flexible request remains open past the proposed date');
 $form['context']['trip']['unresolved']=true;
 $assert(empty($adjust->invoke(null,Manager3IdeaValue::general(),$form,$now)['review_request']),
     'uncertain dates cannot grant a review');

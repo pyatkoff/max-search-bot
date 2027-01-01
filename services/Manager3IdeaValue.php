@@ -334,6 +334,9 @@ final class Manager3IdeaValue
             if (!$record['fresh'] || !empty($item['new_handoff']) || isset($inputs[$id]['idea_preview'])
                 || in_array($item['context']['interest'] ?? null,['decline','pause','price','ping','courtesy'],true)
                 || !empty($out[$id]['aged']) || isset($out[$id]['sales_check'])) continue;
+            if (!empty($record['review_soon']) && $fit==='mismatch' && $record['offer_id']===$record['latest_id']
+                && isset($item['reply_at'],$item['review']) && !empty($out[$id]['offer_window_conflict'])
+                && empty($out[$id]['priced'])) $out[$id]['review_soon']=true;
             $f=$out[$id];
             $p=$f['probability'];
             $odds=self::fitFactor($fit);
@@ -539,6 +542,8 @@ final class Manager3IdeaValue
                 if ($current && isset($item['reply_at'],$trip['from'],$trip['until'],$trip['min_nights'],$trip['adults'])
                     && $trip['from']>$now && $trip['until']>=$trip['from'] && empty($trip['unresolved'])
                     && $trip['adults']>0 && $trip['min_nights']>0) $extra['review_request']=true;
+                if ($current && isset($item['reply_at']) && !isset($extra['deadline_days']) && !empty($option['wrong_origin'])
+                    && Manager3TripAnswers::reviewSoon($trip,$now)) $extra['review_soon']=true;
                 $base=ModeledConversionDealValue::UNKNOWN_BASE;
                 if ($current && $provisional && isset($trip['budget']) && $trip['budget']>=10000
                     && $trip['budget']<=10000000) {

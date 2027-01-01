@@ -24,7 +24,8 @@ final class Manager3SalesCoverage
         $offer=!empty($value['priced']) && empty($value['historical_fit']) && empty($value['offer_date_changed'])
             && empty($value['offer_window_conflict']) && in_array($value['fit']??null,['match','partial'],true)
             && ($value['days']??0)>0;
-        if (in_array($value['deadline_days']??null,[0,1,2,3],true) || ($offer && $value['days']<=3)) return 'soon';
+        if (in_array($value['deadline_days']??null,[0,1,2,3],true) || ($offer && $value['days']<=3)
+            || ($recent && !empty($value['review_soon']))) return 'soon';
         if ($offer) return 'offer';
         // A near-term total with incomplete fit merits inspection only.
         // Never reinterpret the offered date as a confirmed travel window.
