@@ -47,7 +47,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $admin=$page(2,$offset);
         return ($manager['id']??null)===101 && ($admin['id']??null)===101
             && ($manager['idea_lane']??null)==='sale' && $manager['idea_lane']===($admin['idea_lane']??null)
-            && $manager['sort']===$admin['sort'] && $manager['sort'][1]<0;
+            && $manager['sort']===$admin['sort'] && $manager['sort'][0]<0;
     };
     [$owner,$private,$action,$check]=$project(1);
     [$admin,$task,$hidden,$other]=$project(2);
@@ -163,7 +163,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && $following['idea_next']==='review' && $following['turn']===null && !$following['idea']['ghost']
         && !isset($following['deferral']) && ($page(1,$midnight+86399)['idea']['sales_check']??null)==='checkout'
         && ($later['idea']??null)===$following['idea'] && $laterGlobal['idea']===$later['idea']
-        && $later['idea_lane']==='sale' && $later['sort'][0]===7 && $later['sort']===$laterGlobal['sort']
+        && $later['idea_lane']==='sale' && $later['sort'][1]===7 && $later['sort']===$laterGlobal['sort']
         && $later['idea_next']==='review' && $later['turn']===null && !isset($later['deferral'])
         && (Manager3IdeaSignals::read($pdo,1,$rows)[101]['next_action']??null)==='no_contact'
         && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);

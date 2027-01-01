@@ -232,11 +232,12 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $page = $read();
     $queryCount = count($pdo->executed)-$start;
     $ids = array_column($page['conversations'], 'id');
-    preparedReplyCheck('Ideas keeps bookings and commercial leads in sales with support and deadlines leading urgent replies',
+    preparedReplyCheck('A higher forecast beats a booking while support and deadlines still lead urgent replies',
         count($ordinary) === 100 && $page['has_more'] && count($ids) === 100
-        && array_slice($ids,0,5) === [409,411,410,414,415] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
+        && array_slice($ids,0,5) === [411,409,410,414,415] && !in_array(412,$ids,true) && !in_array(413,$ids,true)
         && array_slice(array_column($page['conversations'],'idea_lane'),0,5)===['both','both','urgent','urgent','urgent']
-        && $page['conversations'][1]['idea']['reason'] === 'new_request');
+        && $page['conversations'][0]['idea']['reason'] === 'new_request'
+        && $page['conversations'][1]['idea']['reason'] === 'booking');
     preparedReplyCheck('Ideas stays batched and read-only and keeps ordinary inbox order and projection intact',
         $queryCount < 100 && $pdo->cacheWrites === $writes && $pdo->sourceWriteAttempts === 0
         && preparedReplySourceState($pdo) === $before && Manager3InboxSnapshot::read($viewer)['conversations'] === $ordinary);
@@ -245,9 +246,15 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         UPDATE messages SET text='Спасибо!' WHERE id BETWEEN 201 AND 300");
     $commercial = $read()['conversations'];
     preparedReplyCheck('Ideas compares current estimated commissions across batches before limiting the page',
-        array_slice(array_column($commercial,'id'),0,6)===[409,411,301,410,414,415]
-        && ($commercial[1]['idea']['profit'] ?? null)===true && ($commercial[2]['idea']['profit'] ?? null)===true
+        array_slice(array_column($commercial,'id'),0,6)===[411,409,301,410,414,415]
+        && ($commercial[0]['idea']['profit'] ?? null)===true && ($commercial[2]['idea']['profit'] ?? null)===true
         && !str_contains(json_encode($commercial), 'purchase_30d_pct'));
+    $pdo->mutate("UPDATE sol_dialogue_assessments SET purchase_30d_pct=80 WHERE input_message_id=411");
+    $equal=$read()['conversations'];
+    preparedReplyCheck('At equal amounts a booking beats a newer request without losing either urgent shortcut',
+        array_slice(array_column($equal,'id'),0,6)===[409,411,301,410,414,415]
+        && array_slice(array_column($equal,'idea_lane'),0,2)===['both','both']);
+    $pdo->mutate("UPDATE sol_dialogue_assessments SET purchase_30d_pct=100 WHERE input_message_id=411");
     $calls = 0;
     $denied = Manager3InboxSnapshot::read(static function() use (&$calls,$pdo):int {
         if (++$calls === 3) $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=414");
@@ -308,7 +315,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $page=static fn(int $actor)=>Manager3IdeaFeed::page($pdo,$actor,$actor===2?'admin':'manager',$utc($now))[0]??null;
         $waiting=$page(2);
         preparedReplyCheck('AI request with verified night clarification is both a sale and urgent assignment',
-            ($waiting['idea_lane']??null)==='both' && $waiting['idea_next']==='assign' && $waiting['sort'][0]===5
+            ($waiting['idea_lane']??null)==='both' && $waiting['idea_next']==='assign' && $waiting['sort'][1]===5
             && $waiting['turn']===null && !$waiting['idea']['ghost'] && !isset($waiting['deferral']));
         $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1");
         $owner=$page(1);
@@ -423,7 +430,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $checkOnly=static fn(?array $card,string $lane='sale',int $band=2):bool=>($card['idea']??null)===['action'=>'check_booking','reason'=>'review',
         'ghost'=>false,'sales_check'=>'checkout'] && $card['idea_next']==='review' && $card['idea_lane']===$lane
         && $card['turn']===null && $card['task_id']===null && $card['due']===null && !isset($card['deferral'])
-        && $card['sort'][0]===$band;
+        && $card['sort'][1]===$band;
     preparedReplyCheck('Decision survives a verified quote or a cleared question as a private review until Moscow midnight',
         ($today[601]['idea']['sales_check']??null)==='decision' && ($today[605]['idea']['sales_check']??null)==='decision'
         && $today[605]['turn']===null && $today[605]['idea_next']==='review' && !$today[605]['idea']['ghost']
@@ -461,7 +468,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && ($today[613]['idea']['sales_check']??null)==='changes' && !isset($today[614]));
     preparedReplyCheck('Review upcoming date and a concrete budget with priced options without representing them as bookings',
         ($today[607]['idea']['sales_check']??null)==='opportunity' && ($today[608]['idea']['sales_check']??null)==='opportunity'
-        && $today[601]['sort'][0]<$today[607]['sort'][0] && $today[607]['sort'][0]<=$today[608]['sort'][0]);
+        && $today[601]['sort'][1]<$today[607]['sort'][1] && $today[607]['sort'][1]<=$today[608]['sort'][1]);
     $why=Manager3IdeaFeed::explain($pdo,1,[601,603,609,614,901],$now);
     preparedReplyCheck('Private reasons follow the card, CRM and unavailable scope without leaking a foreign ID',
         $why[601]==='active' && $why[603]==='booking_record' && $why[609]==='closed_stage' && !isset($why[901]));
@@ -566,7 +573,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         ($again[618]['idea']['sales_check']??null)==='changes');
     preparedReplyCheck('Customer payment questions tied to a selection remain a non-urgent check after terms, including a simple acknowledgement',
         ($again[619]['idea']['sales_check']??null)==='terms' && ($again[620]['idea']['sales_check']??null)==='terms'
-        && $again[619]['idea_next']==='review' && $again[619]['sort'][0]>$again[615]['sort'][0]
+        && $again[619]['idea_next']==='review' && $again[619]['sort'][1]>$again[615]['sort'][1]
         && !array_intersect([621,622,623],array_keys(array_filter($again,static fn($r)=>($r['idea']['sales_check']??null)==='terms'))));
     preparedReplyCheck('A booking decision survives the attached photo and confirmed price after two midnights',
         ($again[615]['idea']['sales_check']??null)==='decision' && $checkOnly($testCards($midnight)[615]??null)
@@ -605,6 +612,19 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
+    $pdo->mutate("UPDATE messages SET text='На 14 января' WHERE id=61600");
+    preparedReplyCheck('Manual questionnaire keeps the requested day without a leading prompt',
+        ($testCards($now)[616]['idea']['sales_check']??null)==='first_check');
+    $questionAt=$handoff-300;
+    $pdo->mutate("INSERT INTO messages VALUES(61599,616,'outbound','ai','Какая ориентировочная дата вылета?',
+        '".$utc($questionAt)."','telegram',".$pdo->quote($stamp($questionAt)).",'','date');
+        UPDATE messages SET text='Февраль 2027' WHERE id=61600");
+    preparedReplyCheck('Manual questionnaire with a month and year keeps the review without guessing the day',
+        ($testCards($now)[616]['idea']['sales_check']??null)==='first_check');
+    $pdo->mutate("UPDATE messages SET text='Февраль 2026' WHERE id=61600");
+    preparedReplyCheck('A past month must not restore a review',!isset($testCards($now)[616]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM messages WHERE id=61599;
+        UPDATE messages SET text='С 14 января по 20 января' WHERE id=61600");
     // A manually resolved questionnaire is not a new sale after a fresh
     // session. The last real turn still owns an unanswered, live request.
     $adminCards=static fn()=>array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
@@ -663,6 +683,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('Corrupt attachment metadata and a new first send remove old checks without breaking adjacent rows',
         !isset($after[615]['idea']['sales_check']) && !isset($after[616]['idea']['sales_check']) && isset($after[617]));
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 601 AND 623");
+    require __DIR__.'/manager3-unanswered-request.php';
     $lead="Направляю варианты с минимальной стоимостью на данный момент. Это нижняя граница бюджета для выбранного направления.  "
         ."Если рассматриваете только этот бюджет, можем отталкиваться от этих вариантов:\n\n";
     $priceCards="🌴 Island Bay 3*\n📅 06.01 на 9+1 ночей\n🔥 200 650 RUB\n\n"
@@ -713,13 +734,14 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         ($adjusted[633]['idea']['sales_check']??null)==='changes'
         && !array_intersect([634,635,636],array_keys(array_filter($adjusted,static fn($r)=>isset($r['idea']['sales_check'])))));
     preparedReplyCheck('A verified budget floor with no new option remains a routine sale review',
-        $adjusted[633]['idea_lane']==='sale' && $adjusted[633]['sort'][0]===8);
+        $adjusted[633]['idea_lane']==='sale' && $adjusted[633]['sort'][1]===8);
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 633 AND 636");
 
 
     // A confirmed offer, a short clarification and a buying question may
     // outlive the 48-hour checkout window. Never reuse the previous amount.
     $later=$now-3*$day;
+    require __DIR__.'/manager3-sales-interest.php';
     $buy='Как мне забронировать?';
     $terms='Отправлю договор и ссылку на оплату.';
     $deposit='25 % для бронирования, остаток до поездки.';
@@ -747,8 +769,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             && $laterCards[$cid]['idea_lane']==='sale' && $laterCards[$cid]['turn']===null
             && $laterCards[$cid]['sort']===$teamCards[$cid]['sort']);
     }
-    preparedReplyCheck('A selected option and verified deposit terms outrank a general question about booking',
-        $laterCards[637]['sort'][0]<$laterCards[639]['sort'][0] && $laterCards[637]['sort'][0]>1);
+    preparedReplyCheck('A selection with deposit terms wins the stage tie-break against a general booking question',
+        $laterCards[637]['sort'][1]<$laterCards[639]['sort'][1] && $laterCards[637]['sort'][1]>1);
     $audit=Manager3IdeaFeed::forecastAudit($pdo,2,[637,639],$now);
     preparedReplyCheck('Only categorical priority and coverage cross the private audit boundary',
         array_keys($audit)===[637,639] && array_keys($audit[637])===['before','after','priority']
@@ -1212,17 +1234,25 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('A late reassignment blocks the entire private response',
         $blocked && !$pdo->inTransaction() && $pdo->cacheWrites===0 && $pdo->sourceWriteAttempts===0);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 409 AND 412");
-    // A cheaper departure in three days needs attention while the quote
-    // can still be used. A mismatch cannot borrow this short window.
+    // A viable short window informs the forecast and stage without
+    // displacing a higher value. A mismatch cannot borrow the window.
     $near=str_replace(['12.01','230'],['23.12','110'],$package);
     $seed(413,'working',1,'Подберите тур в Египет с 23.12 на 7 ночей',null,$near);
     $seed(414,'working',1,'Подберите тур в Египет с 12.01 на 7 ночей',null,$package);
     $seed(415,'working',1,'Подберите тур в Турцию с 23.12 на 7 ночей',null,$near);
     $seed(416,'working',1,'Подберите тур в Египет с 21.12 на 7 ночей',null,$near);
     $urgentOffers=$read();
-    preparedReplyCheck('Short viable offer window precedes a more expensive remote trip, not a wrong route',
-        array_keys($urgentOffers)===[413,414,416,415] && isset($urgentOffers[413]['offer_at'])
-        && $urgentOffers===array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'idea','id'));
+    $orderedOffers=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),null,'id');
+    preparedReplyCheck('A higher forecast outranks a short window and only a compatible route receives that stage',
+        array_keys($urgentOffers)===[414,413,416,415] && isset($urgentOffers[413]['offer_at'])
+        && $urgentOffers===array_column($orderedOffers,'idea','id')
+        && $orderedOffers[414]['sort'][0]<$orderedOffers[413]['sort'][0]
+        && $orderedOffers[413]['sort'][1]===5 && $orderedOffers[414]['sort'][1]===8
+        && $orderedOffers[415]['sort'][1]===8 && $orderedOffers[416]['sort'][1]===8);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote(str_replace('230','110',$package))." WHERE id=41401");
+    preparedReplyCheck('With equal totals the nearby viable option leads in both views',
+        array_keys($read())===[413,414,416,415]
+        && array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id')===[413,414,416,415]);
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 413 AND 416");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);
@@ -1544,7 +1574,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             count(array_filter($values,'is_int'))===409 && $values[101]>$values[102]);
         $bands=$pdo->query('SELECT conversation_id,priority_band FROM manager3_idea_index')->fetchAll(PDO::FETCH_KEY_PAIR);
         preparedReplyCheck('Only qualified sales get a commercial band, including when a reply is urgent',
-            (int)$bands[101]===1 && (int)$bands[509]===19 && (int)$bands[102]===255);
+            (int)$bands[101]===1 && (int)$bands[509]===19 && (int)$bands[102]===255
+            && $before[101]['sort'][0]===-$values[101] && $before[101]['sort'][1]===(int)$bands[101]);
         $ids=$liveIds();
         if (!$mysql) {
             // Count actual historical send inspections rather than asserting
@@ -1637,7 +1668,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $owner=$compare('unresolved decision in the owner view');
         preparedReplyCheck('An old unresolved decision remains a private check across both roles and refreshes',
             in_array(104,$liveIds(),true) && ($warm[104]['idea']['sales_check']??null)==='checkout'
-            && $warm[104]['idea_lane']==='sale' && $warm[104]['sort'][0]===8
+            && $warm[104]['idea_lane']==='sale' && $warm[104]['sort'][1]===8
             && $cold[104]['sort']===$warm[104]['sort'] && $owner[104]['sort']===$warm[104]['sort']
             && $warm[104]['turn']===null && !isset($warm[104]['idea']['since']));
         $pdo->mutate("UPDATE conversations SET lead_outcome='lost' WHERE id=104");

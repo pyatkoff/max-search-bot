@@ -134,7 +134,7 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
     $front=array_column(Manager3IdeaFeed::page($pdo,1,'manager',gmdate('Y-m-d H:i:s',$now)),null,'id');
     $sharedCards=[$front[355],$front[357]];
     $different=$sharedCards;
-    ++$different[1]['sort'][1];
+    ++$different[1]['sort'][0];
     preparedReplyCheck('Even one ruble of difference in an otherwise equal shared priority is detected',
         Manager3IdeaFeed::compareSales($pdo,2,$different,$now)===[355=>'same',357=>'different']);
     $pdo->mutate("INSERT INTO messages(id,conversation_id,direction,sender_type,text,channel,created_at,metadata_json)

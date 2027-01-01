@@ -37,10 +37,31 @@ final class Manager3IdeaValue
      * @return array<int,array{value_rub:int,probability:float,base_rub:int,source:string,horizon_unix?:int,contextual?:true,behavioural?:true,aged?:true,priced?:true,fit?:string,days?:int,deadline_days?:int,confirmed_request?:true,offer_date_changed?:true}>
      */
     public static function forecasts(PDO $pdo, array $rows, array $inputs, int $now, ?array &$settled=null, array $packages=[], ?array &$gaps=null,bool $pair=false,
-        ?array &$unsupported=null): array
+        ?array &$unsupported=null,array $checks=[]): array
     {
         $settled = [];
-        return self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps,$pair,$unsupported);
+        $values=self::project($pdo,$rows,$inputs,$now,true,$settled,$packages,$gaps,$pair,$unsupported);
+        // A completed form can have a short last answer ("7") and no
+        // active reply flag. Its verified departure belongs to the same
+        // estimate in both views and in the observation journal.
+        foreach ($checks as $id=>$check) {
+            $v=$values[$id]??null;
+            $left=$check['departure_days']??null;
+            if (($check['kind']??null)!=='first_check' || !is_int($left) || $left<0 || $left>7
+                || ($v['source']??null)!=='baseline' || isset($v['days']) || isset($v['fit'])
+                || !empty($v['priced']) || !empty($v['offer_date_changed'])
+                || $check['at']<=$now-self::ACTIVITY_WINDOW || $check['at']>$now) continue;
+            $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+            $departure=$today+$left*86400;
+            $item=['context'=>['age'=>$now-$check['at'],'interest'=>'request',
+                'trip'=>['from'=>$departure,'until'=>$departure]],'fresh'=>true];
+            // The adjustment already limits the lifetime of an unanswered request.
+            if ($item['context']['age']>=7*86400) continue;
+            $v['probability']=max($v['probability'],self::REQUEST);
+            $values[$id]=self::adjust($v,$item,$now);
+            unset($values[$id]['history_only'],$values[$id]['behavioural'],$gaps[$id]);
+        }
+        return $values;
     }
 
     private static function estimate(float $probability, string $source, int $base=ModeledConversionDealValue::UNKNOWN_BASE): array
@@ -176,7 +197,10 @@ final class Manager3IdeaValue
                     $out[$id]['sales_check']=$package['sales_check'];
                     // This is a proved mismatch across the entire delivery.
                     // An unsuitable price cannot be borrowed for its forecast.
-                    if (in_array($package['sales_check'],['origin','party','date'],true)) $out[$id]['fit']='mismatch';
+                    if (in_array($package['sales_check'],['origin','party','date'],true)) {
+                        $out[$id]=self::withoutQuote($out[$id]);
+                        $out[$id]['fit']='mismatch';
+                    }
                 }
                 if ($cover) $out=Manager3DialogueActivity::refine($pdo,$current,$inputs,$out,$now)+$out;
                 if ($cover) self::attachOffers($pdo,$current,$inputs,$out,$now,$gaps!==null,$pair);
@@ -269,7 +293,10 @@ final class Manager3IdeaValue
             if ($record['status']!=='compared') {
                 // A verified, incompatible date changes the order of an already
                 // open request only. Never transfer the earlier quote or odds.
-                if (($record['gap'] ?? null)==='date') $out[$id]['offer_date_changed']=true;
+                if (($record['gap'] ?? null)==='date') {
+                    $out[$id]=self::withoutQuote($out[$id]);
+                    $out[$id]['offer_date_changed']=true;
+                }
                 if ($audit) {
                     $out[$id]['offer_status']=$record['status'];
                     if ($record['status']==='unverified') {
@@ -282,6 +309,7 @@ final class Manager3IdeaValue
             }
             $fit=$record['fit'];
             $out[$id]['fit']=$fit;
+            if ($record['fresh'] && in_array($fit,['partial','mismatch'],true)) $out[$id]=self::withoutQuote($out[$id]);
             if (!$record['fresh']) $out[$id]['historical_fit']=true;
             $item=$check[$id];
             // A fresh answer may amend suitability, but a change of topic,
@@ -299,6 +327,16 @@ final class Manager3IdeaValue
             unset($out[$id]['history_only'],$out[$id]['behavioural']);
             if ($f['source']==='baseline') $out[$id]['contextual']=true;
         }
+    }
+
+    // A subsequently proven conflict must not leave the old commission
+    // in the ordering key. A separately confirmed budget is unaffected.
+    private static function withoutQuote(array $value): array
+    {
+        if (empty($value['priced'])) return $value;
+        unset($value['priced']);
+        $value['offer_window_conflict']=true;
+        return self::estimate($value['probability'],$value['source'])+$value;
     }
 
     private static function fitFactor(string $fit): float
@@ -496,9 +534,9 @@ final class Manager3IdeaValue
                 $base=ModeledConversionDealValue::UNKNOWN_BASE;
             }
         }
-        if (!empty($option['unknown_origin'])) {
+        if (!empty($option['unknown_origin']) || !empty($option['unknown_children'])) {
             unset($extra['priced']);
-            $base=ModeledConversionDealValue::UNKNOWN_BASE;
+            if (empty($extra['budgeted'])) $base=ModeledConversionDealValue::UNKNOWN_BASE;
         }
         if (!$extra && $amount===null) return $forecast;
         $p=$forecast['probability'];

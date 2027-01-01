@@ -11,21 +11,38 @@ function fairCheck(bool $ok, string $test): void
 
 $now=1800000000;
 (static function(int $now):void {
+    $sale=new ReflectionMethod(Manager3IdeaFeed::class,'salesKey');
+    $key=static fn(int $id,int $value,string $kind,int $age=0)=>$sale->invoke(null,$id,null,
+        ['idea'=>['sales_check'=>$kind]],['evidence'=>['at'=>$now-$age]],[],$value,null,$now,null);
+    $ordinary=$key(8,900,'first_check');
+    $decision=$key(7,899,'decision');
+    fairCheck($ordinary<$decision && $key(7,900,'decision',60)<$ordinary && $key(7,0,'decision')>$decision,
+        'one more ruble wins across stages while equal forecasts use the verified stage');
+    fairCheck($key(9,900,'first_check',1)<$key(8,900,'first_check',2) && $ordinary<$key(9,900,'first_check'),
+        'equal forecasts and stages use recent customer evidence and finally the dialogue ID');
     $keys=$attention=[];
     foreach (range(1,51) as $id) {
-        $keys[$id]=[5,-(200-$id),-$now,$id];
+        $keys[$id]=$key($id,200-$id,'opportunity');
         $attention[$id]='request';
     }
-    $keys[52]=[8,-300,-$now,52];
+    $keys[52]=$key(52,300,'first_check');
     $attention[52]='booking';
     $attention[53]='soon';
     $attention[54]='handoff';
-    $prefix=array_slice(array_keys($keys),0,50);
+    $prefix=[52,...range(1,49)];
     $summary=Manager3SalesCoverage::summary(array_reverse($keys,true),$attention,$prefix);
     fairCheck($summary===['sales_total'=>52,'sales_top50'=>50,'sales_after50'=>2,
-        'sales_above_floor'=>1,'sales_unlisted'=>2,'sales_unlisted_handoff'=>1,
-        'sales_outside_booking'=>1,'sales_outside_soon'=>1,'sales_order_errors'=>0],
-        'sales audit separates better-value reviews, unanswered enquiries and overflow');
+        'sales_above_floor'=>0,'sales_unlisted'=>2,'sales_unlisted_handoff'=>1,
+        'sales_outside_booking'=>0,'sales_outside_soon'=>1,'sales_order_errors'=>0],
+        'the best forecast leads the fifty regardless of stage and unlisted enquiries remain visible');
+    $old=Manager3SalesCoverage::summary($keys,$attention,range(1,50));
+    fairCheck($old['sales_above_floor']===1 && $old['sales_order_errors']===50 && $old['sales_outside_booking']===1,
+        'an expensive sale omitted by the old stage-first ordering fails both checks');
+    $swap=$prefix;
+    [$swap[2],$swap[1]]=[$swap[1],$swap[2]];
+    $wrong=Manager3SalesCoverage::summary($keys,$attention,$swap);
+    fairCheck($wrong['sales_above_floor']===0 && $wrong['sales_order_errors']===2,
+        'an inversion inside the fifty is visible even with no better forecast outside');
     $prefix[49]=51;
     fairCheck(Manager3SalesCoverage::summary($keys,$attention,$prefix)['sales_order_errors']===1,
         'the independent order check detects a missing fiftieth sale');
@@ -91,8 +108,11 @@ $mixed[]=$make(13,4000,90);
 fairCheck($select($mixed)[0]===range(1,13) && $select(array_reverse($mixed),1,2)[0]===range(1,13),
     'neither the fifth nor the tenth sale is displaced by the oldest wait');
 $lanes=[];
+$salesKey=new ReflectionMethod(Manager3IdeaFeed::class,'salesKey');
 foreach (range(1,125) as $id) {
-    $lanes[]=['idea_lane'=>$id%2?'sale':'both']+$make($id,360,2000-$id);
+    $kind=$id%2?'first_check':'decision';
+    $sort=$salesKey->invoke(null,$id,null,['idea'=>['sales_check'=>$kind]],['evidence'=>['at'=>$now]],[],2000-$id,null,$now,null);
+    $lanes[]=['id'=>$id,'idea_lane'=>$id%2?'sale':'both','sort'=>$sort];
     $lanes[]=['idea_lane'=>'urgent']+$make(1000+$id,1800,0,['support'=>true]);
 }
 $lanes[]=['idea_lane'=>'service']+$make(3000,120,0);
@@ -101,6 +121,7 @@ $lanes[]=['idea_lane'=>'service']+$make(3000,120,0);
 [$tail]=$select($lanes,3);
 $complete=[...$start,...$middle,...$tail];
 fairCheck(count($complete)===251 && count(array_unique($complete))===251 &&
+    $start===$select(array_reverse($lanes),1,19)[0] && array_slice($start,0,50)===range(1,50) &&
     array_values(array_filter($complete,fn($id)=>$id<=125))===range(1,125) &&
     array_values(array_filter($complete,fn($id)=>$id>125))===[...range(1001,1125),3000] &&
     array_slice($start,0,10)===range(1,10) && in_array(1001,$start,true) &&

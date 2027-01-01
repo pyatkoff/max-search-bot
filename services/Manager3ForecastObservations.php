@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/Manager3IdeaSignals.php';
 require_once __DIR__.'/Manager3IdeaValue.php';
 require_once __DIR__.'/Manager3IdeaReminders.php';
+require_once __DIR__.'/Manager3SalesChecks.php';
 require_once __DIR__.'/ManagerRequestProfileService.php';
 require_once __DIR__.'/SalesOutcomeTripBinding.php';
 
@@ -30,7 +31,9 @@ final class Manager3ForecastObservations
         $owner=InternalOwnerDialogueScope::conversationSql('c');
         $q=$pdo->prepare("SELECT c.id,c.project_key,c.customer_id,c.customer_channel_id,c.channel,
                 c.source_id,c.manager_id,c.status,c.lead_outcome,c.lead_stage_key,
-                (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) latest_message_id
+                (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) latest_message_id,
+                NOT EXISTS (SELECT 1 FROM messages mr WHERE mr.conversation_id=c.id
+                    AND mr.direction='outbound' AND mr.sender_type='manager') first_reply
             FROM conversations c WHERE c.id>? AND $open AND NOT $owner
                 AND (c.lead_outcome IS NULL OR c.lead_outcome='open')
                 AND COALESCE(c.lead_stage_key,'new') NOT IN ('won','lost')
@@ -39,8 +42,8 @@ final class Manager3ForecastObservations
         do {
             $q->execute([$cursor]);
             $rows=$q->fetchAll(PDO::FETCH_ASSOC);
-            [$signals,$packages]=self::inputs($pdo,$rows,$now);
-            $values=Manager3IdeaValue::forecasts($pdo,$rows,$signals,$now,$settled,$packages);
+            [$signals,$packages,$checks]=self::inputs($pdo,$rows,$now);
+            $values=Manager3IdeaValue::forecasts($pdo,$rows,$signals,$now,$settled,$packages,checks:$checks);
             foreach ($rows as $row) {
                 $cursor=(int)$row['id'];
                 $signal=$signals[$cursor] ?? [];
@@ -62,7 +65,13 @@ final class Manager3ForecastObservations
         if (PHP_SAPI!=='cli' || $pdo->inTransaction()) throw new LogicException('cli_only');
         $work=Manager3IdeaObligations::forForecast($pdo,$rows,$now);
         $signals=Manager3IdeaSignals::actionable($pdo,null,$rows,'admin',$work,$now);
-        return [$signals,Manager3IdeaReminders::forecastPackages($pdo,$rows,$work,$now)];
+        $packages=Manager3IdeaReminders::forecastPackages($pdo,$rows,$work,$now);
+        $recent=array_filter($rows,static fn($r)=>isset($r['first_reply']) && !isset($packages[$r['id']])
+            && ($work[$r['id']]['evidence']['at']??0)>$now-7*86400
+            && ($work[$r['id']]['evidence']['at']??0)<=$now-86400);
+        $reasons=null;
+        $checks=$recent ? Manager3SalesChecks::read($pdo,$recent,$work,$now,$reasons,[],$signals) : [];
+        return [$signals,$packages,$checks];
     }
 
     public static function capture(PDO $pdo, int $now): int
@@ -91,8 +100,8 @@ final class Manager3ForecastObservations
             $visited=true;
             $cursor = (int)array_key_last($rows);
             if ($single && count($rows)===self::PAGE) $next=$cursor;
-            [$signals,$packages] = self::inputs($pdo,array_values($rows),$now);
-            $forecasts = Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages);
+            [$signals,$packages,$checks] = self::inputs($pdo,array_values($rows),$now);
+            $forecasts = Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages,checks:$checks);
             if (!$forecasts) continue;
 
             // Profiles and sales outcomes use the same conversation lock. Only
@@ -177,7 +186,9 @@ final class Manager3ForecastObservations
         $filter = $lock ? 'c.id IN ('.implode(',',array_fill(0,count($lock),'?')).')' : 'c.id>?';
         $sql = "SELECT c.id,c.project_key,c.customer_id,c.customer_channel_id,c.channel,c.external_chat_id,
                 c.source_id,c.manager_id,c.status,c.lead_outcome,c.lead_stage_key,
-                s.id latest_message_id,p.trip_id,p.version,p.profile_sha256,p.created_at $version
+                s.id latest_message_id,p.trip_id,p.version,p.profile_sha256,p.created_at,
+                NOT EXISTS (SELECT 1 FROM messages mr WHERE mr.conversation_id=c.id
+                    AND mr.direction='outbound' AND mr.sender_type='manager') first_reply $version
             FROM conversations c
             JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
                 AND HEX(cc.project_key)=HEX(c.project_key) AND HEX(cc.channel)=HEX(c.channel)

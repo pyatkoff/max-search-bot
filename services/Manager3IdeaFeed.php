@@ -554,9 +554,9 @@ final class Manager3IdeaFeed
                 && $at>$now-self::DAY && $at<=$now && ($input['input_id']??null)===($proof['id']??0);
             $priority=$decision ? 1 : ($purchase?4:5);
         }
-        // The forecast already accounts for fit, departure and decay. Use
-        // customer evidence and finally the dialogue ID to break exact ties.
-        return [$priority,-$value,-$at,$id];
+        // The calibrated forecast leads every sale. Only an exact ruble
+        // tie uses the stage, then the customer evidence and dialogue ID.
+        return [-$value,$priority,-$at,$id];
     }
 
     /** The caller admits the administrator separately. Never manufacture a reason for a hidden row. */
@@ -594,7 +594,7 @@ final class Manager3IdeaFeed
         $facts=$inputs;
         foreach ($facts as $id=>$input) unset($facts[$id]['next_action'],$facts[$id]['ghost_ready']);
         $unsupported=$gaps=$audit ? [] : null;
-        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$facts,$now,$settled,$packages,$gaps,$pair,$unsupported);
+        $values = Manager3IdeaValue::forecasts($pdo,$candidates,$facts,$now,$settled,$packages,$gaps,$pair,$unsupported,$sales);
         if ($pair && $audit) {
             $audit($rows,$work,$inputs,$values,$settled);
             return [];
@@ -692,7 +692,7 @@ final class Manager3IdeaFeed
                     (!empty($entry['idea']['backlog'])?'backlog':'active');
             }
         }
-        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps,$unsupported);
+        if ($audit) $audit($rows,$work,$inputs,$values,$settled ?? [],$entries,$gaps,$unsupported,$calibration);
         return $entries;
     }
 
@@ -713,7 +713,7 @@ final class Manager3IdeaFeed
                 $commercial=isset($values[$id]) && self::commercial($row,$work[$id],$signals[$id]??[],isset($settled[$id]));
                 $card=$cards[$id]??null;
                 $band=match($card['idea_lane']??null) {
-                    'both','sale'=>$card['sort'][0],
+                    'both','sale'=>$card['sort'][1],
                     'urgent','service'=>19,
                     default=>$card ? 20 : 255,
                 };
@@ -770,7 +770,7 @@ final class Manager3IdeaFeed
                     !empty($card['idea']['backlog'])=>'backlog',
                     !in_array($card['idea_lane']??null,['sale','both'],true)=>
                         ($card['idea_lane']??null)==='urgent'?'urgent':'service',
-                    default=>match($card['sort'][0]) {
+                    default=>match($card['sort'][1]) {
                         1=>'decision',2,3,4=>'checkout',5=>'request',7,8=>'review',default=>'sale',
                     },
                 };

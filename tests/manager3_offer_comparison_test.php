@@ -123,6 +123,22 @@ $period=[
 ];
 $run([...$period,$quote],'compared','match',true);
 $run([...$period,$cheaper],'compared','partial',true);
+// The customer answered the owned period question with a replacement
+// departure, outside the initial range. No old return date survives.
+$corrected=array_replace($period,[
+    1=>['customer','12.01.27-17.01.27'],2=>['ai',$prompt('12.01.2027','17.01.2027')],
+    3=>['customer','11.01.27'],15=>['customer','6'],
+]);
+$later=['manager',str_replace('7+1','6+1',$body)];
+$earlier=['manager',str_replace('12.01','11.01',$later[1])];
+if (isset($run([...$corrected,$later],'compared','partial',true)['days'])) throw new RuntimeException('old departure uplift');
+$run([...$corrected,$earlier],'compared','match',true);
+$corrected[3]=['customer','11.01.2027'];
+$run([...$corrected,$later],'compared','partial',true);
+foreach (['11.01.26','31.02.27','11.01.27?','11.01.27 или 14.01.27','11.01.27-16.01.27'] as $unclear) {
+    $run([...array_replace($corrected,[3=>['customer',$unclear]]),$later],'unverified');
+}
+$run([...array_replace($corrected,[2=>['ai',$prompt('12.01','18.01')]]),$later],'unverified');
 $period[3]=['customer','Любой вылет'];
 $run([...$period,$cheaper],'compared','match',true);
 $period[2]=['ai',$prompt('12.01','23.01')];
@@ -158,6 +174,12 @@ $children=[
     ['ai',$qa['nights']],['customer','6–7']
 ];
 $run([...$children,$family],'compared','match',true);
+$monthly=array_replace($children,[9=>['customer','1 год 11 месяцев']]);
+$run([...$monthly,$quote],'compared','partial');
+$run([...$monthly,['manager',str_replace('2 взрослых','2 взрослых 2 ребенка',$body)]],'compared','mismatch');
+$run([...$monthly,$family],'compared','partial');
+$run([...array_replace($monthly,[7=>['customer','2']]),$quote],'unverified');
+$run([...array_replace($monthly,[9=>['customer','1 год 12 месяцев']]),$quote],'unverified');
 $children[5]=['customer','2',['questionnaire_only'=>true]];
 $run([...$children,$family],'unverified');
 $children[5]=['customer','2 взрослых 1 ребенок'];
