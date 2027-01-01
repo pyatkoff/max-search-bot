@@ -86,6 +86,8 @@ final class Manager3DialogueObservations
         $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(350) */ c.id,c.project_key,c.customer_id,c.customer_channel_id,
                 c.channel,c.external_chat_id,c.source_id,c.manager_id,c.status,c.lead_stage_key,c.lead_outcome,
                 s.id latest_message_id,s.sender_id,s.external_message_id,cc.external_user_id,
+                NOT EXISTS (SELECT 1 FROM messages mr WHERE mr.conversation_id=c.id
+                    AND mr.direction='outbound' AND mr.sender_type='manager') first_reply,
                 $hash tail_hash,$clock tail_clock,
                 (SELECT MAX(e.id) FROM conversation_events e WHERE e.conversation_id=c.id) latest_event_id,
                 COALESCE(p.observed_unix,g.observed_unix) prior_at,COALESCE(p.scope_sha256,g.scope_sha256) prior_scope,
@@ -121,9 +123,9 @@ final class Manager3DialogueObservations
         $policy=Manager3ForecastObservations::accessSql($pdo);
         $rows=self::candidateRows($pdo,$policy,$now);
         if (!$rows || hrtime(true)>$deadline) return 0;
-        [$signals,$packages]=Manager3ForecastObservations::inputs($pdo,array_values($rows),$now);
+        [$signals,$packages,$checks]=Manager3ForecastObservations::inputs($pdo,array_values($rows),$now);
         if (hrtime(true)>$deadline) return 0;
-        $values=Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages);
+        $values=Manager3IdeaValue::forecasts($pdo,array_values($rows),$signals,$now,$settled,$packages,checks:$checks);
         $writes=[];
         foreach ($values as $id=>$v) {
             $r=$rows[$id];

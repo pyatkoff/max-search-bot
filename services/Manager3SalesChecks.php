@@ -34,22 +34,31 @@ final class Manager3SalesChecks
     /** Source records and exact clocks are discarded within the batch. */
     public static function read(PDO $pdo,array $rows,array $work,int $now,?array &$reasons,array $reminders,array $inputs): array
     {
-        $allowed=$pendingDays=[];
+        $allowed=$pendingDays=$waitingForms=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
             $ack=($w['evidence']['interest']??null)==='courtesy';
             if ($w['needed'] && !$ack) {
                 // A genuine unanswered turn keeps its own service clock.
-                // Re-read only the original dated input after its day has ended.
                 $input=$inputs[$row['id']]??[];
                 $day=$input['booking_day']??null;
-                if ($day===null || $now<$day+self::DAY
-                    || ($input['input_id']??null)!==$row['latest_message_id']
-                    || ($input['input_id']??null)!==($w['evidence']['id']??0)
-                    || ($input['input_at']??null)!==($w['evidence']['at']??0)
-                    || !in_array($w['series_reason']??null,[null,'booking'],true)
-                    || ($input['next_action']??null)==='no_contact') continue;
-                $pendingDays[$row['id']]=$day;
+                if (($input['next_action']??null)==='no_contact') continue;
+                if ($day!==null && $now>=$day+self::DAY
+                    && ($input['input_id']??null)===$row['latest_message_id']
+                    && ($input['input_id']??null)===($w['evidence']['id']??0)
+                    && ($input['input_at']??null)===($w['evidence']['at']??0)
+                    && in_array($w['series_reason']??null,[null,'booking'],true)) {
+                    $pendingDays[$row['id']]=$day;
+                } elseif ($row['first_reply'] && isset($w['since'],$w['evidence']['at'])
+                    && max($w['since'],$w['evidence']['at'])<=$now-3*self::DAY
+                    && $w['evidence']['at']>=$now-14*self::DAY && empty($w['series_reason'])
+                    && empty($input['support']) && empty($input['ready_to_book']) && !isset($input['idea_preview'])
+                    && !in_array($input['sol']['reason_code']??null,['support','urgent','booking'],true)
+                    && ($input['sol']['priority']??null)!=='high') {
+                    // At three days the normal first reply is in backlog. A
+                    // complete handoff can still have an imminent departure.
+                    $waitingForms[$row['id']]=true;
+                } else continue;
             }
             if ($w['restricted'] || !$row['manager_id']
                 || !$row['customer_channel_id'] || $row['status']!=='manager'
@@ -80,7 +89,8 @@ final class Manager3SalesChecks
                     EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id AND (a.state IS NULL OR a.state NOT IN ('confirmed','cancelled','rejected') OR (a.state='confirmed' AND a.updated_at IS NULL))) uncertain,
                     (SELECT SUBSTR(e.payload_json,1,4096) FROM conversation_events e WHERE e.conversation_id=c.id
                      AND e.event_type='manager_reply_queue' ORDER BY e.id DESC LIMIT 1) resolution,
-                    EXISTS (SELECT 1 FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='waiting_manager') handoff
+                    (SELECT e.id FROM conversation_events e WHERE e.conversation_id=c.id AND e.event_type='waiting_manager'
+                        ORDER BY e.id DESC LIMIT 1) handoff
                     FROM conversations c JOIN customer_channels cc ON cc.id=c.customer_channel_id
                         AND cc.customer_id=c.customer_id AND cc.channel=c.channel AND cc.project_key=c.project_key AND cc.external_user_id<>''
                     WHERE c.id IN ($marks) AND $open LIMIT 50
@@ -126,6 +136,11 @@ final class Manager3SalesChecks
                     if (!empty($pending['follow_up'])) $out[$id]=$pending;
                     continue;
                 }
+                if (isset($waitingForms[$id])) {
+                    $form=self::firstCheck($list,$evidence,$now,false);
+                    if (($form['departure_days']??PHP_INT_MAX)<=3) $out[$id]=$form;
+                    continue;
+                }
                 if ($work[$id]['needed']) continue;
                 $manual=is_int($resolution['through_message_id']??null) && $resolution['through_message_id']>=$evidence['id'];
                 $reason=$manual?'manual':null;
@@ -135,20 +150,29 @@ final class Manager3SalesChecks
             }
         }
         // A restart or reopening may not append a message. Recheck the
-        // latest session boundary only for the retained decisions. A legacy
-        // wall date is enough only when it clearly predates the request.
-        $retained=array_filter($out,static fn(array $v)=>!empty($v['unresolved']));
+        // latest session boundary only for retained decisions and unanswered
+        // requests. A legacy wall date must clearly predate the request.
+        $retained=array_filter($out,static fn(array $v)=>!empty($v['unresolved']) || $v['kind']==='first_check');
         if ($retained) {
             $marks=implode(',',array_fill(0,count($retained),'?'));
-            $clock=ConversationRecordClock::sql('payload_json',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
-            $q=$pdo->prepare("SELECT conversation_id,created_at,$clock AS boundary_unix
-                FROM conversation_events WHERE id IN (SELECT MAX(id) FROM conversation_events
-                    WHERE conversation_id IN ($marks) AND event_type IN
-                    ('bot_started','ai_resumed','conversation_closed','conversation_reopened') GROUP BY conversation_id)");
+            $clock=ConversationRecordClock::sql('s.payload_json',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
+            $q=$pdo->prepare("SELECT c.id conversation_id,s.id boundary_id,s.created_at,$clock AS boundary_unix,
+                    (SELECT m.id FROM messages m WHERE m.conversation_id=c.id
+                        AND m.sender_type='manager' AND m.direction='outbound' ORDER BY m.id LIMIT 1) first_send
+                FROM conversations c LEFT JOIN conversation_events s ON s.id=(SELECT e.id FROM conversation_events e
+                    WHERE e.conversation_id=c.id AND e.event_type IN
+                    ('bot_started','ai_resumed','conversation_closed','conversation_reopened') ORDER BY e.id DESC LIMIT 1)
+                WHERE c.id IN ($marks)");
             $q->execute(array_keys($retained));
             $zone=new DateTimeZone('Europe/Moscow');
             while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
                 $id=(int)$r['conversation_id'];
+                if ($retained[$id]['kind']==='first_check' && $r['first_send']!==null
+                    && $r['first_send']!==$allowed[$id]['latest_message_id']) {
+                    unset($out[$id]);
+                    continue;
+                }
+                if ($r['boundary_id']===null) continue;
                 $at=$retained[$id]['at'];
                 if ($r['boundary_unix']!==null) {
                     if ((int)$r['boundary_unix']<$at) continue;
@@ -253,6 +277,115 @@ final class Manager3SalesChecks
         return ['kind'=>'terms','at'=>$q[0],'priority'=>2]+($selected?['selected'=>true]:[]);
     }
 
+    /** A greeting is a receipt, never a selection. The first actual send
+     * and session boundary are checked for all retained rows in one query.
+     * Only a single unambiguous customer date can affect the private estimate. */
+    private static function firstCheck(array $list,array $evidence,int $now,bool $manual,?array $reply=null): ?array
+    {
+        $at=$evidence['at'];
+        $last=$list[0];
+        if (!$last['handoff'] || $now-$at<self::DAY || (!$manual && $now-$at>14*self::DAY)
+            || in_array($evidence['interest']??null,['decline','pause','ping','courtesy'],true)) return null;
+        if ($reply) {
+            if (!empty($reply[1]['is_bot']) || ($reply[1]['project_key']??'anytour')!=='anytour') return null;
+            if (array_key_exists(ManagerReplyQueueService::SEND_BOUNDARY,$reply[1])) {
+                $boundary=$reply[1][ManagerReplyQueueService::SEND_BOUNDARY];
+                if (($boundary['version']??null)!==1 || ($boundary['customer_message_id']??null)!==$evidence['id']
+                    || ($boundary['request_event_id']??null)!==(int)$last['handoff']) return null;
+            }
+            array_shift($list);
+        }
+        // Never skip another statement or a restart between request and greeting.
+        if (($list[0]['sender_type']??null)==='ai') {
+            $ack=array_shift($list);
+            if ($ack['direction']!=='outbound' || trim((string)$ack['sender_id'])!==''
+                || !($v=self::clean($ack,$now)) || $v[0]<$at || $v[0]>($reply[0]??$now)
+                || ($v[1]['type']??'message')!=='message' || !empty($v[1]['attachments'])
+                || ($v[1]['project_key']??'anytour')!=='anytour'
+                || (!$manual && !ManagerRequestService::isConfirmation($ack['body'],true) && $v[2]!=='Заявка передана')) return null;
+        } elseif (!$reply || !isset($boundary)) return null;
+        if (($list[0]['mid']??null)!==$evidence['id']) return null;
+        $answers=0;$date=false;$departure=null;$complete=false;$fields=[];
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+        foreach ($list as $i=>$m) {
+            if ($m['sender_type']!=='customer' || $m['direction']!=='inbound') continue;
+            $v=self::clean($m,$now);
+            if (!$v || $v[0]>$at || $at-$v[0]>3600 || ($v[1]['type']??'message')!=='message'
+                || !empty($v[1]['is_bot']) || !empty($v[1]['attachments']) || ($v[1]['project_key']??'anytour')!=='anytour'
+                || !$v[2] || $v[2][0]==='/') break;
+            if ((!$i && $v[0]!==$at) || self::stopped($v[2])
+                || in_array(Manager3TurnSignals::classify($v[2],$v[1]),['support','declined'],true)) return null;
+            ++$answers;
+            $prompt=$list[$i+1]??null;
+            $field=$prompt && $prompt['sender_type']==='ai' && $prompt['direction']==='outbound'
+                && trim((string)$prompt['sender_id'])==='' && ($q=self::clean($prompt,$now))
+                && $q[0]<=$v[0] && $v[0]-$q[0]<=3600 && ($q[1]['type']??'message')==='message'
+                && empty($q[1]['attachments']) && ($q[1]['project_key']??'anytour')==='anytour'
+                ? Manager3TripAnswers::prompt((string)$prompt['body']) : null;
+            if ($field && ModeledConversionQuestionnaireContext::accepts($field,$v[2],$v[0])) $fields[$field]=true;
+            // Month-only answers support an internal review, never a countdown.
+            if ($manual && (!$field || $field==='date') && preg_match('~\A(\pL+) (20\d\d)[.]?\z~iu',$v[2],$month)) {
+                $names=explode(' ','январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь');
+                $index=array_search(mb_strtolower($month[1],'UTF-8'),$names,true);
+                $local=(new DateTimeImmutable('@'.$today))->setTimezone(new DateTimeZone('Europe/Moscow'));
+                if ($index===false || $date || (int)$month[2]*100+$index+1<(int)$local->format('Ym')) return null;
+                $date=true;
+                continue;
+            }
+            if ($field!=='date' && !preg_match('~\b(?:с|со|вылет) +\d~iu',$v[2])
+                && !($manual && self::future($v[2],$v[0],$now)!==null)) continue;
+            $trip=Manager3TripFit::request($v[2],$v[0]);
+            if (!isset($trip['from'],$trip['until']) || !empty($trip['unresolved'])
+                || $trip['until']<$today || $date) return null;
+            $date=true;
+            if ($trip['from']===$trip['until']) $departure=intdiv($trip['from']-$today,self::DAY);
+            // A self-contained request can replace four individual form answers.
+            $complete=!$i && isset($trip['min_nights'],$trip['adults'])
+                && preg_match('~\bвылет из \pL{2,}~iu',$v[2]);
+        }
+        // The old manually reviewed form can be incomplete. Never use a
+        // count of arbitrary messages alone to promote a new waiting form.
+        $full=isset($fields['date'],$fields['adults'],$fields['children'],$fields['nights']);
+        if (!$date || (!$complete && !$full && (!$manual || $answers<4)) || (!$manual && $departure===null)) return null;
+        return ['kind'=>'first_check','at'=>$at,'priority'=>1]+($departure===null?[]:['departure_days'=>$departure]);
+    }
+
+    /** The tourist checked the price validity and where to book. Review only
+     * a single short, receipted exchange. This is not a booking decision. */
+    private static function considering(array $list,int $actor,int $now,string $text,string $answer): bool
+    {
+        if (!preg_match('~\b(?:забронировать|бронировать|для бронирования)\b~iu',$text)
+            || !preg_match('~\b(?:сюда|в этот чат|здесь|куда)\b~iu',$text)
+            || !preg_match('~\b(?:писать|написать|обращаться|обратиться)\b~iu',$text)
+            || !preg_match('~\A(?:да|конечно|да,? сюда|пишите сюда)[ .!]*\z~iu',$answer)
+            || preg_match('~[«»">]|https?:|\b(?:не|нет|друг\pL*|позже|отмен\pL*|уже)\b~iu',$text)) return false;
+        $limit=$list[0]['mid'];
+        $last=$now;
+        $start=null;
+        $price=false;
+        foreach (array_slice($list,0,7) as $i=>$m) {
+            $sent=$i%2===0;
+            if (($i && $m['mid']>=$limit) || !($value=self::clean($m,$now))
+                || $value[0]>$last || $value[0]<($start??$value[0])-3600
+                || ($value[1]['type']??'message')!=='message' || !empty($value[1]['attachments'])
+                || ($value[1]['project_key']??'anytour')!=='anytour' || !empty($value[1]['is_bot'])
+                || $m['direction']!==($sent?'outbound':'inbound') || $m['sender_type']!==($sent?'manager':'customer')
+                || ($sent && ((string)$m['sender_id']!==(string)$actor || !trim((string)$m['external_message_id'])))
+                || (!$sent && (string)$m['sender_id']!==(string)$list[1]['sender_id'])
+                || !$value[2] || self::stopped($value[2])) return false;
+            $start??=$value[0];
+            $last=$value[0];
+            $limit=$m['mid'];
+            if ($i<2) continue;
+            if ($sent && Manager3OfferComparison::candidate($m['body'])) return $price;
+            if (mb_strlen($value[2],'UTF-8')>160 || preg_match('~[«»">]|https?:|\b(?:друг\pL*|позже|дорог\pL*|замен\pL*|купил\pL*|не подходит|отлож\pL*)\b~iu',$value[2])
+                || in_array(Manager3TurnSignals::classify($value[2],$value[1]),['support','declined'],true)) return false;
+            if (!$sent && preg_match('~\b(?:до какого (?:времени|числа)|как долго|сколько времени|до когда)\b~iu',$value[2])
+                && preg_match('~\b(?:цен[ауыое]|стоимост[ьи])\b~iu',$value[2])) $price=true;
+        }
+        return false;
+    }
+
     private static function review(array $row,array $list,array $evidence,bool $manual,int $now,?string &$reason,
         ?int $pendingDay=null): ?array
     {
@@ -311,32 +444,10 @@ final class Manager3SalesChecks
         // classes of old work (including an unacknowledged questionnaire).
         if ($photo || $at<=$now-30*self::DAY) return null;
         if (($sent && $pos===1 || !$sent && $pos===0) && ($terms=self::terms($list,$now,(int)$row['manager_id']))) return $terms;
-        if (!$sent && $row['first_reply']) {
-            if (!$last['handoff'] || !$pos || $now-$at<self::DAY) return null;
-            $answers=0;$date=false;
-            foreach ($list as $i=>$m) {
-                if ($m['sender_type']!=='customer' || $m['direction']!=='inbound') continue;
-                // A legacy launch can end the questionnaire without a trusted
-                // clock. Only a verified turn may supply an answer or date.
-                $v=self::clean($m,$now);
-                $meta=$v[1]??json_decode($m['meta']??'',true,32);
-                $type=$meta['type']??'message';
-                if (in_array($type,['start','bot_started'],true) || ($type==='message' && empty($meta['attachments'])
-                    && empty($meta['is_bot']) && preg_match('~^/start(?:\s+\S+)?$~iD',trim((string)$m['body'])))) break;
-                if (!$v || $v[0]>$at || $at-$v[0]>3600 || $type!=='message'
-                    || !empty($v[1]['attachments']) || !$v[2] || $v[2][0]==='/') continue;
-                ++$answers;
-                if (self::future($v[2],$v[0],$now)!==null || preg_match('~\b(?:январь|февраль|март|апрель|май|июнь|июль|август|сентябрь|октябрь|ноябрь|декабрь) 20\d\d\b~iu',$v[2])) $date=true;
-                // A bare date belongs only to its immediately preceding departure prompt.
-                if (!$date && preg_match('~\A[0-9]{1,2}\.[0-9]{2}(?:\.20[0-9]{2})?\.?\z~D',$v[2])
-                    && ($prior=$list[$i+1]??null) && $prior['sender_type']==='ai' && $prior['direction']==='outbound'
-                    && trim((string)$prior['sender_id'])===''
-                    && ($q=self::clean($prior,$now)) && $q[0]<=$v[0] && $v[0]-$q[0]<=3600
-                    && ($q[1]['type']??'message')==='message' && empty($q[1]['attachments'])
-                    && Manager3TripAnswers::prompt((string)$prior['body'])==='date'
-                    && self::future('с '.$v[2],$v[0],$now)!==null) $date=true;
-            }
-            return $answers>=4 && $date ? ['kind'=>'first_check','at'=>$at,'priority'=>1] : null;
+        if (!$sent && $row['first_reply']) return self::firstCheck($list,$evidence,$now,true);
+        if ($sent && $age>=self::DAY && $age<=14*self::DAY && !$manual
+            && preg_match('~\A(?:здравствуйте|добрый (?:день|вечер)|доброе утро)[ .,!–—-]*(?:менеджер подключил(?:ся|ась)[.!]*)?\z~iu',$reply[2])) {
+            return self::firstCheck($list,$evidence,$now,false,$reply);
         }
         if (!$sent) {
             $prior=$list[$pos+1]??null;
@@ -355,7 +466,21 @@ final class Manager3SalesChecks
             return ['kind'=>'changes','at'=>$at,'priority'=>0];
         }
         if ($pos!==1 || $age<self::DAY) return null;
+        if (!$manual && $age<7*self::DAY && self::considering($list,(int)$row['manager_id'],$now,$text,$reply[2]))
+            return ['kind'=>'terms','at'=>$at,'priority'=>2];
         $departure=self::future($text,$at,$now);
+        // A link may be the only trace of a revised selection. Keep the
+        // review tied to the actual request. Never assume a price or fit.
+        if (!$manual && $departure!==null && $departure<=21 && $at>$now-14*self::DAY
+            && preg_match('~\b(?:хочу|хотим|ищу|нужен|подберите|предложите)\b~iu',$text)
+            && preg_match('~\b\d{1,2} *(?:дн(?:я|ей)|ноч(?:ь|и|ей))\b~iu',$text)
+            && Manager3TripFit::destination($text)!==null
+            && !preg_match('~[«»">]|https?:|\b(?:не|нет|если|может|возможно|позже|отлож\pL*|подума\pL*)\b~iu',$text)
+            && preg_match('~\b(?:подборк\pL*|рассмотреть варианты (?:вашего )?отдыха)\b~iu',$reply[2])
+            && preg_match('~https://[^\s<>]+~iu',$reply[2])
+            && !ManagerSelectionPackagePrice::parse($last['body'])) {
+            return ['kind'=>'opportunity','at'=>$at,'priority'=>0];
+        }
         // Asking for cheaper alternatives with new, imminent dates can
         // outlive a generic answer about the price floor. Require the exact
         // preceding selection. No quoted amount or consent is carried over.

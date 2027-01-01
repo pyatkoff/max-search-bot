@@ -65,7 +65,7 @@ final class Manager3IdeaOutreach
             if (($forecast && isset($item['checkout'])) || (!empty($item['selection_sent']) && ($forecast || $item['last_touch']>$now-7*86400))
                 || ($forecast && !empty($item['estimate_only']))) {
                 $offers[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,
-                    'selection_sent'=>true,'estimate_only'=>true,'offer_gap'=>true,'form_city'=>true,'checkout'=>true]);
+                    'selection_sent'=>true,'estimate_only'=>true,'inspection'=>true,'offer_gap'=>true,'form_city'=>true,'checkout'=>true]);
             }
         }
         return $offers;
@@ -99,7 +99,8 @@ final class Manager3IdeaOutreach
                         // A historical navigation event remains a hard stop
                         // for every reminder, including reprice and seasonal.
                         if (isset($item['package_rub'],$item['options'])) {
-                            $out[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,'offer_gap'=>true,'form_city'=>true])
+                            $out[$id]=array_intersect_key($item,['last_touch'=>true,'package_rub'=>true,'options'=>true,
+                                    'inspection'=>true,'offer_gap'=>true,'form_city'=>true])
                                 + ['estimate_only'=>true,'contact_blocked'=>true];
                         }
                         continue;
@@ -379,12 +380,16 @@ final class Manager3IdeaOutreach
                         $item['options']=$options;
                         $item['package_rub']=min(array_column($options,'amount'));
                         $item['selection_sent']=true;
+                        if ($forecast) $item['inspection']=true;
                     } elseif (!empty($checkout)) {
                         $item['checkout']=true;
                     } elseif ($forecast && ($quote=self::inclusiveQuote($body,$at,$now))) {
                         $item['options']=$quote;
                         $item['package_rub']=min(array_column($quote,'amount'));
                         $item['estimate_only']=true;
+                        // Only a complete priced option and a real customer
+                        // message after any navigation reach this branch.
+                        $item['inspection']=true;
                     } elseif ((!str_contains($body,'📅') || !str_contains($body,'🔥'))
                         && ((is_string($meta['tour_selection'] ?? null) && preg_match('/\A[a-f0-9]{32}\z/D',$meta['tour_selection']))
                         || (preg_match('~https://[^\s<>]+~iu',$body) && preg_match('/\bподборк\pL*\b/iu',$body)

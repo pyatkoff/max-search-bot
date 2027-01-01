@@ -795,13 +795,20 @@ final class Manager3OfferComparison
                     if (($pair['from'] ?? null)!==$out['from'] || ($pair['until'] ?? null)!==$out['until']) return null;
                     $answer='trip';
                 }
-                if (!$answer) return null;
+                $correction=null;
+                if (!$answer && !$legacy && $cursor>=2 && self::prompt($turns[$cursor-2]['text'],false)==='date'
+                    && ModeledConversionQuestionnaireContext::accepts('date',trim($turns[$cursor-1]['text']),$turns[$cursor-1]['at'])) {
+                    $correction=Manager3TripAnswers::periodDeparture($text,$a['at']);
+                }
+                if (!$answer && $correction===null) return null;
                 foreach (['from'=>1,'until'=>2] as $key=>$index) {
                     $d=(new DateTimeImmutable('@'.$out[$key]))->setTimezone(new DateTimeZone('Europe/Moscow'));
                     if ($m[$index]!==$d->format(strlen($m[$index])===5?'d.m':'d.m.Y')) return null;
                 }
                 unset($out['return_by']);
-                if ($answer==='trip') {
+                if ($correction!==null) {
+                    $out['from']=$out['until']=$correction;
+                } elseif ($answer==='trip') {
                     $out['return_by']=$out['until'];
                     $out['until']=$out['from'];
                 } elseif ($answer==='window') $seen['window']=$q['text'];
@@ -858,6 +865,14 @@ final class Manager3OfferComparison
                 $text=$m[1].'-28';
             }
             if ($field==='ages') {
+                // Years and months describe one child, never two. A quote
+                // can contradict the count but cannot confirm the age tariff.
+                if (!$legacy && ($out['children']??null)===1 && $cursor>=2
+                    && self::prompt($turns[$cursor-2]['text'],false)==='children'
+                    && preg_match(Manager3TripAnswers::MONTH_AGE,$text)) {
+                    $out['unresolved']=true;
+                    continue;
+                }
                 if (empty($out['children']) || preg_match_all('~\d+~',$text)!==$out['children']
                     || !preg_match('~\A(?:[0-9]|1[0-7])(?:\s*(?:,|и)\s*(?:[0-9]|1[0-7])){0,2}(?:\s+(?:год|года|лет))?[.]?\z~iu',$text) || ($legacy && preg_match('~год~iu',$text))) return null;
             } elseif (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) return null;

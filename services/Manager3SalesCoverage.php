@@ -48,8 +48,9 @@ final class Manager3SalesCoverage
         $top=array_fill_keys($prefix,true);
         $inside=array_intersect_key($keys,$top);
         $outside=array_diff_key($keys,$top);
-        $floor=$inside ? max(array_column($inside,1)) : null;
-        $higher=$floor===null ? 0 : count(array_filter($outside,static fn($k)=>$k[1]<$floor));
+        // Expected rubles are negated so that the best forecast sorts first.
+        $floor=$inside ? max(array_column($inside,0)) : null;
+        $higher=$floor===null ? 0 : count(array_filter($outside,static fn($k)=>$k[0]<$floor));
         $missed=array_diff_key($signals,$keys);
         $other=array_count_values(array_diff_key($signals,$top));
         return ['sales_total'=>count($keys),'sales_top50'=>count($inside),'sales_after50'=>count($outside),

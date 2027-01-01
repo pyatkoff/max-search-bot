@@ -1,0 +1,96 @@
+<?php
+declare(strict_types=1);
+
+// Reuse the smart-feed fixture and the same turn clocks in both roles.
+(static function() use ($pdo,$seed,$booking,$now,$day,$utc,$stamp,$testCards):void {
+    $request='С 15 июня на 10 ночей 2 взрослых.Вылет из Москвы';
+    $greeting='Добрый день -Менеджер подключился.';
+    $seed(921,'working',11,$request,null,$greeting);
+    $touch=$now-11*$day;
+    $handoff=$touch-60;
+    $ack=$pdo->quote(ManagerRequestService::onlineMessageText(true));
+    $boundary=$stamp($touch,[ManagerReplyQueueService::SEND_BOUNDARY=>
+        ['version'=>1,'customer_message_id'=>92100,'request_event_id'=>4921]]);
+    $pdo->mutate("UPDATE messages SET id=92102,metadata_json=".$pdo->quote($boundary)." WHERE id=92101;
+        INSERT INTO messages VALUES(92101,921,'outbound','ai',$ack,'".$utc($handoff)."','telegram',"
+            .$pdo->quote($stamp($handoff)).",NULL,'ack');
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(4921,921,'waiting_manager','customer',".$pdo->quote($stamp($handoff)).",'".$utc($handoff)."')");
+    $check=static function(int $time) use ($pdo):array {
+        $rows=$pdo->query("SELECT c.*,
+            (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id=c.id) latest_message_id,
+            NOT EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=c.id AND m.sender_type='manager') first_reply
+            FROM conversations c WHERE c.id=921")->fetchAll(PDO::FETCH_ASSOC);
+        $work=Manager3IdeaObligations::read($pdo,1,'manager',$rows,$time);
+        $inputs=Manager3IdeaSignals::actionable($pdo,1,$rows,'manager',$work,$time);
+        return Manager3SalesChecks::read($pdo,$rows,$work,$time,$reasons,[],$inputs)[921]??[];
+    };
+    $private=static function(int $time) use ($pdo,$testCards,$utc):bool {
+        $owner=$testCards($time)[921]??[];
+        $admin=array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($time)),null,'id')[921]??[];
+        return ($owner['idea']??null)===['action'=>'check_offer','reason'=>'review','ghost'=>false,'sales_check'=>'first_check']
+            && $owner['idea_lane']==='sale' && $owner['idea_next']==='review' && $owner['turn']===null
+            && $owner['due']===null && $owner['task_id']===null && !isset($owner['deferral'])
+            && $owner['idea']===($admin['idea']??null) && $owner['sort']===$admin['sort'];
+    };
+    preparedReplyCheck('Only a private review follows a single receipted greeting without a substantive answer',
+        $private($now) && $check($now)['departure_days']===177 && !$check($touch+$day-1) && !$check($touch+14*$day+1));
+    $pdo->mutate("UPDATE messages SET text='Добрый день! Уже отправил подборку' WHERE id=92102");
+    preparedReplyCheck('A substantive response cannot be interpreted as a greeting',!$check($now));
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($greeting).",external_message_id='' WHERE id=92102");
+    preparedReplyCheck('A missing greeting receipt is not a first check',!$check($now));
+    $pdo->mutate("UPDATE messages SET external_message_id='ok' WHERE id=92102;
+        INSERT INTO messages VALUES(92099,921,'outbound','manager','Уже отвечали','".$utc($touch-180)."','telegram',"
+            .$pdo->quote($stamp($touch-180)).",'1','prior')");
+    preparedReplyCheck('A subsequent greeting cannot rewind an earlier manager exchange',!$check($now));
+    $pdo->mutate("DELETE FROM messages WHERE id=92099;
+        UPDATE messages SET text='Возможно с 21 декабря на 7 ночей 2 взрослых. Вылет из Москвы' WHERE id=92100");
+    preparedReplyCheck('A hypothetical date cannot create a first response review',!$check($now));
+
+    $today=strtotime('2026-12-31 21:00:00 UTC');
+    $now=$today+12*3600;
+    $at=$now-4*$day;
+    $pdo->mutate("DELETE FROM messages WHERE conversation_id=921;
+        UPDATE conversation_events SET payload_json=".$pdo->quote($stamp($at)).",created_at='".$utc($at)."' WHERE id=4921;
+        UPDATE conversations SET last_message_at='".$utc($at)."' WHERE id=921");
+    $form=[];
+    foreach (['city'=>'Сочи','country'=>'Египет','adults'=>'2','children'=>'Нет','date'=>'02.01.2027','nights'=>'7'] as $field=>$answer) {
+        $form[]=ModeledConversionQuestionnaireContext::QUESTIONS[$field];
+        $form[]=$answer;
+    }
+    $form[]=ManagerRequestService::onlineMessageText(true);
+    foreach ($form as $i=>$text) {
+        $bot=$i%2===0;
+        $role=$bot?"'outbound','ai'":"'inbound','customer'";
+        $sender=$bot?'NULL':"'guest921'";
+        $t=$at-30*(12-$i);
+        $meta=$stamp($t,$i===12?['ghost_handoff_ack_for'=>92111,'has_buttons'=>true]:[]);
+        $pdo->mutate("INSERT INTO messages VALUES(".(92100+$i).",921,$role,".$pdo->quote($text).",'".$utc($t)."',
+            'telegram',".$pdo->quote($meta).",$sender,'event$i')");
+    }
+    $midnight=$today+$day;
+    preparedReplyCheck('A completed waiting questionnaire with imminent departure survives the three-day backlog cutoff',
+        $private($now) && $check($today-1)['departure_days']===2 && $check($today)['departure_days']===1
+        && $check($now)['departure_days']===1 && !$check($at+3*$day-1));
+    $expected=static fn()=>Manager3IdeaFeed::indexBatch($pdo,2,[921],$now)[921][1];
+    $waiting=$expected();
+    $done=$stamp($at+30,['current'=>['through_request_event_id'=>4921,'through_message_id'=>92112]]);
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+        VALUES(4922,921,'manager_reply_queue','manager',1,".$pdo->quote($done).")");
+    preparedReplyCheck('A manually cleared form keeps its exact departure through Moscow midnight and expires the next night',
+        $private($now) && $check($midnight-1)['departure_days']===1 && $check($midnight)['departure_days']===0
+        && $private($midnight+$day-1) && !$check($midnight+$day));
+    $cleared=$expected();
+    $pdo->mutate("UPDATE messages SET text='Из какого города планируете вылет?' WHERE id=92108");
+    preparedReplyCheck('A confirmed imminent departure refines the shared index amount both before and after queue clearance',
+        $waiting===$cleared && $cleared>$expected());
+    preparedReplyCheck('An unrelated prompt cannot promote a numeric answer to a departure',!$check($now));
+    $pdo->mutate("UPDATE messages SET text='Какая ориентировочная дата вылета?' WHERE id=92108;
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(4923,921,'conversation_reopened','manager',".$pdo->quote($stamp($now-60)).",'".$utc($now-60)."')");
+    preparedReplyCheck('An event-only restart also removes an earlier first check',!$check($now));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id=4923");
+    $booking(921,'Вылет 02.01.2027');
+    preparedReplyCheck('A recorded booking blocks the review despite the near departure date',!$check($now));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2027-01-01 10:00:00' WHERE id=921");
+})();

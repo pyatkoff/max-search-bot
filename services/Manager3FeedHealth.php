@@ -99,7 +99,8 @@ final class Manager3FeedHealth
         $offerFailures=$topOffers=$dateChanges=0;
         $priorFits=$salesKeys=$attention=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
-        $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
+        $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,
+            array $gaps,array $unsupported,array $calibration)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
                 &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared,
                 &$offers,&$offerGaps,&$offerFailures,&$priorFits,&$dateChanges,&$salesKeys,&$attention): void {
@@ -167,7 +168,10 @@ final class Manager3FeedHealth
                 if (isset($expected[$id])) ++$duplicates;
                 $expected[$id]=true;
                 if (empty($entry['deferral']['defer_until']) && in_array($entry['idea_lane']??null,['sale','both'],true)) {
-                    $salesKeys[$id]=$entry['sort'];
+                    // Reconstruct the reference order from the original forecasts
+                    // and the same calibration snapshot, independently of the
+                    // leading field in the actual page key.
+                    $salesKeys[$id]=[0=>-Manager3ForecastCalibration::value($values[$id],$calibration)]+$entry['sort'];
                 }
                 if (!empty($entry['idea']['backlog'])) {
                     ++$focus['backlog'];
@@ -212,7 +216,7 @@ final class Manager3FeedHealth
         $selling=array_filter($first,static fn($r)=>empty($r['deferral']['defer_until'])
             && in_array($r['idea_lane']??null,['sale','both'],true));
         $focus+=Manager3SalesCoverage::summary($salesKeys,$attention,array_map('intval',array_column(array_slice($selling,0,50),'id')));
-        if ($focus['sales_order_errors']) $consistent=false;
+        if ($focus['sales_order_errors'] || $focus['sales_above_floor']) $consistent=false;
         foreach (array_slice($selling,0,10) as $card) {
             $idea=$card['idea'];
             if (isset($idea['backlog']) || !empty($card['deferral']['defer_until'])) $consistent=false;

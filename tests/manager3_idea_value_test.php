@@ -354,6 +354,40 @@ foreach (["UPDATE messages SET text='3' WHERE id=94","UPDATE messages SET text='
 }
 $pdo->exec('ROLLBACK TO party_answers; RELEASE party_answers');
 
+// Exercise the direct pricing path before the history comparison. The
+// later answers would also fit the old date if the period prompt were lost.
+$left=gmdate('d.m.Y',$departure+10800);
+$right=gmdate('d.m.Y',$departure+5*86400+10800);
+$correctedForm=[87=>'Когда планируете отдых? Можно указать примерные даты.',88=>"$left-$right",
+    89=>"Что означают эти даты?\n«Даты поездки» — нужно вылететь $left и вернуться $right.\n"
+        ."«Любой вылет» — можно вылететь в любой день с $left по $right.\nНапишите подходящий вариант или «Позвать менеджера».",
+    90=>gmdate('d.m.y',$departure-86400+10800),91=>'Из какого города планируете вылет?',92=>'Казань',
+    93=>'Куда хотите поехать?',94=>'Египет',95=>'Сколько будет взрослых туристов?',96=>'2',
+    97=>'Будут дети? Если да — сколько?',98=>'Нет',99=>'На сколько ночей планируете поездку?',100=>'6'];
+$correctedQuote=$delivered;
+$correctedQuote['options'][0]=['nights'=>6,'city_key'=>Manager3OfferGap::cityKey('Казань'),
+    'destination'=>'Египет','adults'=>2,'children'=>0]+$delivered['options'][0];
+foreach ([false,true] as $withChild) {
+    $pdo->exec('SAVEPOINT corrected_form');
+    $form=$correctedForm;
+    if ($withChild) array_splice($form,-3,1,['1','Сколько лет детям?','1 год 11 месяцев']);
+    $answer=$journalAnswers(array_combine(range(101-count($form),100),$form));
+    $compareCorrected=static fn(array $offer)=>Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$answer]],
+        $reviewAt,$settled,[10=>$offer])[10]['fit']??null;
+    $sameDay=$correctedQuote;
+    $sameDay['options'][0]['departure']-=86400;
+    valueCheck($compareCorrected($correctedQuote)===($withChild?'mismatch':'partial')
+        && $compareCorrected($sameDay)===($withChild?'mismatch':'match'),
+        'verified corrected day and explicit child count survive later hotel-night answers');
+    foreach (($withChild?[87,88,97,98]:[88,89,90]) as $missing) {
+        $pdo->exec("SAVEPOINT missing_answer; UPDATE modeled_conversion_profile_sources SET source_status='removed' WHERE source_id=$missing");
+        valueCheck($compareCorrected($sameDay)!=='match' && $compareCorrected($correctedQuote)!=='match',
+            'losing a clarification cannot confirm a quote from later answers alone');
+        $pdo->exec('ROLLBACK TO missing_answer; RELEASE missing_answer');
+    }
+    $pdo->exec('ROLLBACK TO corrected_form; RELEASE corrected_form');
+}
+
 // Keep the live bot wording local to the private forecast. Verify every
 // intervening message before a prior date can affect an option.
 $pairs=new ReflectionMethod(Manager3TripAnswers::class,'pairs');
@@ -1229,6 +1263,10 @@ valueCheck($parseRange($rangeForm)===['from'=>$d1,'until'=>$d1],
     'fixed trip dates in a confirmed questionnaire do not turn the return into a possible departure');
 valueCheck($parseRange(array_replace($rangeForm,[3=>'Любой вылет']))===['from'=>$d1,'until'=>$d1+7*86400],
     'an explicit flexible departure keeps its window');
+$correctedRange=array_replace($rangeForm,[3=>'03.01.32']);
+valueCheck($parseRange($correctedRange)===['from'=>$d1-86400,'until'=>$d1-86400]
+    && !$parseRange($correctedRange,3) && !$parseRange(array_replace($correctedRange,[1=>'05.01-11.01'])),
+    'a replacement day must follow its own verified range even across New Year');
 foreach ([[1=>'03.01-11.01'],[3=>'Не знаю'],[2=>'Даты?'],[13=>'9'],[0=>'Привет'],[7=>'Не знаю']] as $invalid) {
     valueCheck(!$parseRange(array_replace($rangeForm,$invalid)),'broken, inconsistent or impossible periods are not verified departures');
 }

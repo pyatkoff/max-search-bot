@@ -168,7 +168,8 @@ function publicManager3Inventory(array $value): array
             || $summary['sales_unlisted_handoff']>$summary['sales_unlisted']
             || $summary['sales_unlisted']+$total>$summary['open']
             || $summary['sales_outside_booking']+$summary['sales_outside_soon']>$summary['sales_unlisted']+$summary['sales_after50']
-            || ($summary['ok'] && ($summary['sales_order_errors'] || $summary['sales_top50']!==min(50,$total)))) return ['ok'=>false];
+            || ($summary['ok'] && ($summary['sales_order_errors'] || $summary['sales_above_floor']
+                || $summary['sales_top50']!==min(50,$total)))) return ['ok'=>false];
     }
     if (isset($summary['all_individual'])) {
         $reasons=0;

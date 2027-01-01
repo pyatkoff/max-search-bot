@@ -141,6 +141,10 @@ final class Manager3IdeaReminders
         $package=['id'=>(int)$row['latest_message_id'],'at'=>$contact['last_touch'],'rub'=>$contact['package_rub'],
             'options'=>$contact['options'] ?? [],'estimate_only'=>!empty($contact['estimate_only'])];
         if ($candidate && !$package['estimate_only'] && $package['options']) $package['potential']=true;
+        if (!empty($contact['inspection']) && $package['options']) {
+            $package['inspection']=true;
+            $package['potential']=true;
+        }
         return $package;
     }
 
@@ -149,7 +153,8 @@ final class Manager3IdeaReminders
      * price nor a matching historical offer is a reason to interrupt the manager. */
     public static function potential(array $row,array $work,?array $forecast,?array $estimate,bool $settled,int $now): ?array
     {
-        if ($settled || empty($estimate['potential']) || ($estimate['estimate_only'] ?? true) || empty($estimate['options'])
+        if ($settled || empty($estimate['potential']) || empty($estimate['options'])
+            || (($estimate['estimate_only'] ?? true) && empty($estimate['inspection']))
             || ($estimate['id'] ?? null)!==(int)$row['latest_message_id'] || $row['status']!=='manager'
             || !in_array($row['lead_outcome'],[null,'open'],true) || in_array($row['lead_stage_key'],['won','lost','booking'],true)
             || $work['restricted'] || $work['needed'] || $work['task_id']!==null || !empty($work['new_handoff'])) return null;
@@ -162,20 +167,35 @@ final class Manager3IdeaReminders
             || !empty($input['trip']['unresolved']) || ($input['end'] ?? PHP_INT_MAX)<=$now) return null;
 
         if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['priced']) || empty($forecast['contextual'])
-            || ($forecast['fit'] ?? null)!=='match' || ($forecast['days'] ?? 0)<1
-            || ($forecast['value_rub'] ?? 0)<=Manager3IdeaValue::general()['value_rub']
+            || ($forecast['days'] ?? 0)<1 || ($forecast['value_rub'] ?? 0)<1 || !empty($forecast['offer_window_conflict'])
             || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
             || !empty($forecast['aged']) || !empty($forecast['behavioural']) || !empty($forecast['history_only'])) return null;
 
-        // Keep the normal day 1–7 calendar intact. Earlier internal checks
-        // require both imminent departure and time for the customer to reply.
+        // The 1–7 day delivery calendar runs first. An otherwise quiet
+        // opportunity must not disappear simply because its expected value
+        // is smaller than the generic prior. The shared sort handles that.
         $quiet=$now-$last;
-        if ($quiet<6*3600 || ($quiet<self::DAY && $forecast['days']>7)
-            || ($quiet>=self::DAY && $quiet<7*self::DAY)) return null;
+        if ($quiet<6*3600 || $quiet>Manager3IdeaValue::ACTIVITY_WINDOW) return null;
+        $fit=$forecast['fit']??'unknown';
+        if ($quiet<self::DAY && ($forecast['days']>7 || $fit!=='match' || !empty($estimate['estimate_only'])
+            || $forecast['value_rub']<=Manager3IdeaValue::general()['value_rub'])) return null;
+        // Without confirmed fit, only inspect the manager's own delivery
+        // immediately before departure. Never merge dates and sums across
+        // two different options. No repricing, drafting or contact action.
+        $uncertain=$fit==='unknown';
+        if ($uncertain && $forecast['days']>3) return null;
+        if (!$uncertain && !in_array($fit,['match','partial'],true)) return null;
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0)->getTimestamp();
+        $matched=false;
         foreach ($estimate['options'] as $option) {
-            if (($option['departure'] ?? 0)>$now) return self::review($row,['last_touch'=>$last]);
+            if (!is_int($option['amount']??null)) continue;
+            $base=min(ModeledConversionDealValue::CAP,(int)round($option['amount']*ModeledConversionDealValue::COMMISSION_RATE));
+            if ($base!==($forecast['base_rub']??null)) continue;
+            // Equal rounded (or capped) commissions cannot identify a date.
+            if ($uncertain && ($option['departure']??null)!==$today+$forecast['days']*self::DAY) return null;
+            if (($option['departure']??0)>$now) $matched=true;
         }
-        return null;
+        return $matched ? self::review($row,['last_touch'=>$last]) : null;
     }
 
     /** A check of our own answer, not a contact reminder. No earlier price,

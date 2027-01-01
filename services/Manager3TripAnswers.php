@@ -14,6 +14,17 @@ final class Manager3TripAnswers
 {
     public const PERIOD='~\AЧто означают эти даты\?\R«Даты поездки» — нужно вылететь (\d\d\.\d\d(?:\.\d{4})?) и вернуться (\d\d\.\d\d(?:\.\d{4})?)\.\R'
         .'«Любой вылет» — можно вылететь в любой день с \1 по \2\.\RНапишите подходящий вариант или «Позвать менеджера»\.\z~uD';
+    public const MONTH_AGE='~\A(?:(?:1[0-7]|[0-9])\s*(?:лет|год(?:а)?)\s+)?(?:1[01]|[1-9])\s*месяц(?:а|ев)?[.]?\z~iuD';
+
+    /** A single replacement date, never a new window or an inferred year.
+     * Both readers must also verify the original pair against the prompt. */
+    public static function periodDeparture(string $text,int $at): ?int
+    {
+        if (!preg_match('~\A\d{1,2}\.\d\d\.(?:20)?\d\d\z~D',$text)
+            || !ModeledConversionQuestionnaireContext::accepts('date',$text,$at)) return null;
+        $day=Manager3TripFit::request($text,$at);
+        return ($day['from']??0)>$at && $day['from']===$day['until'] ? $day['from'] : null;
+    }
 
     /** The journal adapter records message identities independently of the
      * semantic extractor. An identity alone never admits a body or a price. */
@@ -356,9 +367,18 @@ final class Manager3TripAnswers
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
+            $periodPrompt=$q && preg_match(self::PERIOD,trim($q['body']),$bounds);
             if (!$a || !$q || $a['sender_type']!=='customer' || $a['direction']!=='inbound'
                 || $q['sender_type']!=='ai' || $q['direction']!=='outbound' || $q['at']>$a['at'] || $a['at']>$last
-                || !self::usable($q,null) || !self::usable($a,$refs)) break;
+                || !self::usable($q,null) || !self::usable($a,$refs)) {
+                // A missing clarification cannot make the rest a complete
+                // match. A surviving answer alone grants no timing either.
+                if ($periodPrompt || ($q && self::prompt($q['body'])==='ages')) return [];
+                if (!$q && $a && $a['sender_type']==='customer' && self::usable($a,$refs)
+                    && (self::periodDeparture(trim($a['body']),$a['at'])!==null
+                        || preg_match(self::MONTH_AGE,trim($a['body'])))) return [];
+                break;
+            }
             $last=$q['at'];
             if ($complete && $i===0 && preg_match('~\A(?:Направление — [\pL -]{2,45}\. )?Вылет в [а-яё]{3,10}\. Когда определитесь с днём, напишите число для поиска на сайте\.\z~iuD',trim($q['body']))
                 && preg_match('~\A([1-9]|[12]\d|3[01])\s*[-–—]\s*([1-9]|[12]\d|3[01])\z~uD',trim($a['body']),$window)
@@ -387,12 +407,16 @@ final class Manager3TripAnswers
                 return [];
             }
             if ($complete && preg_match('~\A(?:Место отдыха — [\pL, -]{2,45}\. )?Сколько взрослых поедет\?\z~uD',trim($q['body']))) $field='adults';
-            // With a pending form only, bind a period choice to the adjacent
-            // original answer. Prompt dates alone are not customer evidence.
+            // Bind a period choice to the adjacent original answer. Do not
+            // approve a quote on the later nights and passenger count alone.
             if ($period!==null && $field!=='date') return [];
-            if ($handoff && preg_match(self::PERIOD,trim($q['body']),$bounds)) {
+            if ($periodPrompt) {
                 if (isset($seen['date'])) return [];
                 $choice=mb_strtolower(trim($a['body']),'UTF-8');
+                $correction=self::periodDeparture($choice,$a['at']);
+                // Other period choices can set a return constraint. Leave
+                // their quote assessment to the full history comparison.
+                if (!$handoff && $correction===null) return [];
                 $literal='(\d{1,2}\.\d\d(?:\.\d{4})?)';
                 if ($complete && !isset($out['min_nights'])
                     && preg_match('~\A([а-яё]{3,15}) '.$literal.' и вернуться '.$literal.'[.]?\z~uD',$choice,$reply)
@@ -401,7 +425,7 @@ final class Manager3TripAnswers
                     $return=Manager3TripFit::request($reply[2].'-'.$reply[3],$a['at']);
                     $choice='даты поездки';
                 }
-                if (!in_array($choice,['даты поездки','любой вылет'],true)) return [];
+                if ($correction===null && !in_array($choice,['даты поездки','любой вылет'],true)) return [];
                 $period=[$choice,$bounds[1],$bounds[2]];
                 continue;
             }
@@ -410,13 +434,14 @@ final class Manager3TripAnswers
             if ($field==='ages') {
                 $age='(?:1[0-7]|[0-9])';
                 $answer=trim($a['body']);
-                if ($handoff && $ageCount===null && preg_match('~\A(?:'.$age.'\s*(?:лет|год(?:а)?)\s+)?(?:1[01]|[1-9])\s*месяц(?:а|ев)?[.]?\z~iuD',$answer)) {
+                if ($ageCount===null && preg_match(self::MONTH_AGE,$answer)) {
+                    if (!$handoff) $out['unresolved']=true;
                     $ageCount=1;
                     continue;
                 }
                 $labeled=$age.'\s*(?:лет|год(?:а)?)';
                 if ($ageCount!==null || (!preg_match('~\A'.$age.'(?:\s*(?:,|и)\s*'.$age.'){0,2}(?:\s+лет)?[.]?\z~iu',$answer)
-                    && !($handoff && preg_match('~\A'.$labeled.'(?:(?:\s+и\s+|\s+|\s*,\s*)'.$labeled.'){0,2}[.]?\z~iu',$answer)))) break;
+                    && !($handoff && preg_match('~\A'.$labeled.'(?:(?:\s+и\s+|\s+|\s*,\s*)'.$labeled.'){0,2}[.]?\z~iu',$answer)))) return [];
                 $ageCount=preg_match_all('~[0-9]+~',$answer);
                 continue;
             }
@@ -430,7 +455,7 @@ final class Manager3TripAnswers
                     $ageCount=null;
                     continue;
                 }
-                if ($field!=='children' || (int)trim($a['body'])!==$ageCount) break;
+                if ($field!=='children' || (int)trim($a['body'])!==$ageCount) return [];
                 $familyCount=$ageCount;
                 $ageCount=null;
             }
@@ -484,7 +509,9 @@ final class Manager3TripAnswers
                         $day=(new DateTimeImmutable('@'.$dates[$key]))->setTimezone(new DateTimeZone('Europe/Moscow'));
                         if ($day->format(strlen($period[$part])===5?'d.m':'d.m.Y')!==$period[$part]) return [];
                     }
-                    if ($period[0]==='даты поездки') {
+                    if ($correction!==null) {
+                        $dates=['from'=>$correction,'until'=>$correction];
+                    } elseif ($period[0]==='даты поездки') {
                         if (isset($return) && $return===$dates && isset($city,$out['destination'],$out['adults'],$out['children'])) {
                             // Repeating both dates with a return but no clear
                             // departure verb establishes no exact departure.

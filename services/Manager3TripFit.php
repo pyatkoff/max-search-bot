@@ -230,7 +230,7 @@ final class Manager3TripFit
         return true;
     }
 
-    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true,wrong_origin?:true,unknown_origin?:true}|array{} */
+    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true,wrong_origin?:true,unknown_origin?:true,unknown_children?:true}|array{} */
     public static function compare(array $request,array $options,int $now): array
     {
         if ($now<946684800 || $now>4102444800 || !self::validParty($request)) return [];
@@ -300,6 +300,7 @@ final class Manager3TripFit
                 if ($wrongParty) $best['wrong_party']=true;
                 if ($wrongOrigin) $best['wrong_origin']=true;
                 if ($unknownOrigin) $best['unknown_origin']=true;
+                if (($party['children']??0)>0 && !isset($option['children'])) $best['unknown_children']=true;
             }
         }
         return $best;
