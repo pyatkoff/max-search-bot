@@ -40,12 +40,14 @@ function catalogEntry(int $id,array $in,string $offer,string $actor='system'): a
         ->execute([$id,$actor,json_encode(['catalog_entry_id'=>$entry,'offer_id'=>$offer])]);
     return $in+['catalog_entry_id'=>$entry,'catalog_offer_id'=>$offer];
 }
-function catalogDraftPosts(int $id): array {
+function catalogDraftPosts(int $id,?array &$intent=null,bool $incomplete=false): array {
     global $pdo;
     require_once dirname(__DIR__).'/services/ManagerAiDraftReferenceContext.php';
     $conversation=$pdo->query("SELECT * FROM conversations WHERE id=$id")->fetch();
-    $context=['conversation_id'=>$id,'as_of_message_id'=>1,'messages'=>[]];
-    return ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context)->forContext($context)['origin_posts'];
+    $context=['conversation_id'=>$id,'as_of_message_id'=>1,'messages'=>[],'history_incomplete'=>$incomplete];
+    $data=ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context,SourceHotelIntentService::projection($id))->forContext($context);
+    $intent=$data['hotel_request_intent'] ?? null;
+    return $data['origin_posts'];
 }
 function catalogChoose(array $in,string $callback,string $input): bool {
     return SourceHandlingService::handle(['platform'=>'max','type'=>'callback','callback_data'=>$callback,'callback_id'=>$input,'user'=>$in['user']]);
@@ -60,6 +62,11 @@ catalogCheck(catalogChoose($entry,$button,'choice.1') && count($sent)===2 && str
 $projection=SourceHotelIntentService::projection($id);
 catalogCheck($projection['status']==='catalog_hotel' && $projection['offer_id']==='max_228'
     && !isset($projection['publication_id']) && !isset($projection['token']),'confirmed catalog choice without post or token');
+catalogDraftPosts($id,$intent);
+catalogCheck($intent===['status'=>'catalog_hotel','source_hotel_name'=>$projection['source_hotel_name']],
+    'draft reference carries only the applied catalog choice and hotel name');
+catalogDraftPosts($id,$intent,true);
+catalogCheck($intent===null,'partial history cannot confirm that a catalog choice is still current');
 $summary=ManagerHandoffContextService::build([],[],['hotel_request_intent'=>$projection]);
 catalogCheck(str_contains($summary,'Карточка отеля Carina Beach Resort') && !str_contains($summary,'публикация'),'manager summary names a card');
 catalogCheck(catalogChoose($entry,$button,'choice.1') && count($sent)===2,'replay is quiet');

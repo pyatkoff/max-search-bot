@@ -136,8 +136,46 @@ final class ManagerGhostIntakeAdvice
         return $proposal;
     }
 
+    /** A single redundant choice at the end of the first intake. Never infer consent from a tap. */
+    public static function selectedHotel(array $context, int $input, array $proposal): ?array
+    {
+        $intent=$context['hotel_request_intent'] ?? [];
+        $post=$context['origin_posts']['current'] ?? null;
+        if (!in_array($intent['status'] ?? '',['post_hotel','catalog_hotel'],true)
+            || empty($intent['source_hotel_name']) || !empty($post['requires_explicit_reuse_for_message_id'])
+            || ($intent['status']==='post_hotel' && (empty($post['version_id']) || $post['version_id']!==($intent['version_id'] ?? null)))
+            || ($intent['status']==='catalog_hotel' && $post!==null)
+            || empty($context['ghost_trip_state']['customer_turn']['first_manager_reply'])
+            || $proposal['next_action']!=='clarify' || !$proposal['should_draft']
+            || !empty($proposal['checks']) || !empty($proposal['manager_promises'])) return null;
+        // The post photo is not needed to check the choice. Never discard a customer attachment.
+        foreach ($context['photo_evidence'] ?? [] as $photo) {
+            if (($photo['kind'] ?? '')!=='origin_post' || !$post || ($photo['entry_id'] ?? null)!==$post['entry_id']
+                || ($photo['version_id'] ?? null)!==$post['version_id']) return null;
+        }
+        $fields=self::intake($context,$input,hotel:true);
+        if (!isset($fields['chosen'],$fields['date'],$fields['city'],$fields['adults'],$fields['children'],$fields['nights'])
+            || $fields['nights_id']!==$input || isset($fields['country']) || isset($fields['month'])) return null;
+
+        // Match a whole question, including an optional recap. Leave other questions and offers intact.
+        $draft=preg_replace('~\s+~u',' ',trim($proposal['draft']));
+        $name=preg_quote($intent['source_hotel_name'],'~');
+        $city=preg_quote(TravelNames::genitive($fields['city']) ?? $fields['city'],'~');
+        $recap='(?:тур|поездк[ау]|отдых|на|ночь|ночи|ночей|из|'.$city.'|с|вылет(?:ом)?|'
+            .implode('|',self::MONTHS).'|для|двоих|двух|троих|взрослых|человек|без|детей|\d{1,4})';
+        $question='(?:(?:вы|вас|вам|мы|интересует|рассматриваете|рассматриваем|смотрим|нужен|подбираем|именно|только|в|отель) )+';
+        if (!preg_match("~\A(?:здравствуйте[!,.] )?(?:$recap,? )*(?:[—–-] )?$question(?:$name|«{$name}»|этот отель),? или "
+            .'(?:(?:вам|можно|готовы|рассмотреть|подойдут|рассматриваете|также|и) )*другие отели\?\z~iuD',$draft)) return null;
+        $proposal['draft']='Здравствуйте! По выбранному отелю на ваши даты нужно проверить наличие номеров и полную стоимость тура на всех с обязательными доплатами.';
+        $proposal['next_action']='check_offer';
+        $proposal['reason']='Отель уже выбран, основные условия поездки получены.';
+        $proposal['checks']=['Сверить наличие, перелёт и итог на весь состав с обязательными доплатами по выбранному отелю.'];
+        $proposal['evidence_message_ids']=[$fields['chosen'],$fields['date_id'],$fields['city_id'],$fields['adults_id'],$fields['children_id'],$input];
+        return $proposal;
+    }
+
     /** Treat clicks as context only. Read facts from complete customer messages, never from prompts or examples. */
-    private static function intake(array $context, int $input, bool $price=false): ?array
+    private static function intake(array $context, int $input, bool $price=false, bool $hotel=false): ?array
     {
         $state = $context['ghost_trip_state'] ?? [];
         $boundary = (int)($state['boundary_message_id'] ?? 0);
@@ -158,7 +196,10 @@ final class ManagerGhostIntakeAdvice
             if ($id<=$previous || !empty($row['text_truncated']) || !empty($row['links_redacted'])
                 || !empty($row['media_unread']) || !empty($row['selections_link_unread'])) return null;
             $previous = $id;
-            if ($i===$last) return $id===$input && $row['sender_type']==='customer' && $type==='message' ? $fields : null;
+            if ($i===$last) {
+                if ($id!==$input || $row['sender_type']!=='customer' || $type!=='message') return null;
+                if (!$hotel) return $fields;
+            }
             if ($row['sender_type']==='ai' || ($i===$last-1 && $row['sender_type']==='system')) {
                 if ($type!=='message') return null;
                 continue;
@@ -169,6 +210,11 @@ final class ManagerGhostIntakeAdvice
                 continue;
             }
             if ($type==='callback') {
+                if ($hotel) {
+                    if ($id!==$boundary || !str_starts_with($text,'Нажата кнопка «В этот отель»')) return null;
+                    $fields['chosen']=$id;
+                    continue;
+                }
                 if (preg_match('~\AНажата кнопка(?: «В этот отель»|: (?:ai_start|manager_request)\z)~u',$text)) continue;
                 if (!$price || !preg_match('~\AНажата кнопка: (?:pick_(?:city|country|date)_|adults_|child_|nights_|meal_|star_)[\d_.]+\z~u',$text)) return null;
                 $fields['uncertain'] = true;
@@ -181,7 +227,16 @@ final class ManagerGhostIntakeAdvice
             $prompt = ($rows[$i-1]['sender_type'] ?? '')==='ai' ? $rows[$i-1]['text'] : '';
             $value = mb_strtolower(rtrim($text,' .!'),'UTF-8');
             $word = preg_replace('~\Aв ~u','',$value);
-            if (DateNoiseGuard::isMonthWord($word)) {
+            if ($hotel && preg_match('~\b(?:когда|дат[ыуа])\b~iu',$prompt)
+                && preg_match('~\A\d{1,2}(?: [а-яё]+|[./]\d{1,2})(?:[. /]20\d\d)?\z~u',$value)
+                && ($date=DateParser::resolveDate($value)['date'] ?? null) && NativeDateService::isTodayOrFuture($date)) {
+                $field='date';
+                $value=$date;
+            } elseif ($hotel && preg_match('~взросл~iu',$prompt) && preg_match('~\A[1-6]\z~',$value)) {
+                $field='adults';
+            } elseif ($hotel && preg_match('~\bдет[ие]\b~iu',$prompt) && $value==='нет') {
+                $field='children';
+            } elseif (DateNoiseGuard::isMonthWord($word)) {
                 $field = 'month';
                 $value = DateParser::detectMonth($word)['month'];
             } elseif (preg_match('~\b(?:из какого города|откуда|город вылета)\b~iu',$prompt)
@@ -189,11 +244,14 @@ final class ManagerGhostIntakeAdvice
                 $field = 'city';
                 $value = $place['catalog'];
             } elseif (preg_match('~\bноч(?:ь|и|ей)\b~iu',$prompt)
+                && (!$hotel || preg_match('~\A\d{1,2}(?:\s*[-–—]\s*\d{1,2})?(?:\s*ноч(?:ь|и|ей))?\z~u',$value))
                 // The short-answer parser accepts day ranges for search. Never quote them as nights.
                 && NightsParser::dayDuration($value)===null && !preg_match('~(?<!\pL)д(?:н(?:я|ей)?)?[\s.!?,]*\z~u',$value)
                 && ($length=NightsParser::parse($value))!=='') {
                 $field = 'nights';
                 $value = $length;
+            } elseif ($hotel) {
+                return null;
             } elseif ($country=ManagerGhostQuickReply::flightDestination($value)) {
                 $field = 'country';
                 $value = $country;
@@ -212,6 +270,7 @@ final class ManagerGhostIntakeAdvice
             if (isset($fields[$field])) return null;
             $fields[$field] = $value;
             $fields[$field.'_id'] = $id;
+            if ($i===$last) return $fields;
         }
         return null;
     }

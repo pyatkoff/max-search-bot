@@ -87,6 +87,8 @@ final class ManagerAiDraftService
             $search3Inquiry = $extra['search3_inquiry'] ?? null;
             $promiseSources = $extra['promise_sources'] ?? null;
             unset($extra['hotel_reference'], $extra['working_selection'], $extra['search3_inquiry'], $extra['promise_sources']);
+            // The applied choice must survive trimming optional publication and route material.
+            if (isset($extra['hotel_request_intent'])) $normalized['hotel_request_intent']=$extra['hotel_request_intent'];
             $plain = $normalized;
             $normalized += $extra;
             try {
@@ -325,6 +327,12 @@ history_incomplete, text_truncated, media_unread, selections_link_unread огр�
 5. Слова об оплате, файл, договор, заявка и подтверждение оператора различай; это не выполненные тобой действия. При жалобе признай неудобство без выдуманной причины, гарантий, возврата или контакта с поставщиком.
 PROMPT;
         return $instructions . (isset($context['request_state']['geography']) ? "\n\n".TravelRequestGeography::RULES : '')
+            . (isset($context['hotel_request_intent']) ? "\n\n"
+                .'Если есть hotel_request_intent, его status относится к исходному запросу. post_hotel и catalog_hotel подтверждают выбор source_hotel_name. '
+                .'При подборе по этому запросу сохрани отель. Не предлагай заново выбрать его или другие отели. Уточняй только недостающие условия. '
+                .'Когда известны город вылета, даты, состав и ночи, следующий шаг подбора — check_offer для проверки наличия и полной цены на всех с обязательными доплатами. '
+                .'Выбор отеля не подтверждает цену, наличие или условия рекламы. custom_request означает подбор по своим пожеланиям, unconfirmed оставляет выбор открытым. '
+                .'Один клик не доказывает выбор. Более поздние поправки, просьба об альтернативах, новый запрос и отказ туриста важнее прежнего выбора.' : '')
             . (isset($context['request_profile']) ? ManagerRequestProfile::instructions($ghost) : '')
             . (($context['hotel_reference']['status'] ?? null) === 'available'
             ? "\n\n".ManagerHotelKnowledge::instructions() : '')

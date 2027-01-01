@@ -23,7 +23,7 @@ final class ManagerAiDraftReferenceContext
     private function __construct(private string $binding, private array $data) {}
 
     /** Caller must first authorize the current reply owner in its read snapshot. */
-    public static function capture(PDO $pdo, array $conversation, array $context): self
+    public static function capture(PDO $pdo, array $conversation, array $context, array $hotelIntent=[]): self
     {
         $posts = ['status'=>'unavailable','current'=>null,'history'=>[]];
         $travel = ['status'=>'unavailable','current_price_verified'=>false,'coverage_complete'=>false,'departures'=>[]];
@@ -62,6 +62,12 @@ final class ManagerAiDraftReferenceContext
         }
         $hotel = ManagerHotelReferenceContext::capture($pdo, $conversation, $context);
         $data=['origin_posts'=>$posts,'travel_reference'=>$travel,'hotel_reference'=>$hotel];
+        // A saved request profile owns its trip boundary and hotel focus. The entry may predate it.
+        if ($hotelIntent && ($conversation['project_key'] ?? '')==='anytour' && $profile===null
+            && ($context['history_incomplete'] ?? true)===false) {
+            $intent=self::hotelChoice($hotelIntent,$rows['current'] ?? null);
+            if ($intent!==null) $data['hotel_request_intent']=$intent;
+        }
         $working=ManagerTourSelectionReferenceContext::capture($pdo,$conversation,$context);
         if($working!==null)$data['working_selection']=$working;
         if($geography)$data['request_state']=['geography'=>array_values($geography)];
@@ -192,6 +198,28 @@ final class ManagerAiDraftReferenceContext
         $messages = [];
         foreach ($context['messages'] ?? [] as $row) $messages[] = [$row['id'] ?? null,$row['sender_type'] ?? null,$row['text'] ?? null];
         return hash('sha256',json_encode([$context['conversation_id'] ?? null,$context['as_of_message_id'] ?? null,$messages],JSON_THROW_ON_ERROR));
+    }
+
+    /** Only the server projection in the same read snapshot can confirm an applied choice. */
+    private static function hotelChoice(array $intent, ?array $post): ?array
+    {
+        $status=$intent['status'] ?? '';
+        // SourceHotelIntentService already matched the catalog receipt to the current MAX entry.
+        $catalog=($intent['entry_kind'] ?? '')==='hotel_catalog';
+        if (!in_array($status,[$catalog?'catalog_hotel':'post_hotel','unconfirmed','custom_request'],true)) return null;
+        if ($catalog) {
+            if ($post!==null || empty($intent['offer_id'])) return null;
+        } elseif (!$post || !empty($post['unavailable']) || empty($intent['publication_id']) || empty($intent['version_id'])
+            || ($post['publication_id'] ?? null)!==$intent['publication_id']
+            || ($post['version_id'] ?? null)!==$intent['version_id']) return null;
+        $choice=['status'=>$status];
+        if ($status==='post_hotel' || $status==='catalog_hotel') {
+            $name=self::text($intent['source_hotel_name'] ?? '',240);
+            if ($name==='' || $name!==$intent['source_hotel_name']) return null;
+            $choice['source_hotel_name']=$name;
+        }
+        if (!$catalog) $choice['version_id']=$intent['version_id'];
+        return $choice;
     }
 
     private static function post(array $row): array

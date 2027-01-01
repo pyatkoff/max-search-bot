@@ -183,7 +183,10 @@ PROMPT;
         if(!$request)return;
         [$id,$earlierNights,$otherPost]=$request;
         if($earlierNights!==null)$context['messages'][$earlierNights]['requires_explicit_reuse_for_message_id']=$id;
-        if($otherPost)$context['origin_posts']['current']['requires_explicit_reuse_for_message_id']=$id;
+        if($otherPost){
+            $context['origin_posts']['current']['requires_explicit_reuse_for_message_id']=$id;
+            unset($context['hotel_request_intent']);
+        }
     }
 
     /** Compare a single named destination and non-overlapping months without inventing a year. */

@@ -21,9 +21,9 @@ require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
     $price = [...$intake,['ai',ManagerRequestService::onlineMessageText()],['customer','Цена']];
     $dates = [...$intake,['ai',$ask('date',['departure_month'=>$month])],['customer','14-17']];
     $recap = "Правильно понимаю, что вылет из Омска во Вьетнам с 14 по 17 $genitive на 8–10 ночей?";
-    $run = static function(array $turns, string $action, ?string $draft, ?string $advert = null, bool $backup = false, bool $fast=true, bool $beforeHandoff=false): array {
+    $run = static function(array $turns, string $action, ?string $draft, ?string $advert = null, bool $backup = false, bool $fast=true, bool $beforeHandoff=false, ?string $choice=null): array {
         $waiting = $advert !== null && !$beforeHandoff;
-        $channel = $advert !== null ? 'telegram' : 'max';
+        $channel = $advert !== null && $choice===null ? 'telegram' : 'max';
         $pdo = preparedReplyFixture($channel);
         $pdo->mutate("DELETE FROM messages; UPDATE conversations SET manager_id=NULL,status='"
             .($waiting ? 'waiting_manager' : 'ai')."' WHERE id=101");
@@ -37,10 +37,29 @@ require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
                 CREATE TEMPORARY TABLE post_publications(id INTEGER,post_channel_id INTEGER,source_id INTEGER,external_message_id TEXT);
                 CREATE TEMPORARY TABLE post_versions(id INTEGER,publication_id INTEGER,version_number INTEGER,snapshot_json TEXT);
                 CREATE TEMPORARY TABLE post_entries(id INTEGER,conversation_id INTEGER,publication_id INTEGER,version_id INTEGER,availability_reason TEXT,created_at TEXT);
-                INSERT INTO post_channels VALUES(1,1,'telegram','synthetic-channel','Synthetic');
+                INSERT INTO post_channels VALUES(1,1,'$channel','synthetic-channel','Synthetic');
                 INSERT INTO post_publications VALUES(1,1,0,'synthetic-post');
                 INSERT INTO post_entries VALUES(1,101,1,1,'','2026-02-10 15:00:00');
                 INSERT INTO post_versions VALUES(1,1,1,$snapshot)");
+        }
+        if ($choice!==null) {
+            foreach (ConversationDb::missingConfig() as $key) define($key,'synthetic-fixture');
+            $pdo->mutate("ALTER TABLE conversations ADD COLUMN metadata_json TEXT;
+                UPDATE conversations SET source_id=1 WHERE id=101;
+                UPDATE post_publications SET source_id=1 WHERE id=1");
+            $pdo->guard=false;
+            try {
+                $state=SourceHotelIntentService::begin(101,['platform'=>$channel,'source_id'=>1,'publication_id'=>1,
+                    'version_id'=>1,'hotel_name'=>'Example Blue Resort']);
+                $tap=SourceHotelIntentService::buttons($state)[0][0]['callback_data'];
+                if ($choice==='pending') $tap='hotel_intent_same:'.str_repeat('f',32);
+                $turns[1][1]=$tap;
+                $applied=SourceHotelIntentService::choose(101,SourceHotelIntentService::callback($tap),'first');
+                preparedReplyCheck('only a current hotel button is applied',(bool)$applied===($choice!=='pending'));
+                if ($choice==='other') SourceHotelIntentService::choose(101,['choice'=>'other','token'=>$state['token']],'second');
+            } finally { $pdo->guard=true; }
+            if ($choice==='stale') $pdo->mutate("INSERT INTO post_versions VALUES(2,1,2,$snapshot);
+                INSERT INTO post_entries VALUES(2,101,1,2,'','2026-02-11 15:00:00')");
         }
         $now = ManagerGhostTriggerLatency::now();
         $stamp = ManagerAutomaticDraftDispatch::stampWebhookMessage(
@@ -58,7 +77,9 @@ require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
         $reply = ['draft'=>$draft,'next_action'=>$action];
         if (!$fast) $reply += ['ok'=>true,'should_draft'=>$draft!==null,'manager_promises'=>[],
             'reason'=>'Обычный режим.','checks'=>[],'history_incomplete'=>false,'evidence_message_ids'=>[$last]];
-        $sol = static function($instructions,$packet) use (&$context,$reply,$backup) {
+        $rules = null;
+        $sol = static function($instructions,$packet) use (&$context,&$rules,$reply,$backup) {
+            $rules = $instructions;
             $context = $packet;
             return $backup ? [] : $reply;
         };
@@ -76,10 +97,78 @@ require_once dirname(__DIR__,2).'/services/SourceQualificationPrompt.php';
             preparedReplyCheck('unassigned private draft stays available only to an authorized viewer',
                 ($audit['draft'] ?? null)===$stored['draft'] && ManagerAutomaticDraftService::suggestion(101,1,$last)===null);
         }
-        return compact('result','stored','kind','links','context');
+        if ($choice!==null && $kind==='sol') {
+            $row=$pdo->query('SELECT job_id AS preparation_job_id,project_key,conversation_id,latest_message_id,
+                instruction_revision,proposal_json FROM manager_prepared_replies')->fetch();
+            $receipt=ManagerPreparedInputService::read($pdo,$row);
+            preparedReplyCheck('saved input matches the hotel evidence actually supplied to Sol',
+                ($receipt['prepared_packet']['context']??null)===$context
+                && $receipt['prepared_packet']['instructions']===$rules.ManagerDraftClient::AUTOMATIC_FAST_SUFFIX);
+        }
+        return compact('result','stored','kind','links','context','rules');
     };
 
     $year = (int)date('Y')+1;
+    $hotel = 'Example Blue Resort';
+    $sequence = [
+        ['ai',"Тур в $hotel или другой отель?"],['customer','','callback'],
+        ['ai',"Подбираем тур в $hotel. Когда планируете отдых?"],['customer',"14 июня $year"],
+        ['ai',$ask('city')],['customer','Омск'],['ai',$ask('adults')],['customer','2'],
+        ['ai',$ask('children')],['customer','Нет'],['ai',$ask('nights')],['customer','8'],
+    ];
+    $repeat = "Здравствуйте! Тур на 8 ночей из Омска с вылетом 14 июня на двоих взрослых рассматриваете именно в $hotel или подойдут и другие отели?";
+    $choiceRun = static fn(string $choice,?string $draft,string $action='clarify',bool $backup=false)=>
+        $run($sequence,$action,$draft,$hotel,$backup,beforeHandoff:true,choice:$choice);
+    $same = $choiceRun('same',$repeat);
+    preparedReplyCheck('MAX current hotel choice survives all five trip answers in the provider request',
+        ($same['context']['hotel_request_intent']??null)===['status'=>'post_hotel','source_hotel_name'=>$hotel,'version_id'=>1]
+        && str_contains($same['rules'],'hotel_request_intent') && !str_contains($same['rules'],$hotel)
+        && !preg_match('/[a-f0-9]{32}|input_id/',json_encode($same['context']['hotel_request_intent'])));
+    preparedReplyCheck('one redundant hotel choice after intake leads to a concrete price and availability check',
+        $same['stored']['next_action']==='check_offer' && $same['kind']==='fallback' && !$same['links']
+        && !str_contains($same['stored']['draft'],'?') && str_contains($same['stored']['draft'],'доплат')
+        && in_array(2,$same['stored']['evidence_message_ids'],true) && $same['stored']['checks']);
+    $synthetic=$same['context'];
+    $plain=ManagerAiDraftService::prepareInput($synthetic);
+    preparedReplyCheck('a caller-supplied hotel choice cannot replace server evidence',
+        isset($plain['context']) && !isset($plain['context']['hotel_request_intent']));
+    $correct=static fn(array $context,string $draft)=>ManagerGhostIntakeAdvice::selectedHotel($context,12,
+        ['should_draft'=>true,'next_action'=>'clarify','draft'=>$draft,'checks'=>[],'manager_promises'=>[]]);
+    $withPhoto=$synthetic;
+    $withPhoto['photo_evidence']=[['kind'=>'origin_post','entry_id'=>1,'version_id'=>1,'status'=>'unavailable']];
+    $withPhoto['origin_posts']['current']['media_unread']=true;
+    preparedReplyCheck('unread post image is not needed to honor an applied choice',
+        ($correct($withPhoto,$repeat)['next_action']??null)==='check_offer'
+        && ($correct($withPhoto,"Вас интересует только «{$hotel}» или можно рассмотреть и другие отели?")['next_action']??null)==='check_offer');
+    $withPhoto['photo_evidence'][]=['kind'=>'message','message_id'=>12,'status'=>'attached'];
+    $changed=$synthetic;
+    $changed['messages'][11]['text']='8 ночей, но теперь интересует другой отель';
+    $incomplete=$synthetic;
+    $incomplete['history_incomplete']=true;
+    $missing=$synthetic;
+    unset($missing['messages'][3]);
+    preparedReplyCheck('customer attachment, correction, missing evidence and combined questions require review',
+        $correct($withPhoto,$repeat)===null && $correct($changed,$repeat)===null
+        && $correct($incomplete,$repeat)===null && $correct($missing,$repeat)===null
+        && $correct($synthetic,$repeat.' Какой бюджет?')===null);
+    preparedReplyCheck('a backup duplicate also moves to an offer check',
+        $choiceRun('same',$repeat,backup:true)['stored']['next_action']==='check_offer');
+    $later=$run([...$sequence,['customer','Хотим во Вьетнам в феврале']],'clarify','Откуда планируете вылетать?',
+        "Турция. $hotel. Вылет 5 июня.",beforeHandoff:true,choice:'same');
+    preparedReplyCheck('a new country and month detach the earlier hotel before generation',
+        isset($later['context']['origin_posts']['current']['requires_explicit_reuse_for_message_id'])
+        && !isset($later['context']['hotel_request_intent']));
+    $useful = 'Какой общий бюджет на двоих для этого отеля?';
+    $good = $choiceRun('same',$useful);
+    preparedReplyCheck('a useful first budget question and explicit silence survive the hotel choice',
+        $good['stored']['draft']===$useful && $good['kind']==='sol'
+        && $choiceRun('same',null,'no_contact')['stored']['next_action']==='no_contact');
+    foreach (['pending'=>'unconfirmed','other'=>'custom_request','stale'=>null] as $choice=>$expectedStatus) {
+        $unselected=$choiceRun($choice,$repeat);
+        preparedReplyCheck("MAX $choice cannot authorize the original hotel check",
+            ($unselected['context']['hotel_request_intent']['status']??null)===$expectedStatus
+            && $unselected['stored']['draft']===$repeat && $unselected['kind']==='sol');
+    }
     $sourceAsk = SourceQualificationPrompt::text(['date']);
     $start = [['customer','/start p_demo_post','start'],['ai',$sourceAsk]];
     $pair = [...$start,['customer',"с 12.06.$year по 20.06.$year"]];
