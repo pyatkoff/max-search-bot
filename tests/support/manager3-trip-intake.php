@@ -15,8 +15,14 @@ declare(strict_types=1);
     $left=$day->modify('+3 days')->format('d.m.Y');
     $right=$day->modify('+10 days')->format('d.m.Y');
     $form=array_replace($infant,[1=>"$left-$right",2=>str_replace(['04.01.2032','11.01.2032'],[$left,$right],$infant[2])]);
+    $cities='Варианты вылета — Казань, Самара, Уфа. Для первого поиска на сайте нужен один город. С какого начнём? '
+        .'Чтобы сравнить все варианты, напишите «Позвать менеджера».';
     $forms=[
         'family period'=>$form,
+        'family without conjunction'=>array_merge(array_slice($form,0,9),['2 взрослых 1 ребёнок'],array_slice($form,12)),
+        'selected city and day'=>[$cities,'Уфа',$q['country'],'Египет',$q['adults'],'2',$q['children'],'Нет',
+            $q['nights'],'8','Вылет в марте. Когда определитесь с днём, напишите число для поиска на сайте.','18'],
+        'family after selection'=>[$q['city'],'Казань',$q['adults'],'2',$q['children'],'1','Сколько лет детям?','6',$q['nights'],'8'],
         'combined party'=>array_merge(array_slice($form,0,9),['3 взрослых и 1 ребёнок'],array_slice($form,12)),
         'country clarification'=>[$form[0],$left,$q['city'],'Казань',$q['country'],$left,'В какую страну хотите поехать?',
             'Испания',$q['adults'],'1',$q['children'],'Нет',$q['nights'],'9'],
@@ -56,7 +62,7 @@ declare(strict_types=1);
         $clock=$day->modify('+1 day')->getTimestamp();
         $v=$forecast($after,$signals,$clock)[10];
         $timing=match($case) {
-            'corrected duration','month window'=>!isset($v['days']) && !isset($v['deadline_days']),
+            'corrected duration','month window','selected city and day','family after selection'=>!isset($v['days']) && !isset($v['deadline_days']),
             'unmapped resort'=>($v['days']??null)===2 && !isset($v['deadline_days']),
             default=>($v['days']??null)===2 && ($v['deadline_days']??null)===2,
         };
@@ -84,6 +90,34 @@ declare(strict_types=1);
             'body'=>$text,'meta'=>json_encode(ConversationRecordClock::stamp($meta[$i]??[],$at+$i))];
         return Manager3TripAnswers::nativeDates(array_reverse($list),$at+count($list)-1,ManagerRequestService::onlineMessageText(true));
     };
+    $interest=['request_only'=>true];
+    $selected=$forms['selected city and day'];
+    valueCheck($completed($selected)===$interest,'unambiguous city selection proves a request only');
+    foreach ([[3=>'Египет отказ'],[3=>'Египет отложили'],[3=>'Египет забронировали'],
+        [1=>'Омск'],[1=>'Казань или Уфа'],[0=>'Какой город?'],[11=>'31 февраля'],[11=>'нет'],[11=>'18 или позже'],
+        [10=>'Вылет в феврале. Когда определитесь с днём, напишите число для поиска на сайте.',11=>'30']] as $bad) {
+        valueCheck(!$completed(array_replace($selected,$bad)),'city or day cannot come from an ambiguous clarification');
+    }
+    $family=$forms['family after selection'];
+    $withControl=array_merge(['С 02.06.2032 по 12.06.2032 — это даты поездки или можно вылететь в любой день этого периода?',
+        'button'], $family);
+    valueCheck($completed($withControl,[1=>['type'=>'callback']])===$interest,
+        'a completed family intake needs no facts from a prior button');
+    foreach ([$family,$selected] as $case) {
+        valueCheck(!$parseRange($case),'an ordinary handoff is not an intake receipt');
+        foreach (array_keys($case) as $i) valueCheck(!$completed($case,[$i=>['edited_at'=>1]]),'only intact pairs prove the request');
+    }
+    foreach ([[1=>'Пока не знаю'],[5=>'2'],[7=>'Не важно'],[9=>'После отпуска']] as $bad) {
+        valueCheck(!$completed(array_replace($family,$bad)),'no partial family intake');
+    }
+    $compact=array_replace($forms['family without conjunction'],[1=>'16-19 февраля',
+        2=>str_replace([$left,$right],['16.02.2032','19.02.2032'],$form[2]),3=>'Любой вылет',9=>'2 взрослых 2 ребёнка',11=>'4 и 8 лет']);
+    $expected=['from'=>strtotime('2032-02-16 Europe/Moscow'),'until'=>strtotime('2032-02-19 Europe/Moscow')];
+    valueCheck($parseRange($compact)===$expected,'compact dates must agree with the period prompt');
+    foreach ([[1=>'16-20 февраля'],[1=>'16-19 февраля позже'],[9=>'2 взрослых 1 ребёнок'],[9=>'2 взрослых 2 ребёнка отказ'],
+        [11=>'4 года'],[3=>'Даты поездки']] as $bad) {
+        valueCheck(!$parseRange(array_replace($compact,$bad)),'conflicting dates or party cannot prove a trip');
+    }
     foreach (['Вылет','вылететь','Туда','Летим'] as $verb) {
         $period=array_replace($forms['trip without nights'],[3=>"$verb $left и вернуться $right"]);
         valueCheck($completed($period)===['from'=>$day->modify('+3 days')->getTimestamp(),'until'=>$day->modify('+3 days')->getTimestamp()],
