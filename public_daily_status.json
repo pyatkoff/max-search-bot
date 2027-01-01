@@ -1,67 +1,58 @@
 {
     "ok": true,
-    "generated_at": "2026-12-31T21:58:33+00:00",
+    "generated_at": "2027-01-01T02:20:15+00:00",
     "window_type": "calendar_day",
     "window_hours": null,
     "timezone": "Europe/Kaliningrad",
     "channel": "max",
     "summary": {
-        "sessions": 30,
-        "raw_sessions": 30,
+        "sessions": 1,
+        "raw_sessions": 1,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 30,
+            "resolved": 1,
             "unresolved": 0
         },
-        "started": 24,
-        "needs_collected": 4,
-        "tours_opened": 4,
+        "started": 1,
+        "needs_collected": 0,
+        "tours_opened": 0,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 20,
-        "manager_replied": 4,
-        "customer_replied_after_manager": 1,
+        "manager_requested": 1,
+        "manager_replied": 1,
+        "customer_replied_after_manager": 0,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 4,
-            "still_unanswered": 13,
-            "measured_responses": 4,
-            "avg_seconds": 30145,
-            "max_seconds": 59933
+            "answered_after_90s": 1,
+            "still_unanswered": 0,
+            "measured_responses": 1,
+            "avg_seconds": 53571,
+            "max_seconds": 53571
         },
         "drop_points": {
-            "manager_requested": 16,
-            "started_only": 5,
-            "collecting_needs": 5,
-            "manager_replied": 3,
-            "customer_replied_after_manager": 1
+            "manager_replied": 1
         },
-        "flags": {
-            "manager_requested_no_reply": 13,
-            "repeated_callback_input": 1,
-            "left_waiting_queue_without_manager_reply": 1,
-            "manager_taken_no_reply": 1
-        },
+        "flags": [],
         "calendar_day": {
-            "conversations_started": 19,
-            "needs_collected_from_started": 1,
-            "tours_opened_from_started": 1,
+            "conversations_started": 0,
+            "needs_collected_from_started": 0,
+            "tours_opened_from_started": 0,
             "site_opened": 0,
             "post_tour_manager_cta_shown": 0,
-            "manager_requested": 14,
-            "manager_replied": 1,
+            "manager_requested": 0,
+            "manager_replied": 0,
             "customer_replied_after_manager": 0
         }
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-31T21:58:33Z",
+        "sampled_at": "2027-01-01T02:20:15Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 76,
+            "pending": 77,
             "ready": 7,
             "uploading": 0,
             "accepted": 0,
@@ -72,12 +63,12 @@
             "expired": 135,
             "retired": 0
         },
-        "queue_total": 263
+        "queue_total": 264
     },
-    "local_date": "2026-12-31",
-    "local_day_started_at": "2026-12-31T00:00:00+02:00",
-    "local_day_ended_at": "2027-01-01T00:00:00+02:00",
-    "since_utc": "2026-12-30 22:00:00",
-    "until_utc": "2026-12-31 22:00:00",
+    "local_date": "2027-01-01",
+    "local_day_started_at": "2027-01-01T00:00:00+02:00",
+    "local_day_ended_at": "2027-01-02T00:00:00+02:00",
+    "since_utc": "2026-12-31 22:00:00",
+    "until_utc": "2027-01-01 22:00:00",
     "public_redacted": true
 }

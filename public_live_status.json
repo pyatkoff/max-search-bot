@@ -1,48 +1,46 @@
 {
     "ok": true,
-    "generated_at": "2026-12-31T21:58:32+00:00",
+    "generated_at": "2027-01-01T02:20:13+00:00",
     "window_type": "rolling_hours",
     "window_hours": 1,
     "timezone": "UTC",
     "channel": "max",
     "summary": {
-        "sessions": 1,
-        "raw_sessions": 1,
+        "sessions": 0,
+        "raw_sessions": 0,
         "explicit_test_sessions": 0,
         "source_resolution": {
-            "resolved": 1,
+            "resolved": 0,
             "unresolved": 0
         },
-        "started": 1,
+        "started": 0,
         "needs_collected": 0,
         "tours_opened": 0,
         "site_opened": 0,
         "post_tour_manager_cta_shown": 0,
-        "manager_requested": 1,
-        "manager_replied": 1,
+        "manager_requested": 0,
+        "manager_replied": 0,
         "customer_replied_after_manager": 0,
         "phone_received": 0,
         "manager_response": {
             "answered_in_90s": 0,
-            "answered_after_90s": 1,
+            "answered_after_90s": 0,
             "still_unanswered": 0,
-            "measured_responses": 1,
-            "avg_seconds": 53571,
-            "max_seconds": 53571
+            "measured_responses": 0,
+            "avg_seconds": null,
+            "max_seconds": null
         },
-        "drop_points": {
-            "manager_replied": 1
-        },
+        "drop_points": [],
         "flags": []
     },
     "telegram_dialogue_delivery": {
-        "sampled_at": "2026-12-31T21:58:32Z",
+        "sampled_at": "2027-01-01T02:20:13Z",
         "available": true,
         "error": null,
         "mode": "send",
         "activated": true,
         "queue_counts": {
-            "pending": 76,
+            "pending": 77,
             "ready": 7,
             "uploading": 0,
             "accepted": 0,
@@ -53,8 +51,8 @@
             "expired": 135,
             "retired": 0
         },
-        "queue_total": 263
+        "queue_total": 264
     },
-    "since_utc": "2026-12-31 20:58:32",
+    "since_utc": "2027-01-01 01:20:13",
     "public_redacted": true
 }
