@@ -1253,6 +1253,45 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     preparedReplyCheck('With equal totals the nearby viable option leads in both views',
         array_keys($read())===[413,414,416,415]
         && array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($now)),'id')===[413,414,416,415]);
+    // Keep an independent check even when fifty more valuable sales fill the first screen.
+    (static function()use($seed,$pdo,$near,$package,$utc,$now) {
+        foreach (range(950,999) as $cid) $seed($cid,'working',1,'Подберите тур в Египет с 12.01 на 7 ночей',null,$package);
+        $seed(940,'working',7,'Хочу посмотреть тур',null,str_replace('23.12','22.12',$near));
+        $seed(941,'working',7,'Подберите тур в Египет с 28.12 на 7 ночей',null,$near);
+        $seed(942,'working',7,'Подберите тур в Египет на 9 ночей',null,$near);
+        $seed(943,'working',14,'Подберите тур в Египет с 21.12 на 9 ночей',null,$near);
+        $seed(944,'working',1,'Египет с 22.12',null,str_replace(['Москва →','12.01'],['из Москвы →','29.01'],$package));
+        $seed(945,'working',1,'Подберите тур в Египет с 22.12 на 7 ночей. Бюджет до 170 тыс.',null,$near);
+        $seed(946,'working',2,'Хочу посмотреть тур',null,$near."\n\n".$package);
+        $seed(947,'working',1,'Не пишите мне',null,$near);
+        $seed(948,'working',1,'Подберите тур в Египет с 22.12 на 7 ночей',null,$near);
+        $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=94801");
+        $read=static fn(int $actor,string $feed,int $at)=>array_column(Manager3IdeaFeed::page(
+            $pdo,$actor,$actor===1?'manager':'admin',$utc($at),feed:$feed),null,'id');
+        $team=$read(2,'sale',$now);
+        foreach ([1,2] as $actor) {
+            $sales=$read($actor,'sale',$now);
+            $urgent=$read($actor,'urgent',$now);
+            preparedReplyCheck('An internal check survives a low commercial rank and a repeated read '.$actor,
+                array_column($sales,'sort')===array_column($team,'sort') && array_search(413,array_keys($sales),true)>=50
+                && array_keys($urgent)===array_keys(array_intersect_key($sales,array_flip([413,415,416,940,944,945])))
+                && $urgent===$read($actor,'urgent',$now) && ($urgent[413]['offer_review_reason']??null)==='requested'
+                && ($urgent[940]['offer_review_reason']??null)==='quoted' && ($urgent[944]['idea']['sales_check']??null)==='date');
+            foreach ([415,416,944,945] as $id) preparedReplyCheck('Only the requested window can escalate a mismatch '.$id,
+                ($urgent[$id]['offer_review_reason']??null)==='mismatch_soon');
+            foreach ($urgent as $id=>$review) preparedReplyCheck('No contact shortcut for an urgent private check '.$id,
+                $review===$sales[$id] && $review['idea_lane']==='both' && $review['idea_next']==='review'
+                && !$review['idea']['ghost'] && $review['turn']===null && !isset($review['review_key']));
+            preparedReplyCheck('Only current conflicts are labelled, with no urgency borrowed from the wrong package',
+                ($sales[941]['offer_review_reason']??null)==='mismatch' && ($sales[942]['offer_review_reason']??null)==='mismatch'
+                && !isset($sales[943]) && !isset($sales[946]['offer_review_reason'])
+                && !isset($sales[947]['offer_review_reason']) && !isset($sales[948]['offer_review_reason']));
+        }
+        $midnight=strtotime('2026-12-22 00:00:00 Europe/Moscow');
+        preparedReplyCheck('A quoted departure stops at Moscow midnight without resetting the customer clock',
+            isset($read(2,'urgent',$midnight-1)[940]) && !isset($read(2,'urgent',$midnight)[940]));
+        $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 940 AND 999");
+    })();
     $pdo->mutate("UPDATE conversations SET closed_at='2026-12-20 09:00:00' WHERE id BETWEEN 413 AND 416");
     foreach ([7=>2,8=>3,21=>3,22=>7,60=>7,61=>14] as $left=>$gap) {
         $date = gmdate('d.m.Y',$now+$left*$day);

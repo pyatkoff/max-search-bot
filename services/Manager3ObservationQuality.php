@@ -8,6 +8,23 @@ final class Manager3ObservationQuality
     private int $wins=0, $losses=0, $priced=0, $expected=0, $commission=0;
     private float $squared=0;
 
+    /** A binding may have been added to an older outcome. Require one contemporaneous manager assertion. */
+    public static function confirmedResult(array $r,int $at,int $end): bool
+    {
+        $receipt=json_decode($r['receipt'] ?? '',true,16);
+        $when=ConversationRecordClock::read($r['receipt']);
+        if (!$when || $when<$at || $when>$end || $when>$at+60) return false;
+        $subject=['project_key'=>'anytour','platform'=>$r['channel'],'customer_key'=>(string)$r['customer_id'],
+            'conversation_id'=>(string)$r['id']];
+        foreach (['version'=>1,'origin'=>'existing_sales_pipeline','producer'=>'sales_pipeline_manager_assertion',
+            'evidence_basis'=>'manager_operational_assertion','scope'=>$subject,'actor_role'=>'manager',
+            'outcome'=>$r['lead_outcome'],'sale_date'=>$r['lead_sale_date'],'sale_amount'=>$r['lead_sale_amount'],
+            'reason_key'=>$r['lead_close_reason']] as $key=>$value) {
+            if (!array_key_exists($key,$receipt) || $receipt[$key]!==$value) return false;
+        }
+        return true;
+    }
+
     /** The caller verifies the exact current scope, manager receipt and the
      * whole possible result interval. Only the pre-outcome row supplies a score. */
     public static function valid(array $o, array $window, int $receipt, ?string $amount): bool

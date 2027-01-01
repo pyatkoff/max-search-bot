@@ -87,7 +87,7 @@ final class Manager3ForecastValidation
                 || ($sold && !self::saleAfter($row['lead_sale_date'],$frozen,$at))) continue;
             ++$out['crm_forecasted'];
             $end=$frozen+30*86400;
-            if ($end>$now || $at>$end || !self::confirmedResult($row,$at,min($now,$end))) continue;
+            if ($end>$now || $at>$end || !Manager3ObservationQuality::confirmedResult($row,$at,min($now,$end))) continue;
             if ($sold ? ($row['lead_close_reason']!==null || ($amount!==null && !$priced))
                 : ($amount!==null || $row['lead_sale_date']!==null
                     || !preg_match('/\A[a-z0-9_-]{1,64}\z/D',(string)$row['lead_close_reason']))) continue;
@@ -111,7 +111,7 @@ final class Manager3ForecastValidation
         $at=strtotime($r['result_time'].' UTC');
         if (!$profile || $profile>$r['observed_unix'] || gmdate('Y-m-d H:i:s',$profile)!==$r['trip_created']
             || !$at || $at<=$r['observed_unix'] || gmdate('Y-m-d H:i:s',$at)!==$r['result_time']
-            || !self::confirmedResult($r,$at,$now)) return false;
+            || !Manager3ObservationQuality::confirmedResult($r,$at,$now)) return false;
         // Both anti-joins in crmRows reject any second event or binding.
         $window=self::resultWindow($r+['repeated_event'=>false,'repeated_binding'=>false],$now);
         $receipt=ConversationRecordClock::read($r['receipt']);
@@ -311,7 +311,7 @@ final class Manager3ForecastValidation
         $bounds=self::wallBounds($r['lead_outcome_updated_at']);
         if ($r['event_id']) {
             $at=ConversationRecordClock::read($r['receipt']);
-            if (!$at || !self::confirmedResult($r,$at,$now)) return null;
+            if (!$at || !Manager3ObservationQuality::confirmedResult($r,$at,$now)) return null;
             $bounds=[$at,$at];
         }
         if ($r['lead_outcome']==='won') {
@@ -463,23 +463,6 @@ final class Manager3ForecastValidation
         $money=ModeledConversionDealValue::saved($packet);
         return $money && $money['version']===ModeledConversionDealValue::VERSION && $money['status']==='estimated'
             && !$money['payment_hold_observed'] ? $money : null;
-    }
-
-    /** A binding may have been added to an older outcome. Require one contemporaneous manager assertion. */
-    private static function confirmedResult(array $r,int $at,int $end): bool
-    {
-        $receipt=json_decode($r['receipt'] ?? '',true,16);
-        $when=ConversationRecordClock::read($r['receipt']);
-        if (!$when || $when<$at || $when>$end || $when>$at+60) return false;
-        $subject=['project_key'=>'anytour','platform'=>$r['channel'],'customer_key'=>(string)$r['customer_id'],
-            'conversation_id'=>(string)$r['id']];
-        foreach (['version'=>1,'origin'=>'existing_sales_pipeline','producer'=>'sales_pipeline_manager_assertion',
-            'evidence_basis'=>'manager_operational_assertion','scope'=>$subject,'actor_role'=>'manager',
-            'outcome'=>$r['lead_outcome'],'sale_date'=>$r['lead_sale_date'],'sale_amount'=>$r['lead_sale_amount'],
-            'reason_key'=>$r['lead_close_reason']] as $key=>$value) {
-            if (!array_key_exists($key,$receipt) || $receipt[$key]!==$value) return false;
-        }
-        return true;
     }
 
     private static function saleAfter(?string $date,int $start,int $result): bool

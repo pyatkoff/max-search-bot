@@ -36,4 +36,92 @@ declare(strict_types=1);
         preparedReplyCheck('No promotion after a conflict or incomplete proof '.$id,
             !isset($cards[$id]['idea']['sales_check']) && !isset($team[$id]['idea']['sales_check']));
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id BETWEEN 931 AND 938");
+
+    // The customer's own direct question owns the interest. A shared offer
+    // can limit its lifetime, never supply a quote or a requested departure.
+    $day=86400;
+    $seed(939,'working',4,'Интересует отдых на море');
+    $copy="Тур на 2 взрослых с вылетом из Омска:\n31.12, 8+1 ночей\n";
+    $offer=$copy.str_replace('2 взрослых','3 взрослых',$copy);
+    $at=$later-30;
+    $pdo->mutate("INSERT INTO messages VALUES
+        (93902,939,'inbound','customer',".$pdo->quote($offer).",'".$utc($at)."','telegram',"
+            .$pdo->quote($stamp($at,['forwarded'=>true])).",'guest939','shared'),
+        (93903,939,'inbound','customer','Как оформить этот тур?','".$utc($later)."','telegram',"
+            .$pdo->quote($stamp($later)).",'guest939','question')");
+    $view=static fn(int $time,int $actor=1)=>array_column(Manager3IdeaFeed::page($pdo,$actor,
+        $actor===1?'manager':'admin',$utc($time)),null,'id')[939]??[];
+    foreach ([$now-1,$now,$later+7*$day-1] as $i=>$time) {
+        $card=$view($time);
+        $team=$view($time,2);
+        preparedReplyCheck("Only the actual unanswered question survives the three-day cutoff in both queues $i",
+            ($card['idea_lane']??null)==='both' && $card['idea']['action']==='check_offer' && $card['turn']===93903
+            && $card['idea_next']==='reply' && !isset($card['idea']['departure_soon']) && $card['sort'][1]===5
+            && $card['sort']===$team['sort'] && $card['idea_lane']===$team['idea_lane']);
+    }
+    $week=$later+7*$day;
+    $expires=strtotime('2026-12-30 21:00:00 UTC');
+    foreach ([$week,$expires-1] as $time) {
+        $card=$view($time);
+        preparedReplyCheck('Only an internal check survives a week with an unexpired shared option',
+            ($card['idea_lane']??null)==='sale' && $card['idea_next']==='review' && $card['turn']===null
+            && $card['idea']===['action'=>'check_booking','reason'=>'review','ghost'=>false,'sales_check'=>'checkout']
+            && $card['sort']===$view($time,2)['sort'] && !isset($card['review_key']));
+    }
+    preparedReplyCheck('The date expires at Moscow midnight without dropping the pending turn',
+        !empty($view($expires)['idea']['unanswered']));
+    $pdo->mutate("DELETE FROM messages WHERE id IN (93900,93901);
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+            VALUES(4940,939,'waiting_manager','customer',".$pdo->quote($stamp($at-15)).",'".$utc($at-15)."');
+        UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=939");
+    $waiting=$view($now);
+    preparedReplyCheck('A current unanswered question before assignment retains assignment only, in both queues',
+        ($waiting['idea_lane']??null)==='both' && $waiting['idea_next']==='assign' && $waiting['idea']['action']==='assign'
+        && !$waiting['idea']['ghost'] && $waiting['sort']===$view($now,2)['sort'] && $view($week)['idea_next']==='review');
+    $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1 WHERE id=939");
+    preparedReplyCheck('Assignment keeps the original unaddressed question after the shared itinerary',
+        $view($now)['idea_next']==='reply' && $view($now)['turn']===93903);
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($later,['linked_message'=>['type'=>'reply']]))."
+        WHERE id=93903");
+    preparedReplyCheck('The direct question can reply to a shared message without borrowing the quoted content',
+        ($view($now)['idea_lane']??null)==='both' && $view($week)['idea_next']==='review');
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($later))." WHERE id=93903");
+    $pdo->mutate("UPDATE messages SET text=REPLACE(text,'31.12','18.12') WHERE id=93902");
+    preparedReplyCheck('An expired option cannot extend an old question',!empty($view($now)['idea']['unanswered']));
+    $pdo->mutate("UPDATE messages SET text='Подборка' WHERE id=93902");
+    preparedReplyCheck('No open-ended follow-up from an undated shared message',!empty($view($week)['idea']['unanswered']));
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($copy.str_replace('31.12','29.12',$copy))." WHERE id=93902");
+    preparedReplyCheck('A choice between two dates supplies no single deadline',!empty($view($week)['idea']['unanswered']));
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($offer)." WHERE id=93902;
+        INSERT INTO manager_send_attempts(conversation_id,state) VALUES(939,'pending')");
+    preparedReplyCheck('An uncertain answer blocks both extensions',
+        !empty($view($now)['idea']['backlog']) && !empty($view($week)['idea']['backlog']));
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=939;
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json)
+            VALUES(4939,939,'conversation_reopened','manager',".$pdo->quote($stamp($later+30)).")");
+    preparedReplyCheck('A new session cannot inherit the earlier booking question',
+        !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
+    $pdo->mutate("UPDATE conversation_events SET payload_json=".$pdo->quote($stamp($later-1))." WHERE id=4939");
+    preparedReplyCheck('A shared itinerary from before a restart cannot extend the new question beyond a week',
+        ($view($now)['idea_lane']??null)==='both' && !isset($view($week)['idea_lane']));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id=4939;
+        UPDATE messages SET metadata_json=".$pdo->quote($stamp($later,['forwarded'=>true]))." WHERE id=93903");
+    preparedReplyCheck('A forwarded question itself cannot qualify for either extension',
+        !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($later))." WHERE id=93903");
+    foreach (['Пока подумаем','Тур уже не актуален','Как проверить бронь?'] as $text) {
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($text)." WHERE id=93903");
+        preparedReplyCheck('A pause, decline or status question cannot keep the earlier turn active',
+            !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
+    }
+    $pdo->mutate("UPDATE messages SET text='Как оформить этот тур?' WHERE id=93903;
+        UPDATE conversations SET lead_outcome='won' WHERE id=939");
+    preparedReplyCheck('A resolved sale cannot renew the booking question',
+        !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
+    $pdo->mutate("UPDATE conversations SET lead_outcome=NULL WHERE id=939;
+        INSERT INTO messages VALUES(93904,939,'outbound','manager','Отправил инструкции.',
+        '".$utc($later+20)."','telegram',".$pdo->quote($stamp($later+20)).",'1','reply')");
+    preparedReplyCheck('A manager reply ends the unanswered question in both periods',
+        !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id=939");
 })();

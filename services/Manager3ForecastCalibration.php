@@ -43,6 +43,7 @@ final class Manager3ForecastCalibration
     {
         if (PHP_SAPI!=='cli' || $pdo->inTransaction() || $now<1) throw new LogicException('cli_only');
         require_once __DIR__.'/Manager3ForecastObservations.php';
+        require_once __DIR__.'/Manager3ObservationQuality.php';
         $groups=[];
         foreach (self::SOURCES as $key) $groups[$key]=['train'=>[],'check'=>[]];
         foreach (self::history($pdo,$now) as $row) {
@@ -84,10 +85,16 @@ final class Manager3ForecastCalibration
                 o.source,o.probability_ppm,o.value_rub,o.base_rub,c.id,c.customer_id,c.customer_channel_id,
                 c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
                 c.lead_close_reason,c.lead_outcome_note,c.lead_outcome_updated_at,c.lead_outcome_manager_id,
-                h.created_at AS result_time,h.id AS result_id
+                h.created_at AS result_time,h.id AS result_id,
+                CASE WHEN LENGTH(e.payload_json)<=4096 THEN e.payload_json END receipt
             FROM manager3_forecast_observations o JOIN conversations c ON c.id=o.conversation_id
             LEFT JOIN lead_outcome_trip_bindings h ON h.conversation_id=c.id AND h.trip_id=o.trip_id
+                AND h.manager_id=c.lead_outcome_manager_id AND h.manager_id>0
                 AND NOT EXISTS (SELECT 1 FROM lead_outcome_trip_bindings b WHERE b.conversation_id=c.id AND b.id<>h.id)
+            LEFT JOIN conversation_events e ON e.conversation_id=h.conversation_id AND e.event_type='sales_pipeline_outcome_observed'
+                AND HEX(e.event_type)=HEX('sales_pipeline_outcome_observed')
+                AND HEX(e.actor_type)=HEX('manager') AND HEX(e.actor_id)=HEX(CAST(h.manager_id AS CHAR))
+                AND NOT EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id AND t.event_type=e.event_type AND t.id<>e.id)
             $join
             WHERE (o.conversation_id>? OR (o.conversation_id=? AND o.trip_id>?))
                 AND ((o.observed_unix BETWEEN ? AND ?) OR (o.observed_unix BETWEEN ? AND ?))
@@ -123,7 +130,8 @@ final class Manager3ForecastCalibration
             || abs((int)$r['value_rub']-round($p*$base))>1
             || !hash_equals($r['scope_sha256'],Manager3ForecastObservations::scopeHash($r))) return null;
         $at=strtotime($r['result_time'].' UTC');
-        if (!$at || $at<=$start || $at>$end || gmdate('Y-m-d H:i:s',$at)!==$r['result_time']) return null;
+        if (!$at || $at<=$start || $at>$end || gmdate('Y-m-d H:i:s',$at)!==$r['result_time']
+            || !Manager3ObservationQuality::confirmedResult($r,$at,$end)) return null;
         $head=SalesOutcomeTripBinding::head($pdo,(int)$r['id']);
         if (!$head || (int)$head['id']!==(int)$r['result_id'] || $head['trip_id']!==$r['trip_id']
             || !hash_equals($r['scope_sha256'],hash('sha256',$head['scope_json']))

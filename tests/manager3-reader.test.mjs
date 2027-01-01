@@ -517,6 +517,27 @@ test('Ideas lanes keep one row per dialogue, no score and no inherited urgency o
   }
 });
 
+test('private offer review reasons stay bound to the check and its lanes',async()=>{
+  const idea={action:'check_offer',reason:'review',ghost:false,offer_at:'2026-12-25T10:00:00Z'};
+  const offer={...row(5),priority_reason:'recent',next_action:'review',idea_lane:'both',idea,offer_review_reason:'quoted'};
+  const page={...list(),conversations:[offer]};
+  const f=fixture({ideas:()=>page});
+  assert.equal(await f.reader.list('all',undefined,true),true);
+  assert.equal(f.rows[0].offerReviewReason,'quoted');
+  const date={action:'check_offer',reason:'review',ghost:false,date_conflict:true};
+  for (const patch of [{offer_review_reason:'mismatch',idea_lane:'sale'},{offer_review_reason:'requested'},
+    {offer_review_reason:'mismatch_soon',idea:date}]) {
+    page.conversations=[{...offer,...patch}];
+    assert.equal(await f.reader.refreshIdeas(v=>assert.equal(v.rows[0].offerReviewReason,patch.offer_review_reason)),true);
+  }
+  for (const patch of [{idea_lane:'sale'},{offer_review_reason:'mismatch'},{offer_review_reason:['quoted']},
+    {offer_review_reason:null},{offer_review_reason:'deadline'},{next_action:'assign'},{priority_reason:'unassigned'},{idea:date},
+    {idea:{action:'check_offer',reason:'review',ghost:false,sales_check:'first_check'}}]) {
+    page.conversations=[{...offer,...patch}];
+    assert.equal(await f.reader.refreshIdeas(assert.fail),false);
+  }
+});
+
 test('personal offer checks survive a poll, then yield to the next version and to urgent work',async()=>{
   const review={version:'a'.repeat(64),now:1000,deadline:28800,until:0};
   const offer={...row(3),priority_reason:'recent',next_action:'review',idea_lane:'sale',
