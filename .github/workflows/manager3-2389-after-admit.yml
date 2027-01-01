@@ -1,0 +1,33 @@
+name: Manager3 2390 after publisher read
+on:
+  push:
+    branches: ['ops/manager3-2389-after-admit-20270102']
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+jobs:
+  admission:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.actor == 'pyatkoff' && github.run_attempt == 1 && github.event.created && !github.event.forced && github.event.sender.id == 226193297
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout reviewed source only
+        uses: actions/checkout@v4
+        with:
+          ref: 4340a8d5fb41e2d81e663f822a22b43e5ed3cf0c
+          persist-credentials: false
+      - name: Read canonical after gate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = pyatkoff/max-search-bot
+          test "$GITHUB_REF" = refs/heads/ops/manager3-2389-after-admit-20270102
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$(git rev-parse HEAD)" = 4340a8d5fb41e2d81e663f822a22b43e5ed3cf0c
+          test -z "$(git status --porcelain)"
+          node tools/release_priority.js --admit 2390 4340a8d5fb41e2d81e663f822a22b43e5ed3cf0c e4beb607975d2e49330b20fd5e108d0395e3e006 --publisher 6930365076 226193297 2027-01-01T23:38:09Z | tee "$RUNNER_TEMP/admit.txt"
+          jq -Re 'sub("^release-priority: ";"")|fromjson|.allowed == true and .reason=="active_publisher"' "$RUNNER_TEMP/admit.txt"
