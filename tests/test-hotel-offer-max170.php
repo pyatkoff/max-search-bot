@@ -52,7 +52,7 @@ try {
         'source' => 'ready-1589', 'retained' => 170, 'excluded' => 20,
         'canonical_sha256' => hash_file('sha256', "$root/resources/max2-common-v2/supplement-v190.json"),
         'supplement_sha256' => hash_file('sha256', $data), 'helper_sha256' => hash_file('sha256', $helper),
-        'owner_exclusion_sha256' => hash('sha256', json_encode((new ReflectionClass(HotelOfferFeed::class))->getConstant('OWNER_EXCLUDED')))
+        'owner_exclusion_sha256' => '35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516'
     ], JSON_THROW_ON_ERROR) . "\n";
     // Redirect only the private file, HTTP transport and fixture clock in an isolated copy.
     $source = file_get_contents("$root/services/HotelOfferFeed.php");
@@ -118,7 +118,7 @@ try {
             checkFeed(substr_count(implode('', $extra[$file]), '<price>') === ($max && $priced ? 170 : 0), 'price');
             checkFeed(count($after) === substr_count($new, '<price>'), 'priced rows only');
             $routes = FixtureHotelOfferFeed::routeXml($xml, $file, $both, $now);
-            checkFeed(count(extraRows($routes)) === ($max ? ($telegram ? 2598 : 1301) : 1297), 'full route index');
+            checkFeed(count(extraRows($routes)) === ($max ? ($telegram ? 2588 : 1296) : 1292), 'full route index');
             if (!$priced) rejectFeed(fn() => FixtureHotelOfferFeed::verify($xml, $routes, $file, $both, $now));
             if ($max) rejectFeed(fn() => FixtureHotelOfferFeed::verify($xml, $old, $file, $both, $now));
             else checkFeed($new === $old, 'telegram unchanged');
@@ -163,6 +163,32 @@ try {
         $both = $backup;
         checkFeed(feedRequest($name)[0] === $expected && isset(extraRows($expected)[$key]), 'restore on next snapshot');
         $both = $unread;
+    }
+    // A verified empty market may remove every offer. A read failure must not do that.
+    $both = fixtureTelegramSnapshot($tLinks, $now) + $ready;
+    $emptyRevision = static function (array $ids) use ($both): string {
+        return hash('sha256', json_encode([$both['scope']['dateFrom'], $both['scope']['dateTo'],
+            array_map(fn($id) => [$id, null], $ids)], JSON_THROW_ON_ERROR));
+    };
+    $both['revision'] = $emptyRevision(array_keys($tLinks));
+    $both['maxRevision'] = $emptyRevision(array_keys($links));
+    foreach ([[], [2803], [241], array_keys($tLinks)] as $unread) {
+        $both['unreadIds'] = $unread;
+        $missing = array_fill_keys($unread, true);
+        foreach ($both['items'] as $key => $row) {
+            $both['items'][$key]['offers'] = [];
+            $both['items'][$key]['state'] = isset($missing[$row['tourvisorHotelId']]) ? 'unread' : 'no_fresh_observation';
+        }
+        foreach (array_keys($templates) as $name) {
+            foreach (['GET', 'HEAD'] as $method) {
+                [$body, $headers, $status] = feedRequest($name, $method);
+                if (isset($missing[241])) {
+                    checkFeed($status === 503 && $body === '' && ($headers['Retry-After'] ?? null) === '30', 'ambiguous empty');
+                } else {
+                    checkFeed($status === 200 && !str_contains($body, '<offer '), 'confirmed empty');
+                }
+            }
+        }
     }
     $both = $backup;
     file_put_contents($data, ' ', FILE_APPEND);

@@ -97,6 +97,7 @@ deploy_hotel_feed_guard() (
   local recovered="${telegram%$'\n'*}"$'\n100644 blob 77c4158f4e906c23b1af3a7e26edd7e9f5d75d3d\tservices/HotelOfferFeed.php'
   local expanded=$'100644 blob 98dcca6b6ea90fc326e024b9e0215c52ebe9fde2\tfeed/.htaccess\n100644 blob d9cfa1afe7034790567a377d18f509eea0768e64\tfeed/hotel-offers.php\n100644 blob a9aa1454d100010fb6b0a6d1513d32dd32285a57\tresources/max190-feed-supplement.json\n100644 blob 0b89cbd762f37caf59490bac2fa75c9d766b891a\tservices/HotelOfferFeed.php\n100644 blob 4e073631d263af0ebfc91734b1b751d785bedbf2\tservices/Max190FeedSupplement.php'
   local priced="${expanded/0b89cbd762f37caf59490bac2fa75c9d766b891a/5125107b6c92d921487d3613d1254f41b1642afd}"
+  local archived="${priced/5125107b6c92d921487d3613d1254f41b1642afd/17555a185beafe1d1ec9dc974142015561e88760}"
   before="$(git ls-tree -r --full-tree HEAD -- feed "$service" "$helper" "$data")" || return 1
   after="$(git ls-tree -r --full-tree "$candidate" -- feed "$service" "$helper" "$data")" || return 1
   [[ -n "$before$after" ]] || return 0
@@ -111,14 +112,15 @@ deploy_hotel_feed_guard() (
     "$excluded47:$recovered"|"$recovered:$recovered"|"$recovered:$excluded47") ;;
     "$recovered:$expanded"|"$expanded:$expanded"|"$expanded:$recovered") ;;
     "$expanded:$priced"|"$priced:$priced"|"$priced:$expanded") ;;
+    "$priced:$archived"|"$archived:$archived"|"$archived:$priced") ;;
     *) return 1 ;;
   esac
   [[ -d feed && ! -L feed && -d services && ! -L services ]] || return 1
-  if [[ "$after" == "$expanded" || "$before" == "$expanded" || "$before" == "$priced" || "$after" == "$priced" ]]; then
+  if [[ "$after" == "$expanded" || "$before" == "$expanded" || "$before" == "$priced" || "$after" == "$priced" || "$before" == "$archived" || "$after" == "$archived" ]]; then
     [[ -d resources && ! -L resources ]] || return 1
   fi
   for path in "$service" "$endpoint" "$rule" "$helper" "$data"; do
-    if [[ "$before" != "$expanded" && "$before" != "$priced" && ( "$path" == "$helper" || "$path" == "$data" ) ]]; then
+    if [[ "$before" != "$expanded" && "$before" != "$priced" && "$before" != "$archived" && ( "$path" == "$helper" || "$path" == "$data" ) ]]; then
       [[ ! -e "$path" && ! -L "$path" ]] || return 1
       continue
     fi
@@ -133,7 +135,7 @@ deploy_hotel_feed_guard() (
   done
   if [[ "$before" != "$after" ]]; then
     local -a exports=(feed/hotel-posts-{max,all}.xml)
-    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" || "$before" == "$originals" || "$after" == "$originals" || "$before" == "$paused" || "$after" == "$paused" || "$before" == "$excluded47" || "$after" == "$excluded47" || "$before" == "$recovered" || "$after" == "$recovered" || "$before" == "$priced" || "$after" == "$priced" ]]; then
+    if [[ "$after" == "$telegram" || "$before" == "$telegram" || "$after" == "$ready" || "$before" == "$ready" || "$after" == "$excluded" || "$before" == "$excluded" || "$before" == "$originals" || "$after" == "$originals" || "$before" == "$paused" || "$after" == "$paused" || "$before" == "$excluded47" || "$after" == "$excluded47" || "$before" == "$recovered" || "$after" == "$recovered" || "$before" == "$priced" || "$after" == "$priced" || "$before" == "$archived" || "$after" == "$archived" ]]; then
       exports+=(feed/hotel-posts-telegram.xml)
     fi
     for path in "${exports[@]}"; do

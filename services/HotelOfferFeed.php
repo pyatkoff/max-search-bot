@@ -276,7 +276,7 @@ final class HotelOfferFeed
         return str_replace('</url>', '</url>' . $price, $result);
     }
 
-    private const OWNER_EXCLUDED = [269,302,330,342,541,548,560,622,671,731,738,783,796,797,968,1028,1258,1465,1554,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2822,2948,2968,2980,2981,2984,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4369,4403,7449,7458,7470,7856,7871,7889,7898,7935,8017,8019,8020,8033,8094,8105,8169,9228,9395,9401,11401,12117,12141,12170,12201,13841,13935,15799,15852,15857,15859,15862,16943,17683,20963,22718,22771,22785,22789,23253,23264,23721,23723,23738,23755,23756,23760,24925,27647,28505,28662,32213,32226,32412,33306,33311,35036,36449,37165,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42509,42534,42552,43537,43743,44420,44442,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,47466,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65249,65251,66371,66375,66450,66558,66561,66611,66666,67048,68194,68663,69130,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76121,76125,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82106,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103130,103222,103272,103273,103396,103733,103745,104035,104048,104626,108039,108372,109149,109849,109889,110555,110940,111414,111488,111489,112109,112365,112751,112772,113096,113292,113553,113788,115812,115905,116451,116757,116764,116893,118713,121699,125550,125787,126013,126101,126102,126329,126756,127009,127988,128156,128830,129510,130774,131884,132315,143790,158417];
+    private const OWNER_EXCLUDED = [269,302,330,342,541,548,560,622,671,731,738,783,796,797,968,1028,1258,1465,1554,1672,1998,2026,2045,2061,2077,2413,2478,2693,2721,2803,2822,2948,2968,2980,2981,2984,2986,2990,3006,3018,3021,3022,3027,3034,3726,3737,4262,4272,4283,4339,4369,4403,7449,7458,7470,7856,7871,7889,7898,7935,8017,8019,8020,8033,8094,8105,8169,9228,9395,9401,11401,12117,12141,12170,12201,13841,13935,15799,15852,15857,15859,15862,16943,17683,20963,22718,22771,22785,22789,22940,23253,23264,23721,23723,23738,23755,23756,23760,24744,24925,27647,28505,28662,28668,32213,32226,32412,33306,33311,35036,36449,37165,37172,37470,38640,40860,40880,40895,40897,40908,40913,41494,42509,42534,42552,43537,43743,44420,44442,44984,45232,45287,45544,45733,46569,47185,47213,47460,47461,47466,49176,49251,49287,50533,50546,50652,51931,52102,52256,53706,54709,55550,55569,55570,56471,57326,57332,57466,57631,58538,58676,60132,60163,60589,60787,60788,61602,61615,61633,62503,62505,62816,62819,63689,63901,64528,64555,64624,64632,64775,65249,65251,66371,66375,66450,66558,66561,66611,66666,67048,68194,68663,69130,69444,70050,70572,70778,71256,72910,74019,74110,74114,74122,74123,74239,74509,75658,75800,76121,76125,76208,77810,78456,78834,79974,80057,80074,80656,80748,80757,80856,81449,82106,82422,82545,82631,82676,83059,97001,99319,99608,100893,102031,102191,102321,102527,102774,103021,103124,103130,103222,103272,103273,103396,103733,103745,104035,104048,104626,108039,108372,109149,109335,109849,109889,110555,110940,111414,111488,111489,112109,112365,112751,112772,113096,113292,113553,113788,115812,115905,116451,116757,116764,116893,118713,121699,125550,125787,126013,126101,126102,126329,126756,127009,127988,128156,128830,129510,130774,131884,132315,143790,158417];
 
     // No HTTP parameter or environment variable can activate a different catalogue.
     private const ADMISSION = '/var/www/anytoour/data/hotel-price-monitor/max170-feed-admission-v1.json';
@@ -316,10 +316,17 @@ final class HotelOfferFeed
         self::ensure((new ReflectionClass(Max190FeedSupplement::class))->getFileName() === $path, 'supplement_identity');
     }
 
+    /** The sealed MAX supplement predates these five exclusions. All five belong to
+     * the original templates and none is in the pinned 190-row supplement. */
+    private static function supplementExclusions(): array
+    {
+        return array_values(array_diff(self::OWNER_EXCLUDED, [2803, 22940, 24744, 28668, 109335]));
+    }
+
     public static function max190Revision(array $snapshot): string
     {
         self::loadSupplement();
-        return Max190FeedSupplement::revision($snapshot, self::OWNER_EXCLUDED);
+        return Max190FeedSupplement::revision($snapshot, self::supplementExclusions());
     }
 
     /** Pin the mode once for this response, from the READY request through both revision headers. */
@@ -328,13 +335,14 @@ final class HotelOfferFeed
         $expanded = $file !== 'hotel-posts-telegram.xml' && self::expandedEnabled();
         $snapshot = self::snapshot(null, $expanded || $file !== 'hotel-posts-max.xml');
         $body = self::renderInternal($xml, $file, $snapshot, time(), $expanded);
-        return [self::advertised($body), $snapshot, $expanded ? self::max190Revision($snapshot) : null];
+        return [self::advertised($body, $snapshot['unreadIds'] ?? []), $snapshot, $expanded ? self::max190Revision($snapshot) : null];
     }
 
     public static function render(string $xml, string $file, array $snapshot, int $now): string
     {
         $expanded = $file !== 'hotel-posts-telegram.xml' && self::expandedEnabled();
-        return self::advertised(self::renderInternal($xml, $file, $snapshot, $now, $expanded));
+        $body = self::renderInternal($xml, $file, $snapshot, $now, $expanded);
+        return self::advertised($body, $snapshot['unreadIds'] ?? []);
     }
 
     /** The existing-post publisher still needs a verified destination when withdrawing a price. */
@@ -347,14 +355,38 @@ final class HotelOfferFeed
 
     /** Filter only completed, validated blocks, including the MAX supplement.
      * Always rebuild from the full templates so a new observation restores the original URL. */
-    private static function advertised(string $body): string
+    private static function advertised(string $body, array $unread): string
     {
         $result = preg_replace_callback('~<offer id="(?:max|tg)_[1-9]\d*">.*?</offer>~s',
             static fn(array $m): string => str_contains($m[0], '<price>') ? $m[0] : '',
             $body, -1, $count);
         self::ensure(is_string($result) && $count === substr_count($body, '<offer ')
             && substr_count($result, '<offer ') === substr_count($result, '<price>'), 'priced_offers');
+        // A valid no-price response is different from losing every remaining
+        // offer to a read error. The body already omits archived and paused routes.
+        if ($unread && !str_contains($result, '<offer ')) {
+            self::ensure(preg_match_all('~<offer id="(?:max|tg)_([1-9]\d*)">~', $body, $ids) === $count
+                && !array_intersect($unread, $ids[1]), 'unread_empty');
+        }
         return $result;
+    }
+
+    /** Fill two missing Telegram images using the verified covers of the same MAX hotels.
+     * routes() has already checked the complete TVID-to-post mapping. */
+    private const TELEGRAM_COVERS = [
+        'tg_381' => ['Путевки в Rehana Royal Beach Resort Aqua Park &amp; Spa', '381-49844772b81d.jpg'],
+        'tg_469' => ['Путевки в Sultan Gardens Resort', '469-91e028fe0075.jpg'],
+    ];
+
+    private static function cover(string $key, string $block): string
+    {
+        if (!isset(self::TELEGRAM_COVERS[$key]) || str_contains($block, '<picture>')) return $block;
+        [$name, $file] = self::TELEGRAM_COVERS[$key];
+        $tag = '<name>' . $name . '</name>';
+        if (!str_contains($block, $tag) || !str_contains($block, '<custom_label_1>Шарм эль Шейх</custom_label_1>')) return $block;
+        $url = 'https://raw.githubusercontent.com/pyatkoff/max-search-bot/6dd2b8b74713562a8b9eeade22dbad93ac726d07/'
+            . '.github/traffic-publish/feed-covers-20261229/' . $file;
+        return str_replace($tag, '<picture>' . $url . "</picture>\n        " . $tag, $block);
     }
 
     private static function renderInternal(string $xml, string $file, array $snapshot, int $now, bool $expanded): string
@@ -365,7 +397,7 @@ final class HotelOfferFeed
         if ($expanded || $file === 'hotel-posts-all.xml') self::maxRevision($snapshot, $routes);
         if ($expanded) {
             self::loadSupplement();
-            $blocks = Max190FeedSupplement::blocks($routes, $prices, self::OWNER_EXCLUDED);
+            $blocks = Max190FeedSupplement::blocks($routes, $prices, self::supplementExclusions());
         }
         $output = preg_replace_callback('~<offer id="((?:max|tg)_([1-9]\d*))">.*?</offer>~s', static function (array $match) use (&$routes, $prices) {
             [$block, $key, $id] = $match;
@@ -382,7 +414,7 @@ final class HotelOfferFeed
             if (in_array($key, self::TELEGRAM_PAUSED, true)) return '';
             if (in_array((int)$id, self::OWNER_EXCLUDED, true)) return '';
             if (in_array($key, self::TELEGRAM_PRICE_HOLDS, true)) return self::replace($block, '', '');
-            return self::replace($block, ...$prices[$id]);
+            return self::replace(self::cover($key, $block), ...$prices[$id]);
         }, $xml);
         self::ensure(is_string($output) && !$routes && strlen($output) <= self::LIMIT, 'projection');
         if ($expanded) {

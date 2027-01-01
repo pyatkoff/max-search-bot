@@ -126,8 +126,14 @@ function fixtureTelegramBlocks(array $links): string
             $text .= "\n\n💰 От 88 398 ₽ за двоих\n✈️ Вылет из Москвы 22.12.2026 · 5 ночей\n👥 2 взрослых\n🛏 deluxe room\n🍽 Всё включено\n"
                 . "Цена найдена мониторингом 21.12.2026, 08:14 МСК. Стоимость и наличие могут измениться.\n\nУзнать стоимость тура";
         }
-        $xml .= "        <description>$text</description>\n        <categoryId>1</categoryId>\n        <name>Отель $id</name>\n"
-            . "        <custom_label_0>telegram</custom_label_0>\n        <custom_label_1>Сиде</custom_label_1>\n";
+        $name = match ($id) {
+            381 => 'Путевки в Rehana Royal Beach Resort Aqua Park &amp; Spa',
+            469 => 'Путевки в Sultan Gardens Resort',
+            default => "Отель $id",
+        };
+        $area = in_array($id, [381,469], true) ? 'Шарм эль Шейх' : 'Сиде';
+        $xml .= "        <description>$text</description>\n        <categoryId>1</categoryId>\n        <name>$name</name>\n"
+            . "        <custom_label_0>telegram</custom_label_0>\n        <custom_label_1>$area</custom_label_1>\n";
         if ($id === 241) $xml .= "        <param name=\"Catalog ID\">81</param>\n";
         $xml .= "      </offer>\n";
     }
@@ -181,7 +187,7 @@ function runFeedChecks(): void
     checkFeed(!str_contains($published, 'tg_106') && str_contains($completeTg, 'tg_106'), 'fresh price restores route');
     checkFeed(HotelOfferFeed::render($single, $telegram, $tSnap, $now) === $published, 'withdraw again');
     $excluded = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('OWNER_EXCLUDED')->getValue();
-    checkFeed(count($excluded) === 288 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === '35d02d26c4baafa404d80ad7a0e21df363823de43f73dd041c1a494ed000a516', 'exact owner policy');
+    checkFeed(count($excluded) === 293 && hash('sha256', json_encode($excluded, JSON_THROW_ON_ERROR)) === 'e47ec1cfe45bbb902a52eb2d0540137dbaa8f55072399db3bcfe24132f3034cb', 'exact owner policy');
     checkFeed(!array_diff([342,738,1028,1258,1465,1554,2948,2984,4369,7898,9228,12170,13841,16943,22771,23721,27647,33311,37165,42509,43537,44442,47466,65249,66558,66561,69130,76121,76125,82106,103130,103222,103733,108372,109849,110555,111414,112751,113292,113788,116757,118713,125550,126102,126756,128156,143790],$excluded), 'exact 47 approved exclusions');
     $paused = ['tg_228', 'tg_516', 'tg_877', 'tg_1554', 'tg_1654'];
     $holds = (new ReflectionClass(HotelOfferFeed::class))->getReflectionConstant('TELEGRAM_PRICE_HOLDS')->getValue();
@@ -209,8 +215,18 @@ function runFeedChecks(): void
     }
     foreach ([$telegram => $single, $combined => $all] as $view => $template) {
         $full = HotelOfferFeed::render($template, $view, $allPrices, $now);
-        $count = $view === $telegram ? 1297 : 2428;
+        $count = $view === $telegram ? 1292 : 2418;
         checkFeed(substr_count($full, '<offer ') === $count && substr_count($full, '<price>') === $count, 'all active routes priced');
+        foreach ([2803,22940,24744,28668,109335] as $archived) {
+            checkFeed(isset($links[$archived], $tLinks[$archived])
+                && !str_contains($full, 'id="max_' . $archived . '"')
+                && !str_contains($full, 'id="tg_' . $archived . '"'), 'owner exclusion overrides fresh prices');
+        }
+        foreach ([381 => '381-49844772b81d.jpg', 469 => '469-91e028fe0075.jpg'] as $id => $fileName) {
+            checkFeed(preg_match('~<offer id="tg_' . $id . '">(.*?)</offer>~s', $full, $block) === 1
+                && substr_count($block[1], '<picture>') === 1 && str_contains($block[1], $fileName . '</picture>'),
+                'verified Telegram cover');
+        }
         foreach ([228 => 498, 516 => 1146, 877 => 1981, 1554 => 9374, 1654 => 12111,
             2077 => 28666, 3726 => 109900, 3737 => 111045] as $id => $actual) {
             checkFeed(!str_contains($full, '<offer id="tg_' . $id . '">'), 'omit conflicting Telegram route');
@@ -220,6 +236,12 @@ function runFeedChecks(): void
             }
         }
     }
+    $other = str_replace('<name>Путевки в Sultan Gardens Resort</name>', '<name>Путевки в другой отель</name>', $single);
+    checkFeed(!str_contains(HotelOfferFeed::render($other, $telegram, $allPrices, $now), '469-91e028fe0075.jpg'), 'wrong hotel');
+    $existing = str_replace('<name>Путевки в Sultan Gardens Resort</name>',
+        '<picture>https://example.org/verified.jpg</picture><name>Путевки в Sultan Gardens Resort</name>', $single);
+    $kept = HotelOfferFeed::render($existing, $telegram, $allPrices, $now);
+    checkFeed(!str_contains($kept, '469-91e028fe0075.jpg') && str_contains($kept, 'verified.jpg'), 'preserve template photo');
     checkFeed(count(array_diff_key($tLinks, $links)) === 259, 'Telegram-only roster');
     foreach ([$telegram => $single, $combined => $all] as $view => $template) {
         rejectFeed(fn() => HotelOfferFeed::render($template, $view, $snapshot, $now));
