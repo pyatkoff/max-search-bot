@@ -72,6 +72,27 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
                     'telegram',".$clock($sent-120).",'guest','in'),
                 (3,101,'outbound','manager','Ссылка на подборку отелей https://example.invalid/selection',
                     datetime($stamp,'-1 day'),'telegram',$receipt,'1','out')");
+        if (str_starts_with($case,'review-observe')) {
+            require_once getenv('TEST_ROOT').'/services/ManagerRequestService.php';
+            $request=$clock($now-3,['source'=>'manager_dispatch','trip_after_message_id'=>800]);
+            $resumed=$clock($now-1,['reason'=>'handoff_cancelled']);
+            $confirmation=$pdo->quote(ManagerRequestService::onlineMessageText());
+            $pdo->exec("INSERT INTO customer_channels VALUES(800,10,'anytour','max','guest800','chat800');
+                INSERT INTO conversations(id,customer_id,customer_channel_id,project_key,source_id,channel,status,lead_stage_key,
+                    started_at,last_message_at,external_chat_id) VALUES(800,10,800,'anytour',0,'max','ai','new',$stamp,$stamp,'chat800');
+                INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at) VALUES
+                    (800,800,'waiting_manager','customer',$request,datetime($stamp,'-3 seconds')),
+                    (802,800,'ai_resumed','customer',$resumed,datetime($stamp,'-1 second'));
+                INSERT INTO messages(id,conversation_id,direction,sender_type,sender_id,external_message_id,channel,text,metadata_json) VALUES
+                    (800,800,'inbound','customer','guest800','x','max','Подключите менеджера',".$clock($now-3,['type'=>'message'])."),
+                    (801,800,'outbound','ai',NULL,NULL,'max',$confirmation,".$clock($now-2,['has_buttons'=>true])."),
+                    (802,800,'inbound','customer','guest800','y','max','back_check',".$clock($now-1,['type'=>'callback'])."),
+                    (803,800,'inbound','customer','guest800','z','max','g1_0123abcd_show_tours',".$clock($now,['type'=>'callback']).")");
+            if ($case==='review-observe-empty') $pdo->exec("UPDATE conversations SET closed_at=$stamp");
+            if ($case==='review-observe-only') $pdo->exec("UPDATE conversations SET closed_at=$stamp WHERE id=101");
+            if ($case==='review-observe-hidden') $pdo->exec("INSERT INTO conversation_sources(id,is_active,primary_group_id,fallback_mode)
+                VALUES(8,1,80,'none');UPDATE conversations SET source_id=8 WHERE id=800");
+        }
         if ($case==='review-incoming') $pdo->exec("UPDATE conversations SET last_message_at=$stamp;
             INSERT INTO messages VALUES(4,101,'inbound','customer','Готовы бронировать',
                 $stamp,'telegram',".$clock($now).",'guest','new')");
@@ -426,6 +447,75 @@ test('Manager3 Ideas fills every working slot, preserves undo and never hides su
   }
   await post(next,held.defer_version,{scenario:'smart',action:'restore'});
   assert.equal((await page(next)).conversations[0].defer_until,0);
+});
+
+test('Manager3 feed negotiation reaches the reader and recovers from an empty queue without a new login',async t=>{
+  const {base,login}=await ideaApi(t);
+  const owner=await login(1),{signal}=new AbortController(),calls=[];
+  let scenario='review-observe-empty',view;
+  const source=await connectManager3({signal,fetchImpl:(path,options)=>{
+    calls.push(JSON.parse(options.body));
+    return fetch(base+path,{...options,headers:{...options.headers,Cookie:owner.cookie,Origin:base,
+      'Sec-Fetch-Site':'same-origin','X-Test-Idea':scenario}});
+  }});
+  assert.equal(source.feeds,true);
+  const present=v=>{view=v};
+  const reader=createManager3Reader({...source,present});
+  assert.equal(await reader.list('all',undefined,true),true);
+  assert.deepEqual(view.pagination.feeds,{selected:'all',all:0,sale:0,urgent:0,watch:0,review:0});
+  assert.deepEqual(view.rows,[]);
+  scenario='smart';
+  assert.equal(await reader.refreshIdeas(present,signal,2,'all'),true);
+  assert.equal(new Set(view.rows.map(row=>row.id)).size,102);
+  assert.equal(view.rows.length,102);
+  assert.equal(view.pagination.page,2);
+  assert.deepEqual(calls.slice(-2).map(request=>request.page??1),[1,2]);
+  scenario='review-observe-only';
+  assert.equal(await reader.refreshIdeas(present,signal,2,'all'),true);
+  assert.equal(view.pagination.page,1);
+  assert.deepEqual(view.rows.map(row=>[row.id,row.ideaLane]),[[800,'watch']]);
+  scenario='review-observe';
+  assert.equal(await reader.refreshIdeas(present,signal,1,'all'),true);
+  assert.deepEqual(view.rows.map(row=>[row.id,row.ideaLane]),[[101,'sale'],[800,'watch']]);
+  assert.equal(view.pagination.total,2);
+  for (const [feed,ids] of [['sale',[101]],['urgent',[]],['review',[]],['watch',[800]]]) {
+    assert.equal(await reader.refreshIdeas(present,signal,1,feed),true);
+    assert.deepEqual(view.pagination.feeds,{selected:feed,all:2,sale:1,urgent:0,watch:1,review:0});
+    assert.deepEqual(view.rows.map(row=>row.id),ids);
+  }
+  assert.equal(await reader.open(view.rows[0]),false);
+  assert.deepEqual(calls.map(request=>request.feed??request.action),
+    ['session','all','all','all','all','all','sale','urgent','review','watch']);
+});
+
+test('Manager3 feed summaries honor both identities, exclude private fields and cannot open a bot chat',async t=>{
+  const {login,request}=await ideaApi(t);
+  const manager=await login(1),admin=await login(2);
+  const get=(user,fields,status=200,scenario='review-observe')=>request(user,fields,{read:true,scenario,status});
+  const watch={action:'ideas',feed:'watch'},view={...watch,view_manager_id:1};
+  const legacy=await get(manager,{action:'ideas'});
+  assert.equal(legacy.ideas_total,1);
+  assert.equal(Object.hasOwn(legacy,'feeds')||Object.hasOwn(legacy,'observations'),false);
+  const mine=await get(manager,{...watch,page:9});
+  assert.equal(mine.ideas_total,1);
+  assert.equal(mine.ideas_page,1);
+  assert.deepEqual(mine.conversations,[]);
+  assert.equal(mine.observations.length,1);
+  const [signal]=mine.observations;
+  assert.match(signal.at,/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.deepEqual(signal,{id:800,channel:'max',at:signal.at});
+  assert.deepEqual((await get(admin,view)).observations,[signal]);
+  assert.equal((await get(admin,watch,200,'review-observe-hidden')).feeds.watch,1);
+  for (const [user,fields] of [[manager,watch],[admin,view]]) {
+    const hidden=await get(user,fields,200,'review-observe-hidden');
+    assert.equal(hidden.feeds.watch,0);
+    assert.deepEqual(hidden.observations,[]);
+    await get(user,{action:'conversation',conversation_id:800},403);
+  }
+  await get(manager,view,403);
+  for (const feed of ['audit',null,'','ALL','both','watch ',1,true,[],{}]) await get(manager,{...watch,feed},400);
+  for (const action of ['inbox','perspectives']) await get(admin,{action,feed:'all'},400);
+  await get(admin,{action:'perspective_reason',view_manager_id:1,conversation_id:800,feed:'all'},400);
 });
 
 test('Manager3 Ideas accepts only a positive safe page and only for the ideas action',async t=>{

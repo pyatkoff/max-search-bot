@@ -99,6 +99,16 @@ final class Manager3ReadApp implements Manager3ReadPortV1
         return self::checked(Manager3InboxSnapshot::fromSession($csrf, true, page:$page), $actor, $role);
     }
 
+    /** Opt-in only. A manager perspective requires fresh administrator access on every page. */
+    public function feeds(string $csrf, string $binding, string $feed, int $page=1, ?int $manager=null): array
+    {
+        [$actor, $role] = $this->admit($csrf, $binding);
+        if ($manager !== null && $role !== 'admin') self::deny(403);
+        require_once __DIR__.'/Manager3InboxSnapshot.php';
+        $view = Manager3InboxSnapshot::fromSession($csrf, true, $page, viewManager:$manager, feed:$feed);
+        return self::checked($view, $actor, $role);
+    }
+
     /** Optional v1 extension. A separate method prevents old APPs from silently
      * ignoring a new parameter and returning the administrator's own queue. */
     public function perspective(string $csrf, string $binding, ?int $manager, int $page): array

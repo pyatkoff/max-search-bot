@@ -116,6 +116,44 @@ foreach (range(1,125) as $id) {
     $lanes[]=['idea_lane'=>'urgent']+$make(1000+$id,1800,0,['support'=>true]);
 }
 $lanes[]=['idea_lane'=>'service']+$make(3000,120,0);
+// Split before taking a page. An observation can only be a restricted summary.
+(static function(array $lanes):void {
+    $observations=[];
+    foreach (range(5001,5124) as $id) $observations[]=['id'=>$id,'at'=>'2026-12-01T10:00:00Z','channel'=>'max'];
+    $batch=[...$lanes,['id'=>4001,'sort'=>[20,0,4001],'idea'=>['backlog'=>true]],
+        ['id'=>4002,'sort'=>[0],'deferral'=>['defer_until'=>100]]];
+    $get=static function(string $feed,int $page) use ($batch,$observations):array {
+        $o=new Manager3IdeaOrder($page,$feed,$observations);
+        foreach (array_chunk(array_reverse($batch),19) as $chunk) $o->add($chunk);
+        $keys=$o->window($meta,'session');
+        unset($keys[4002]);
+        return [array_keys($keys),$meta];
+    };
+    foreach (['all'=>375,'sale'=>125,'urgent'=>187,'watch'=>124,'review'=>1] as $feed=>$count) {
+        $seen=[];$previous=null;
+        foreach(range(1,(int)ceil($count/100)) as $p) {
+            [$ids,$meta]=$get($feed,$p);
+            fairCheck(($meta['feeds']??[])===['selected'=>$feed,'all'=>375,'urgent'=>187,'sale'=>125,'watch'=>124,'review'=>1]
+                && $meta['ideas_total']===$count && $meta['deferred_total']===1,'distinct full feed totals '.$feed.' '.$p);
+            fairCheck(($meta['ideas_previous_revision']??null)===$previous,'feed continuation '.$feed.' '.$p);
+            $previous=$meta['ideas_revision'];
+            array_push($seen,...$ids,...array_column($meta['observations'],'id'));
+        }
+        fairCheck(count($seen)===$count && count(array_unique($seen))===$count,'no repeated or missing rows in '.$feed);
+        if ($feed==='sale') fairCheck($seen===range(1,125),'commission order independent of the urgent feed');
+        if ($feed==='urgent') fairCheck(in_array(2,$seen,true)&&!in_array(1,$seen,true),'only dual and urgent replies');
+        if ($feed==='all') fairCheck(array_slice($seen,-124)===range(5001,5124),'observations follow the last work item across pages');
+        if ($feed==='watch') fairCheck($seen===range(5001,5124),'no conversation details granted to observation rows');
+        if ($feed==='review') fairCheck($seen===[4001] && $meta['backlog_total']===1,'review has its independent page');
+    }
+    [$legacy,$meta]=$get('audit',1);
+    fairCheck($meta['ideas_total']===252 && $meta['watch_rows']===$observations && count($legacy)===100,
+        'private diagnostics preserve the native ranked page');
+    $o=new Manager3IdeaOrder(1,'urgent');
+    $o->add([['id'=>1,'idea_lane'=>'both','sort'=>[1],'urgent_sort'=>[0,2,900,1]],
+        ['id'=>2,'idea_lane'=>'urgent','sort'=>[0,0,910,2]]]);
+    fairCheck(array_keys($o->window($meta))===[2,1],'urgent support leads independent of sale value');
+})($lanes);
 [$start]=$select($lanes);
 [$middle,$counts]=$select(array_reverse($lanes),2);
 [$tail]=$select($lanes,3);

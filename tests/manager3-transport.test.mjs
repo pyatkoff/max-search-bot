@@ -262,7 +262,7 @@ test('checking an offer reconciles a receipt for that action only and never retr
   assert.equal(writes,7);
 });
 
-async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null,reasonVersion=null) {
+async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null,reasonVersion=null,feeds=null) {
   const {actorId,csrf,binding}=session(), lifetime=new AbortController(), calls=[];
   let denials=0;
   const source=await connectManager3({signal:lifetime.signal,onDenied:()=>denials++,fetchImpl:(url,options)=>{
@@ -273,6 +273,7 @@ async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null
       if(ideasVersion!==null)admission.headers.set('X-Manager3-Ideas',ideasVersion);
       if(perspective!==null)admission.headers.set('X-Manager3-Perspective',perspective);
       if(reasonVersion!==null)admission.headers.set('X-Manager3-Perspective-Reason',reasonVersion);
+      if(feeds!==null)admission.headers.set('X-Manager3-Feeds',feeds);
       return admission;
     }
     calls.push([url,options]);
@@ -381,6 +382,50 @@ test('Ideas requires its own admission version and sends only the bound read, ne
     headers:{'Content-Type':'application/json','X-Manager3-Read':'1','X-Manager3-Binding':binding,'X-Manager3-Sales-Checks':'1'},
     body:JSON.stringify({action:'ideas',csrf}),signal
   }]]);
+});
+
+test('Ideas feed selection is negotiated, scoped to Ideas and bound to the returned lane',async()=>{
+  const signal=new AbortController().signal;
+  for (const [ideas,feeds] of [[null,'1'],['1',null],['1','01'],['1','1, 1']]) {
+    const {source,calls}=await watchSession(()=>response(),null,null,ideas,'1',null,feeds);
+    assert.equal(source.feeds,undefined);
+    if (ideas) {
+      await denied(source.readIdeas({...inbox,feed:'sale'},signal));
+      await denied(source.readPerspective(12,{...inbox,feed:'all'},signal));
+      assert.equal(calls.length,0);
+      await source.readIdeas(inbox,signal);
+      assert.deepEqual(JSON.parse(calls[0][1].body),{action:'ideas',csrf:session().csrf});
+    }
+  }
+  let selected='all';
+  const {source,calls}=await watchSession(({body})=>{
+    const {view_manager_id}=JSON.parse(body);
+    return response({...page,view_manager_id,feeds:{selected},observations:[]});
+  },null,null,'1','1',null,'1');
+  assert.equal(source.feeds,true);
+  for (const feed of [null,undefined,'','all ','ALL','both','service',true,['watch'],{}]) {
+    await denied(source.readIdeas({...inbox,feed},signal));
+    await denied(source.readPerspective(12,{...inbox,feed},signal));
+  }
+  await denied(source.readInbox({...inbox,feed:'all'},signal));
+  await denied(source.readIdeas({...inbox,feed:'all',view_manager_id:12},signal));
+  assert.equal(calls.length,0);
+  await source.readIdeas(inbox,signal);
+  const {csrf}=session();
+  assert.deepEqual(JSON.parse(calls[0][1].body),{action:'ideas',feed:'all',csrf});
+  for (selected of ['all','urgent','sale','watch','review']) {
+    const input={...inbox,feed:selected,page:2};
+    await source.readIdeas(input,signal);
+    await source.readPerspective(12,input,signal);
+    const expected={action:'ideas',page:2,feed:selected,csrf};
+    assert.deepEqual(JSON.parse(calls.at(-2)[1].body),expected);
+    assert.deepEqual(JSON.parse(calls.at(-1)[1].body),{...expected,view_manager_id:12});
+  }
+  selected='sale';
+  await denied(source.readIdeas({...inbox,feed:'urgent'},signal));
+  await denied(source.readPerspective(12,{...inbox,feed:'all'},signal));
+  const old=await watchSession(()=>response(),null,null,'1',null,null,'1');
+  await denied(old.source.readIdeas(inbox,signal));
 });
 
 test('Ideas paging sends only a positive integer on the dedicated read',async()=>{

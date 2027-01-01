@@ -130,19 +130,24 @@ function ideaSummary(raw) {
   return Object.freeze(idea);
 }
 
-function listInput(queue, ideas, page) {
+const feedKeys = ['all','urgent','sale','watch','review'];
+function listInput(queue, ideas, page, feed) {
   requireValid(Number.isSafeInteger(page) && page >= 1 && (ideas || page === 1));
   const input = {queue,project_key:'anytour'};
+  if (feed!==undefined) {
+    requireValid(ideas && feedKeys.includes(feed));
+    input.feed=feed;
+  }
   if (page > 1) input.page = page;
   return input;
 }
 
 // Two independently ranked slices share the page number. A queue can shrink
 // between clicks. Only the server can decide which page is now the last.
-function projectPagination(view, result, requested) {
+function projectPagination(view, result, requested, feed) {
   const keys=['ideas_page','ideas_pages','ideas_total','deferred_total','backlog_total','ideas_revision','ideas_previous_revision'];
   if (!keys.some(key=>Object.hasOwn(result,key))) {
-    requireValid(requested === 1);
+    requireValid(requested === 1 && feed===undefined);
     return;
   }
   const {ideas_page:page,ideas_pages:pages,ideas_total:total,deferred_total:deferred} = result;
@@ -153,6 +158,20 @@ function projectPagination(view, result, requested) {
   requireValid(held === size(deferred) && view.rows.length-held === size(total) &&
     (result.has_more === undefined || result.has_more === (total > page*100)));
   const pagination = {page,pages,total,deferred};
+  if (feed!==undefined) {
+    const f=result.feeds;
+    requireValid(f?.selected===feed && Object.keys(f).length===6 && total===f[feed] &&
+      feedKeys.every(key=>Number.isSafeInteger(f[key]) && f[key]>=0) &&
+      f.all>=f.watch+Math.max(f.sale,f.urgent) && (result.backlog_total??0)===(feed==='review'?total:0));
+    const watches=feed==='watch'?size(total):feed==='all'?size(total)-size(total-f.watch):0;
+    requireValid(result.observations.length===watches && view.rows.every(row=>{
+      if (row.deferral?.until) return true;
+      if (row.idea.backlog) return feed==='review';
+      return feed==='all' || (feed==='watch' && row.ideaLane==='watch') ||
+        (['urgent','sale'].includes(feed) && (row.ideaLane===feed || row.ideaLane==='both'));
+    }));
+    pagination.feeds=Object.freeze({...f});
+  }
   if (Object.hasOwn(result,'backlog_total')) {
     const backlog = result.backlog_total;
     requireValid(Number.isSafeInteger(backlog) && backlog >= 0 && backlog <= total);
@@ -170,12 +189,12 @@ function projectPagination(view, result, requested) {
   view.pagination = Object.freeze(pagination);
 }
 
-function inbox(result, ideas = false) {
+function inbox(result, ideas = false, feed) {
   requireValid(result.has_more === undefined || typeof result.has_more === 'boolean');
   requireValid(Array.isArray(result.conversations) && result.conversations.length <= (ideas ? 200 : 100));
   let active=0, deferred=0;
   const seen = new Set();
-  return Array.from(result.conversations, row => {
+  const items=Array.from(result.conversations, row => {
     const item = conversation(row);
     requireValid(!seen.has(item.id));
     seen.add(item.id);
@@ -240,6 +259,20 @@ function inbox(result, ideas = false) {
     // Use the server's display projection, never the raw callback payload.
     return Object.freeze({...item, preview: text(row.last_preview_text)});
   });
+  if (feed!==undefined) {
+    requireValid(Array.isArray(result.observations) && result.observations.length+active<=100);
+    // A summary is not a conversation capability. Never copy transcript or customer fields.
+    for (const raw of result.observations) {
+      const id=positiveId(raw.id);
+      requireValid(!seen.has(id) && Object.keys(raw).length===3 && ['telegram','max'].includes(raw.channel)
+        && parseMessageTime(raw.at)!==null);
+      seen.add(id);
+      items.push(Object.freeze({id,channel:raw.channel,name:'Диалог №'+id,recorded:raw.at,action:'review',
+        ideaLane:'watch',idea:Object.freeze({action:'review',reason:'review',ghost:false}),
+        preview:'Турист отменил ожидание менеджера и продолжил поиск с ботом. Новый ответ пока не требуется.'}));
+    }
+  }
+  return items;
 }
 
 // A trailing button or system event does not replace the question. Treat
@@ -447,7 +480,7 @@ const followUpDelays = [1500, 2000, 4000, 8000];
  * A fresh generation is required on every session/access change, even for one actor.
  * The host must also call clear() immediately on logout, revocation or pagehide.
  */
-export function createManager3Reader({currentSession, readInbox, readIdeas, readPerspective, readConversation, readGhostWatch, canWatch, present, ghostObservation}) {
+export function createManager3Reader({currentSession, readInbox, readIdeas, feeds=false, readPerspective, readConversation, readGhostWatch, canWatch, present, ghostObservation}) {
   requireValid([currentSession, readInbox, readConversation, present].every(fn => typeof fn === 'function'));
   let intent = 0;
   let opened = null;
@@ -505,18 +538,18 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
   function admitRows(rows,managerId) {
     // A manager projection can retain DOM identity across polls but grants
     // no selection, transcript, Ghost or editor capability to the viewer.
-    listed = managerId ? new WeakSet() : new WeakSet(rows);
+    listed = managerId ? new WeakSet() : new WeakSet(rows.filter(row=>row.ideaLane!=='watch'));
     previousPage = supportsIdeas() && typeof WeakRef === 'function' ? {managerId,rows:new WeakRef(rows)} : null;
   }
-  function pageRows(result, ideas, managerId, deferralNow) {
-    const rows = inbox(result, ideas);
+  function pageRows(result, ideas, managerId, deferralNow, feed) {
+    const rows = inbox(result, ideas, feed);
     const previous = previousPage && previousPage.managerId===managerId && previousPage.rows.deref();
     if (!previous) return rows;
     // Preserve button identity only for an unchanged, fully projected row.
     const prior = new Map(previous.map(row => [row.id,row]));
     return rows.map(row => {
       const old = prior.get(row.id);
-      if (!old || (!managerId && !listed.has(old)) || Object.keys(old).length !== Object.keys(row).length) return row;
+      if (!old || (!managerId && old.ideaLane!=='watch' && !listed.has(old)) || Object.keys(old).length !== Object.keys(row).length) return row;
       const unchanged = Object.keys(row).every(key => {
         if (key === 'idea') return JSON.stringify(old.idea) === JSON.stringify(row.idea);
         if (key === 'review') return old.review?.version===row.review.version &&
@@ -802,7 +835,7 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
 
   // One independently cancellable side-panel read. It must not reset a selected
   // transcript, interrupt Ghost, or allow a late result to replace a newer list.
-  async function refresh(ideas, apply, signal, page = 1, managerId) {
+  async function refresh(ideas, apply, signal, page = 1, managerId, selectedFeed) {
     if (!supportsIdeas() || !inboxScope || signal?.aborted || typeof apply !== 'function') return false;
     background?.abort();
     const request = background = new AbortController();
@@ -823,19 +856,39 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       signal?.addEventListener('abort', cancel, {once:true});
       if (!current()) return false;
       const read = ideas ? readIdeas : readInbox;
-      const input = listInput('all',ideas,page);
-      const result = await boundedManagerRead(request, s => managerId ? readPerspective(managerId,input,s) : read(input,s));
-      if (!current()) return false;
-      if (result?.ok !== true || result.viewer_id !== inboxScope.actor || result.view_manager_id!==managerId) {
-        clear('unavailable');
-        return false;
+      const feed=feeds && ideas ? selectedFeed??'all' : undefined;
+      // Refresh the loaded prefix from this admission. Never append a previously
+      // authorized row to a new page or combine two different ranked prefixes.
+      const deferralNow = new WeakMap(), combined=[], ids=new Set();
+      let view;
+      for (let part=feed ? 1 : page;part<=page;++part) {
+        const input = listInput('all',ideas,part,feed);
+        const result = await boundedManagerRead(request, s => managerId ? readPerspective(managerId,input,s) : read(input,s));
+        if (!current()) return false;
+        if (result?.ok !== true || result.viewer_id !== inboxScope.actor || result.view_manager_id!==managerId) {
+          clear('unavailable');
+          return false;
+        }
+        const rows=pageRows(result,ideas,managerId,deferralNow,feed);
+        const next={state:ideas ? 'ideas' : 'inbox',rows,hasMore:result.has_more===true,deferralNow};
+        if (ideas) projectPagination(next,result,part,feed);
+        if (view) {
+          const prior=view.pagination, currentPage=next.pagination;
+          requireValid(currentPage.page===part && currentPage.previousRevision &&
+            currentPage.previousRevision===prior.revision && currentPage.deferred===prior.deferred &&
+            feedKeys.every(k=>prior.feeds[k]===currentPage.feeds[k]));
+        }
+        for (const row of rows) {
+          requireValid(!ids.has(row.id));
+          ids.add(row.id);
+          combined.push(row);
+        }
+        view=next;
+        if (!feed || part===view.pagination.pages) break;
       }
-      const deferralNow = new WeakMap();
-      const rows = Object.freeze(pageRows(result, ideas, managerId, deferralNow));
-      const view = {state:ideas ? 'ideas' : 'inbox', rows, hasMore:result.has_more === true, deferralNow};
-      if (ideas) projectPagination(view,result,page);
+      view.rows=Object.freeze(combined);
       if (!current() || apply(view) === false || !current()) return false;
-      admitRows(rows,managerId);
+      admitRows(view.rows,managerId);
       return true;
     } catch {
       // Transport failures and invalid projections cannot replace the last
@@ -874,7 +927,9 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     return boundedManagerRead(controller,s=>readIdeas(input,s));
   }
 
-  async function load(isInbox, input, returningFrom, ideas = false, page = 1, resume) {
+  async function load(isInbox, input, returningFrom, ideas = false, page = 1, resume, selectedFeed) {
+    const feed=feeds && ideas ? selectedFeed??'all' : undefined;
+    if (feed) page=1;
     const ticket = ++intent;
     // The open chat may have left the top 100. Its exact row can still be
     // rechecked or returned from, never reused to switch back after leaving.
@@ -902,17 +957,17 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
       requireValid(matches(scope(), session));
       controller = new AbortController();
       const read = ideas ? readIdeas : readInbox;
-      const result = resume ? await resumeList(listInput(input,true,page),session,ticket,resume) : isInbox
-        ? await boundedManagerRead(controller, signal => read(listInput(input,ideas,page), signal))
+      const result = resume ? await resumeList(listInput(input,true,page,feed),session,ticket,resume) : isInbox
+        ? await boundedManagerRead(controller, signal => read(listInput(input,ideas,page,feed), signal))
         : await readDetail(input);
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session) && result?.ok === true && (!resume || resume(false)));
       requireValid(positiveId(result.viewer_id) === session.actor && !Object.hasOwn(result,'view_manager_id'));
       const initial = isInbox ? null : transcript(result, input);
-      const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas), hasMore: result.has_more === true} : initial.view;
+      const view = isInbox ? {state: 'inbox', rows: inbox(result, ideas, feed), hasMore: result.has_more === true} : initial.view;
       if (ideas) {
         view.ideas = true;
-        projectPagination(view,result,page);
+        projectPagination(view,result,page,feed);
       }
       if (ticket !== intent) return false;
       requireValid(matches(scope(), session));
@@ -939,8 +994,8 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
     }
   }
   const reader = {
-    list: (queue, returningFrom, ideas = false, page = 1) => load(true, queue, returningFrom,
-      queue === 'all' && ideas === true && supportsIdeas(), page),
+    list: (queue, returningFrom, ideas = false, page = 1, feed) => load(true, queue, returningFrom,
+      queue === 'all' && ideas === true && supportsIdeas(), page,undefined,feed),
     open: row => load(false, row),
     // Never hand the id to a second application. Local media belongs to the
     // exact selected row and admission, even across a login by the same actor.
@@ -975,9 +1030,9 @@ export function createManager3Reader({currentSession, readInbox, readIdeas, read
         return false;
       }
     }},
-    refreshIdeas:{value:(apply, signal, page) => refresh(true, apply, signal, page)},
-    refreshPerspective:{value:(id, apply, signal, page) => !opened && !opening &&
-      Number.isSafeInteger(id) && id>0 && typeof readPerspective==='function' && refresh(true,apply,signal,page,id)},
+    refreshIdeas:{value:(apply, signal, page, feed) => refresh(true, apply, signal, page, undefined, feed)},
+    refreshPerspective:{value:(id, apply, signal, page, feed) => !opened && !opening &&
+      Number.isSafeInteger(id) && id>0 && typeof readPerspective==='function' && refresh(true,apply,signal,page,id,feed)},
     refreshInbox:{value:(apply, signal) => refresh(false, apply, signal)}
   }));
 }

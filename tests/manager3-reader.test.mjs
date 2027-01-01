@@ -36,6 +36,7 @@ function fixture(options = {}) {
   const reader = createManager3Reader({
     currentSession: () => ({...session}),
     readIdeas: options.ideas,
+    feeds: options.feeds,
     readPerspective: options.perspective,
     readGhostWatch: options.watch,
     canWatch: options.canWatch,
@@ -2016,4 +2017,52 @@ test('catalog entries belong to this MAX transcript, never to the question or an
   await f.reader.open(f.rows[1]);
   assert.equal(f.views.at(-1).catalogEntries,undefined);
   assert.doesNotMatch(JSON.stringify(f.views),/PRIVATE/);
+});
+
+test('five feeds join only a fresh contiguous prefix and never admit a self-search transcript',async()=>{
+  let stale=false;
+  const pages=[];
+  const data=({feed,page=1})=>{
+    pages.push([feed,page]);
+    const watch=feed==='watch',start=page===1;
+    const ids=watch?[]:start?Array.from({length:100},(_,i)=>i+1):[101];
+    return {ok:true,viewer_id:7,ideas_page:page,ideas_pages:watch?1:2,ideas_total:watch?1:102,
+      deferred_total:0,has_more:!watch&&start,ideas_revision:(start?'a':'b').repeat(64),
+      ...(!start?{ideas_previous_revision:(stale?'d':'a').repeat(64)}:{}),
+      feeds:{selected:feed,all:102,sale:101,urgent:1,review:4,watch:1},
+      observations:watch||!start?[{id:102,channel:'telegram',at:'2027-01-01T10:00:00Z'}]:[],
+      conversations:ids.map(i=>({...row(i),priority_reason:'recent',next_action:'reply',
+        idea:{action:'reply',reason:'waiting',ghost:false},idea_lane:i===1?'both':'sale'}))};
+  };
+  const x=fixture({feeds:true,ideas:data});
+  assert.equal(await x.reader.list('all',undefined,true),true);
+  assert.equal(x.rows.length,100);
+  let view;
+  const refresh=(feed,page)=>x.reader.refreshIdeas(v=>{view=v},undefined,page,feed);
+  assert.equal(await refresh('all',2),true);
+  assert.equal(view.rows.length,102);
+  assert.equal(view.rows[0],x.rows[0]);
+  assert.equal(view.rows[101].ideaLane,'watch');
+  assert.equal(view.pagination.feeds.all,102);
+  stale=true;
+  const accepted=view;
+  assert.equal(await refresh('all',2),false);
+  assert.equal(view,accepted);
+  assert.equal(await refresh('watch',1),true);
+  assert.deepEqual(pages,[['all',1],['all',1],['all',2],['all',1],['all',2],['watch',1]]);
+  assert.equal(await x.reader.open(view.rows[0]),false);
+  assert.equal(x.calls.length,0);
+});
+test('five feeds reject mismatched counts, hidden activity fields, duplicate or wrong-lane observations',async()=>{
+  const base={ok:true,viewer_id:7,ideas_page:1,ideas_pages:1,ideas_total:1,deferred_total:0,has_more:false,
+    conversations:[],feeds:{selected:'all',all:1,sale:0,urgent:0,review:0,watch:1},
+    observations:[{id:99,channel:'max',at:'2027-01-01T12:00:00Z'}]};
+  for(const diff of [{feeds:{...base.feeds,all:0}},{feeds:{...base.feeds,selected:'watch'}},
+    {observations:[{...base.observations[0],preview:'PRIVATE'}]},
+    {observations:[...base.observations,...base.observations],ideas_total:2,feeds:{...base.feeds,watch:2,all:2}},
+    {observations:[{...base.observations[0],channel:'website'}]}]){
+    const x=fixture({feeds:true,ideas:()=>({...base,...diff})});
+    assert.equal(await x.reader.list('all',undefined,true),false);
+    assert.deepEqual(x.rows,[]);
+  }
 });

@@ -157,6 +157,10 @@ final class DialogueReviewReadService
                 }else{
                     $result['coverage']+=['order'=>$view['lane']==='all'?'manager3_all':'manager3_view',
                         'positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks,'idea_lanes'=>$lanes];
+                    if(isset($view['feed_counts'])){
+                        $result['coverage']['feed_counts']=$view['feed_counts'];
+                        $result['coverage']['self_search_ids']=$this->selfSearchIds($view['watch_rows'],50-count($dialogues));
+                    }
                 }
             }elseif($offers!==null){
                 $result['coverage']+=['order'=>'manager3_offers','window_days'=>14];

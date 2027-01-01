@@ -112,6 +112,32 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   search.type='search';
   search.autocomplete='off';
   let pagination;
+  const feedsBox=el('div','m3in-feeds'),feedTabs=new Map();
+  feedsBox.setAttribute('role','group');
+  feedsBox.setAttribute('aria-label','Ленты идей');
+  for (const [key,label] of Object.entries({all:'Общая',urgent:'Срочно',sale:'Продажи',watch:'Ищут сами',review:'На разбор'})) {
+    const control=button('','',event=>{
+      if (event.detail>1 || !pagination?.feeds || key===pagination.feeds.selected || !canChangeFeed()) return;
+      stopFeed();
+      pages.setAttribute('aria-busy','true');
+      feedsBox.setAttribute('aria-busy','true');
+      updateFeed(true,1,0,key);
+    });
+    control.dataset.feed=key;
+    control.append(el('span','',label),el('b',''));
+    feedTabs.set(key,control);
+    feedsBox.append(control);
+  }
+  function canChangeFeed() {
+    return ideas && activeFeed() && canUseList() && !pendingDecision && !sheet && !hold &&
+      !composingList() && (!selected || rendered) && !pages.hasAttribute('aria-busy');
+  }
+  const loadMore=button('m3in-load-more','Показать ещё',()=>goToPage(1));
+  function nearEnd(event) {
+    const box=event.currentTarget;
+    if (!feedRequest && pagination?.feeds && list.contains(loadMore) && box.scrollHeight>box.clientHeight &&
+        box.scrollHeight-box.scrollTop-box.clientHeight<180) goToPage(1);
+  }
   const pages=el('div','m3in-pages'), pageInfo=el('div','m3in-page-info');
   pages.setAttribute('role','group');
   pages.setAttribute('aria-label','Страницы идей');
@@ -121,15 +147,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   const salesTotal=el('span','m3in-sales-total');
   pageInfo.append(pageNumber,salesTotal,totals);
   function goToPage(offset,fromCard=false) {
-    if (!ideas || !pagination || !activeFeed() || !canUseList() ||
-        pendingDecision || sheet || hold || composingList() || (selected && !rendered) ||
-        pages.hasAttribute('aria-busy')) return;
+    if (!pagination || !canChangeFeed()) return;
     const target=offset ? pagination.page+offset : 1;
     if (target<1 || target>pagination.pages || target===pagination.page) return;
     // Supersede a poll, never the active transcript or an unfinished write.
     stopFeed();
     pages.setAttribute('aria-busy','true');
-    updateFeed(true,target,fromCard ? offset : 0);
+    if (pagination.feeds) loadMore.setAttribute('aria-busy','true');
+    updateFeed(true,target,fromCard ? offset : 0,pagination.feeds?.selected,!!pagination.feeds);
   }
   function pageButton(cls,label,path,offset) {
     const control=button(cls,'',event=>{
@@ -160,7 +185,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   function setPagination(next) {
     // A turn may now precede the page being reviewed. Keep the warning
     // through subsequent polls and filters until the manager sees page one.
-    if (!next || next.page===1) {
+    if (!next || next.feeds || next.page===1) {
       orderNotice.hidden=true;
       orderNotice.textContent='';
       firstPage.removeAttribute('aria-describedby');
@@ -170,13 +195,19 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       firstPage.setAttribute('aria-describedby',orderNotice.id);
     }
     pagination=next;
-    const many=next?.pages>1;
+    feedsBox.hidden=!next?.feeds;
+    for (const [key,control] of feedTabs) {
+      control.setAttribute('aria-pressed',String(key===next?.feeds?.selected));
+      control.lastChild.textContent=next?.feeds ? String(next.feeds[key]) : '';
+    }
+    const many=next?.pages>1 && !next.feeds;
     pages.hidden=!next;
     search.placeholder=many?'Поиск на этой странице':'Имя или сообщение';
     search.setAttribute('aria-label',many?'Поиск по идеям на этой странице':'Поиск по загруженным диалогам');
     const active=doc.activeElement;
     const number=many?'Стр. '+next.page+' из '+next.pages:'';
-    const count=next?'Идей '+(next.total-(next.backlog??0))+' · Отложено '+next.deferred:'';
+    const count=next?.feeds ? (next.page<next.pages?'Показано '+Math.min(next.page*100,next.total)+' из '+next.total+' · ':'')+
+      'Отложено '+next.deferred : next?'Идей '+(next.total-(next.backlog??0))+' · Отложено '+next.deferred:'';
     if (pageNumber.textContent!==number) pageNumber.textContent=number;
     if (totals.textContent!==count) totals.textContent=count;
     firstPage.hidden=prevPage.hidden=nextPage.hidden=!many;
@@ -187,11 +218,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   setPagination();
   const notice=el('p','m3in-notice'), list=el('div','m3in-list');
   notice.setAttribute('role','status');
+  list.addEventListener('scroll',nearEnd,{passive:true});
+  side.addEventListener('scroll',nearEnd,{passive:true});
   // The page and the card pager count each person once. Urgency only adds a
   // shortcut to that admitted row, never another card or a second capability.
   const urgentBox=el('section','m3in-urgent'), urgentButtons=new Map();
-  const laneLabels={sale:'Продажи',urgent:'Требуют ответа',service:'Другие задачи'};
-  const laneHeadings=new Map(Object.entries(laneLabels).map(([lane,label])=>[lane,el('h2','m3in-lane',label)]));
+  const laneLabels={sale:'Продажи',urgent:'Требуют ответа',service:'Другие задачи',watch:'Ищут сами'};
   let allUrgent=false;
   // Keep the disclosure in the same keyboard sequence as the rows. A search
   // reveals its own matches without changing the manager's unfiltered choice.
@@ -227,7 +259,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   postponed.hidden=true;
   const searchBox=el('div','m3in-query');
   searchBox.append(icon('M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6'),search);
-  side.append(bar,searchBox,pages,orderNotice,notice,postponed,list);
+  side.append(bar,feedsBox,searchBox,pages,orderNotice,notice,postponed,list);
   const perspectiveLabel='Посмотреть глазами менеджера';
   const viewButton=button('m3in-perspective',perspectiveLabel,openPerspective);
   viewButton.setAttribute('aria-label',perspectiveLabel);
@@ -425,7 +457,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   // or history in a draft. Each new read requires a fresh human review, even
   // when message IDs match (edits in place, changed flags or expired offers).
   const journeys=new Map();
-  const draftKey=row=>row.channel+'/'+row.id;
+  const draftKey=row=>(row.ideaLane==='watch'?'watch/':'')+row.channel+'/'+row.id;
   // The reader keeps the original capability for the open transcript. An
   // updated list may replace or drop its button without replacing that chat.
   const isSelected=row=>!!selected && selected.deliveryCheck===row.deliveryCheck && draftKey(selected)===draftKey(row);
@@ -2236,7 +2268,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       explainRank(dialog,row.idea);
     }
     if (!row.queueReason && row.reason && row.priority!=='recent') actions.append(el('small','',row.reason));
-    if (!perspective) actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
+    if (!perspective && row.ideaLane!=='watch') actions.append(button('m3in-enter',isSelected(row)?'К диалогу':'Открыть диалог',()=>{
       if (sheet?.dialog!==dialog || closed || busy || root.hidden || doc.hidden ||
           visible.get(row)!==item || !list.contains(item) || (connect && !doc.hasFocus())) return;
       dismissPreview();
@@ -2250,7 +2282,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
       if (selected===row) chat.focus({preventScroll:true});
     }));
     dialog.append(actions);
-    if (!perspective && ideas && !row.idea?.salesCheck && !row.idea?.backlog && !row.idea?.departureSoon) addTripShortcuts(dialog,row,item);
+    if (!perspective && row.ideaLane!=='watch' && ideas && !row.idea?.salesCheck && !row.idea?.backlog && !row.idea?.departureSoon) addTripShortcuts(dialog,row,item);
     ideaActions(dialog,row,item);
     dialog.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -2363,6 +2395,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     shell.classList.remove('m3in-open');
   }
   function openRow(row,item) {
+    if (row.ideaLane==='watch') return;
     if (perspective || closed || sheet || root.hidden || doc.hidden || visible.get(row)!==item || !list.contains(item)) return;
     // A tap during return is an intent only. Never pass an old row to the reader.
     if (busy) {
@@ -2518,6 +2551,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         idea.contextual?'Оценка по переписке':'Базовый прогноз'));
   }
   function ideaAction(row) {
+    if (row.ideaLane==='watch') return ['Ищет тур самостоятельно',briefTime(row.recorded)+' МСК · Наблюдение'];
     // recorded/day date the last message, never the delivery failure.
     if (row.deliveryCheck) return ['Проверить доставку','После ошибки нет ответа в чате'];
     if (row.review?.until) return [reviewLabel(row),'Личная отметка'];
@@ -2697,6 +2731,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     } else notice.prepend(message+'Обновите список. ');
   }
   function ideaActions(parent,row,item) {
+    if (row.ideaLane==='watch') return;
     if (perspective || !ideas) return;
     const controls=el('div','m3in-decide');
     if (row.review && changeDeferral) {
@@ -2888,10 +2923,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     heading.append(explanation);
     // A server position is meaningful only on a complete unfiltered slice.
     // Local dismissals and in-flight deferrals can leave gaps in that order.
-    const offset=pagination ? (pagination.page-1)*100 : 0;
-    const activeTotal=pagination && pagination.total-(pagination.backlog??0);
+    const stacked=pagination?.feeds;
+    const offset=pagination && !stacked ? (pagination.page-1)*100 : 0;
+    const activeTotal=pagination && pagination.total-(stacked?0:pagination.backlog??0);
     const across=activeTotal>100 && !selectedChannel && !lastFilter?.query &&
-      visible.size===Math.min(100,activeTotal-offset) &&
+      visible.size===Math.min(stacked?pagination.page*100:100,activeTotal-offset) &&
       (perspective || !Array.from(decisions.values()).some(d=>d.until===Infinity));
     const count=across ? activeTotal : visible.size;
     const position=across ? offset+index : index;
@@ -2915,7 +2951,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     card.append(heading,el('h2','',action),person,el('p','m3in-quote',row.preview || 'Нет текста'));
     if (row.idea?.ghost) who.append(el('span','m3in-ready','Ghost готов'));
-    if (!perspective) addCardActions(card,row,item);
+    if (!perspective && row.ideaLane!=='watch') addCardActions(card,row,item);
     chat.append(card);
     if (stepBy) {
       item.scrollIntoView({block:'nearest'});
@@ -2948,8 +2984,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const item=button('m3in-row','',event=>{
       if (closed || sheet || !canUseList() || root.hidden || doc.hidden || !list.contains(item) ||
           !rows.includes(row) || (connect && !doc.hasFocus())) return;
-      if (perspective) {
-        if (mobile.matches) previewRow(row,item,item);
+      if (perspective || row.ideaLane==='watch') {
+        if (mobile.matches || selected) previewRow(row,item,item);
         else showIdea(Array.from(visible.keys()).indexOf(row));
         return;
       }
@@ -3115,19 +3151,21 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // An attachment needs a human check even when there is no text to answer.
     return (row.idea || row.action!=='review' || row.queueReason==='attachment') && !decisions.has(draftKey(row));
   }
-  const laneOf=row=>row.ideaLane==='both'?'sale':row.ideaLane;
+  const laneOf=row=>row.ideaLane==='both'?(pagination?.feeds?.selected==='urgent'?'urgent':'sale'):row.ideaLane;
   function byLane(source) {
-    if (!source.some(row=>row.ideaLane)) return source;
+    // A stacked feed can alternate lanes across pages. Regrouping the entire
+    // prefix would put newly loaded sales *above* the last visible urgent row.
+    if (pagination?.feeds || !source.some(row=>row.ideaLane)) return source;
     // Keep the relative order of every server-ranked subset, including
     // across channel filters, live refreshes and keyboard page transitions.
-    return [...laneHeadings.keys(),undefined].flatMap(lane=>source.filter(row=>laneOf(row)===lane));
+    return [...Object.keys(laneLabels),undefined].flatMap(lane=>source.filter(row=>laneOf(row)===lane));
   }
   function urgentOrder({idea}) {
     const support=idea.reason==='urgent' && !idea.departureSoon;
     return [support?0:idea.at?1:2,idea.at || idea.since || ''];
   }
   function renderUrgent(matches) {
-    const pending=matches.filter(row=>row.ideaLane==='both'||row.ideaLane==='urgent');
+    const pending=pagination?.feeds && pagination.feeds.selected!=='all'?[]:matches.filter(row=>row.ideaLane==='both'||row.ideaLane==='urgent');
     const active=doc.activeElement;
     const focus=urgentBox.contains(active);
     const key=focus && Array.from(urgentButtons).find(([,control])=>control===active)?.[0];
@@ -3197,7 +3235,13 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         ideas && rows.length?'В загруженных диалогах пока нет идей.':'Нет открытых диалогов.';
     }
     if (more && !ideas) message=(message+' Загружены первые '+rows.length+' диалогов.').trim();
-    if (pagination?.pages>1 && q && !elsewhere)
+    const feeds=pagination?.feeds;
+    if (feeds && !q && !selectedChannel && !matches.length && !reviewCount && !pagination.total) {
+      const next=['urgent','sale','review','watch'].filter(key=>feeds[key]).map(key=>'«'+feedTabs.get(key).firstChild.textContent+'»');
+      message=(feeds.selected==='sale'?'Продаж пока нет.':'Здесь пока пусто.')+
+        (next.length?' Доступны '+next.join(', ')+'.':' Лента обновляется автоматически.');
+    }
+    if (!feeds && pagination?.pages>1 && q && !elsewhere)
       message=matches.length?'Поиск на этой странице.':'На этой странице совпадений нет.';
     else if (more && ideas && q && !message) message='Поиск только по загруженным диалогам.';
     notice.textContent=message;
@@ -3231,7 +3275,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Both-lane shortcuts are already counted once in the sales rows.
     // Never infer a queue-wide total from a filter, a partial page or a local dismissal.
     let sales;
-    if (ideas && !q && !selectedChannel && pagination?.pages===1) {
+    if (ideas && !pagination?.feeds && !q && !selectedChannel && pagination?.pages===1) {
       const active=matches.filter(row=>!row.idea?.backlog);
       if (active.length===pagination.total-(pagination.backlog??0) && active.every(row=>row.ideaLane)) {
         sales=active.filter(row=>laneOf(row)==='sale').length;
@@ -3253,7 +3297,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     // Both jumps stay in reach above the scrollable list. Do not repeat a
     // second pair of filters at the top of the same mobile viewport.
     const headerFilters=deliveries>0 && !pages.hidden;
-    const local=pagination?.pages>1 ? ' на странице' : '';
+    const local=pagination?.pages>1 && !pagination.feeds ? ' на странице' : '';
     const total='На разбор'+local+' · '+review.length;
     if (both) {
       reviewTotal.textContent=total;
@@ -3315,7 +3359,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     }
     for (const [row,item] of visible) if (!next.has(row)) item.parentElement.remove();
     renderUrgent(matches);
-    for (const [lane,heading] of laneHeadings) if (!matches.some(row=>laneOf(row)===lane)) heading.remove();
+    for (const heading of list.querySelectorAll('.m3in-lane')) heading.remove();
     let cursor=list.firstChild===urgentBox ? urgentBox.nextSibling : list.firstChild;
     function insert(entry) {
       if (entry===cursor) cursor=cursor.nextSibling;
@@ -3326,12 +3370,14 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     for (const [row,item] of next) {
       if (lane!==laneOf(row)) {
         lane=laneOf(row);
-        if (lane) insert(laneHeadings.get(lane));
+        if (lane) insert(el('h2','m3in-lane',laneLabels[lane]));
       }
       if (row===firstReview) insert(reviewGroup);
       insert(item.parentElement);
     }
     if (review.length && !firstReview) insert(reviewGroup);
+    if (pagination?.feeds && pagination.page<pagination.pages) insert(loadMore);
+    else loadMore.remove();
     visible=next;
     if (!queuedOpen) showIdea(Math.max(0,matches.findIndex(row=>row.id===featuredId)));
     searchNotice(matches,q,review.length,sales);
@@ -4089,6 +4135,8 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     feedStale=false;
     feedPending=false;
     pages.removeAttribute('aria-busy');
+    feedsBox.removeAttribute('aria-busy');
+    loadMore.removeAttribute('aria-busy');
     reload.removeAttribute('aria-busy');
   }
   function activeFeed() {
@@ -4106,6 +4154,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
   }
   function takePage(view) {
     awaitingReview=null;
+    if (view.pagination?.feeds && view.pagination.feeds.selected!==pagination?.feeds?.selected) {
+      reviewOpen=view.pagination.feeds.selected==='review';
+      foldedSearch=false;
+      reviewFilter=null;
+    }
     setPagination(view.pagination);
     rows=view.rows;
     if (!perspective && (ideas || !reader.supportsIdeas?.())) syncDeferrals(view);
@@ -4122,12 +4175,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     channelFilter.value=selectedChannel;
     channelFilter.hidden=!selectedChannel && !rows.some(row=>row.channel!==rows[0].channel);
   }
-  async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0) {
+  async function updateFeed(switching,target=pagination?.page ?? 1,cardStep=0,feed=pagination?.feeds?.selected,grow=false) {
     feedTimer=null;
     if (!activeFeed() || feedRequest || (!switching && !ideas) || (perspective && !perspective.id)) return;
     const blocked=()=>pendingDecision || sheet || hold || composingList() || (selected && !rendered);
     if (blocked()) {
-      feedTimer=page.setTimeout(()=>updateFeed(switching,target,cardStep),500);
+      feedTimer=page.setTimeout(()=>updateFeed(switching,target,cardStep,feed,grow),500);
       return;
     }
     const request=feedRequest=new AbortController();
@@ -4136,10 +4189,11 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     const ok=await read(view=>{
       if (!activeFeed() || blocked() || feedRequest!==request || (view.state==='ideas')!==ideas) return false;
       inboxCheckedAt=started;
-      const moved=(switching && !cardStep) || pagination?.page!==view.pagination?.page;
+      const moved=(switching && !cardStep && !grow) || (!view.pagination?.feeds && pagination?.page!==view.pagination?.page);
       if (!moved && !switching && !feedStale && !awaitingReview && more===view.hasMore && rows.length===view.rows.length &&
           pagination?.total===view.pagination?.total && pagination?.deferred===view.pagination?.deferred &&
           pagination?.backlog===view.pagination?.backlog &&
+          JSON.stringify(pagination?.feeds)===JSON.stringify(view.pagination?.feeds) &&
           rows.every((row,i)=>row===view.rows[i]) && (perspective || !Array.from(decisions.values()).some(d=>d.until<=started))) {
         rows=view.rows;
         if (pagination?.revision!==view.pagination?.revision ||
@@ -4161,6 +4215,10 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         allUrgent=false;
         reviewFilter=null;
       }
+      if (pagination?.feeds && feed!==pagination.feeds.selected) {
+        search.value=selectedChannel='';
+        missedPosition=null;
+      }
       const reviewed=awaitingReview;
       takePage(view);
       searchText.clear();
@@ -4172,9 +4230,12 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         item.parentElement.querySelector('.m3in-reply')?.setAttribute('aria-label',replyLabel(row));
       }
       const query=normalize(search.value);
-      const across=cardStep && moved && pagination?.page===target && !selected && !selectedChannel && !query;
+      const across=cardStep && (moved || grow) && pagination?.page===target && !selected && !selectedChannel && !query;
       const currentIdea=row=>!row.idea?.backlog && actionable(row);
-      const current=across ? (cardStep<0 ? byLane(rows).findLast(currentIdea) : byLane(rows).find(currentIdea)) :
+      const extended=grow && across ? byLane(rows).filter(actionable) : [];
+      const after=entries.length ? extended.findIndex(row=>draftKey(row)===draftKey(entries.at(-1)[0]))+1 : 0;
+      const current=extended.length ? extended[Math.min(after || entries.length,extended.length-1)] :
+        across ? (cardStep<0 ? byLane(rows).findLast(currentIdea) : byLane(rows).find(currentIdea)) :
         !moved && browsing && rows.find(row=>draftKey(row)===draftKey(browsing[0]) &&
           !(row.id===reviewed && row.review?.until));
       renderRows(query,true,current?.id ?? null);
@@ -4195,13 +4256,15 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
         (target || item)?.focus({preventScroll:true});
       }
       if (!chat.firstChild && !selected) chat.append(el('p','m3in-empty',ideas?'Выберите идею':'Выберите диалог для просмотра'));
-    },request.signal,target);
+    },request.signal,target,feed);
     if (feedRequest!==request) return;
     feedRequest=null;
     const pending=feedPending;
     feedPending=false;
     const manual=pages.hasAttribute('aria-busy');
     pages.removeAttribute('aria-busy');
+    feedsBox.removeAttribute('aria-busy');
+    loadMore.removeAttribute('aria-busy');
     reload.removeAttribute('aria-busy');
     if (!activeFeed()) return;
     if (!ok && !blocked()) {
@@ -4425,7 +4488,7 @@ export function mountManager3Inbox(root, {currentSession,readInbox,readIdeas,rea
     if (closed || (recovery && returningFrom)) return;
     anchor=selected?.id??null;
     selected=null;
-    return reader.list('all',returningFrom,ideas,pagination?.page ?? 1);
+    return reader.list('all',returningFrom,ideas,pagination?.page ?? 1,pagination?.feeds?.selected);
   }
   // Navigate the filtered DOM in server order. Only native button activation opens a chat.
   function cancelOpen() {

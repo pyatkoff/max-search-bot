@@ -13,17 +13,18 @@ final class Manager3InboxSnapshot
     public const DEFERRAL_SECONDS = 900;
 
     public static function fromSession(string $csrf, bool $ideas=false, int $page=1, ?int $target=null,
-        ?int $viewManager=null): ?array
+        ?int $viewManager=null, ?string $feed=null): ?array
     {
         $sessionActor = Manager3ReadAccess::sessionActor($csrf);
-        return $sessionActor ? self::read($sessionActor, null, $ideas, $page, $target, $viewManager) : null;
+        return $sessionActor ? self::read($sessionActor, null, $ideas, $page, $target, $viewManager, $feed) : null;
     }
 
     /** @param Closure():int $sessionActor Trusted session adapter, never request input. */
     public static function read(Closure $sessionActor, ?ManagerCustomerAvatarService $avatars=null,
-        bool $ideas=false, int $page=1, ?int $target=null, ?int $viewManager=null): ?array
+        bool $ideas=false, int $page=1, ?int $target=null, ?int $viewManager=null, ?string $feed=null): ?array
     {
         try {
+            if ($feed!==null && (!$ideas || $target!==null || !in_array($feed,['all','urgent','sale','watch','review'],true))) return null;
             ProjectAccessService::initializeReadOnly();
             $actor = $sessionActor();
             $pdo = ConversationDb::connection();
@@ -53,7 +54,9 @@ final class Manager3InboxSnapshot
                     }
                     return time();
                 };
-                $visible = Manager3IdeaFeed::livePage($pdo,$owner,$scope,$page,$start,$now,$pagination);
+                $visible = Manager3IdeaFeed::livePage($pdo,$owner,$scope,$page,$start,$now,$pagination,$feed);
+                $watch=$pagination['watch_rows']??[];
+                unset($pagination['watch_rows']);
                 unset($pagination['lane_offsets']); // Private review cursors only.
                 $cutoff = gmdate('Y-m-d H:i:s', $now);
                 $more = $pagination['ideas_total'] > $pagination['ideas_page'] * 100;
@@ -72,6 +75,13 @@ final class Manager3InboxSnapshot
             // Ideas orderings differ but both recheck the exact selected turn.
             if ($sessionActor() !== $actor || !$allowed()) return null;
             if ($ideas) {
+                if ($feed!==null) {
+                    if ($watch!==Manager3SelfSearch::rows($pdo,$owner,$scope,$now)) throw new Manager3IdeaChanged();
+                    if ($viewManager!==null && $watch) {
+                        $admin=array_column(Manager3SelfSearch::rows($pdo,$actor,'admin',$now),null,'id');
+                        foreach ($watch as $signal) if (($admin[$signal['id']]??null)!==$signal) return null;
+                    }
+                }
                 if (!Manager3IdeaFeed::stillOpen($pdo, $visible, $owner, $scope, $cutoff)) return null;
                 if ($viewManager !== null && ManagerConversationAccessPolicy::visibleRows($actor, $visible) !== $visible) return null;
             } elseif ($visible) {

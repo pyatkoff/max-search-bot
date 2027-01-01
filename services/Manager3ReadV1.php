@@ -6,11 +6,23 @@ final class Manager3ReadV1
 {
     public const VERSION = '1';
     private const NEW_CHECKS = ['decision','changes','opportunity','first_check','terms'];
+    private const FEEDS = ['all','urgent','sale','watch','review'];
 
     /** The v1 port can be older than this independently loaded HTTP handler. */
     public static function supportsIdeas(Manager3ReadPortV1 $app): bool
     {
         return method_exists($app, 'ideas') && is_callable([$app, 'ideas']);
+    }
+
+    public static function supportsFeeds(Manager3ReadPortV1 $app): bool
+    {
+        return self::VERSION === Manager3ReadPortV1::VERSION && self::supportsIdeas($app)
+            && method_exists($app, 'feeds') && is_callable([$app, 'feeds']);
+    }
+
+    public static function validFeed(mixed $feed): bool
+    {
+        return in_array($feed, self::FEEDS, true);
     }
 
     public static function supportsPerspective(Manager3ReadPortV1 $app): bool
@@ -47,13 +59,15 @@ final class Manager3ReadV1
 
     /** A directory or a read-only projection of an independently authorized Ideas page. */
     public static function perspective(Manager3ReadPortV1 $app, string $csrf, string $binding,
-        ?int $manager, int $page, bool $salesChecks=false): array
+        ?int $manager, int $page, bool $salesChecks=false, ?string $feed=null): array
     {
         if (!self::supportsPerspective($app) || $page<1 || $page>9007199254740991
+            || ($feed !== null && ($manager === null || !self::supportsFeeds($app) || !self::validFeed($feed)))
             || ($manager === null ? $page!==1 : ($manager<1 || $manager>9007199254740991))) {
             throw new Manager3ReadDenied('unavailable', 400);
         }
-        $snapshot = $app->perspective($csrf, $binding, $manager, $page);
+        $snapshot = $feed === null ? $app->perspective($csrf, $binding, $manager, $page)
+            : $app->feeds($csrf, $binding, $feed, $page, $manager);
         $viewer = $snapshot['viewer_id'] ?? null;
         if (($snapshot['ok'] ?? null)!==true || !is_int($viewer) || $viewer<1 || $viewer>9007199254740991
             || $viewer===$manager || ($snapshot['view_manager_id'] ?? null)!==$manager) {
@@ -70,7 +84,7 @@ final class Manager3ReadV1
             });
             return ['ok'=>true, 'viewer_id'=>$viewer, 'managers'=>$managers];
         }
-        [$data] = self::project('ideas', $snapshot, $binding, '', $salesChecks);
+        [$data] = self::project('ideas', $snapshot, $binding, '', $salesChecks, $feed, $page);
         foreach ($data['conversations'] as &$row) {
             unset($row['fresh_question'], $row['fresh_deadline']);
             if (!empty($row['review']['until'])) $row['review']['version']=str_repeat('0',64);
@@ -88,16 +102,23 @@ final class Manager3ReadV1
     /** A profile changes only representation, never authorization or the transcript identity. */
     public static function read(Manager3ReadPortV1 $app, string $csrf, string $binding,
         ?int $conversation, ?string $profile, string $previous, ?bool &$ghostOwner=null, bool $ideas=false, int $page=1,
-        bool $salesChecks=false): array
+        bool $salesChecks=false, ?string $feed=null): array
     {
         $ghostOwner=false;
         if (self::VERSION !== Manager3ReadPortV1::VERSION) throw new LogicException('manager3_contract');
+        if ($feed !== null && (!$ideas || !self::supportsFeeds($app) || !self::validFeed($feed))) {
+            throw new Manager3ReadDenied('unavailable', 400);
+        }
         if ($ideas) {
             if ($conversation !== null || $profile !== null || !self::supportsIdeas($app)
                 || $page < 1 || $page > 9007199254740991) {
                 throw new Manager3ReadDenied('unavailable', 400);
             }
-            return self::project('ideas', $app->ideas($csrf, $binding, $page), $binding, '', $salesChecks);
+            $snapshot = $feed === null ? $app->ideas($csrf, $binding, $page) : $app->feeds($csrf, $binding, $feed, $page);
+            if ($feed !== null && array_key_exists('view_manager_id',$snapshot)) {
+                throw new UnexpectedValueException('invalid_manager3_perspective');
+            }
+            return self::project('ideas', $snapshot, $binding, '', $salesChecks, $feed, $page);
         }
         if ($conversation === null && $profile === null) {
             return self::project('inbox', $app->inbox($csrf, $binding), $binding, '');
@@ -186,13 +207,18 @@ final class Manager3ReadV1
             || !is_bool($idea['ghost'])) throw new UnexpectedValueException('invalid_manager3_idea');
         foreach (['at','since','offer_at'] as $key) {
             if (!array_key_exists($key, $idea)) continue;
-            if (!is_string($idea[$key])
-                || !preg_match('/\A(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ\z/', $idea[$key], $m)
-                || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
+            if (!self::validTime($idea[$key])) {
                 throw new UnexpectedValueException('invalid_manager3_idea_time');
             }
         }
         return $idea;
+    }
+
+    private static function validTime(mixed $value): bool
+    {
+        return is_string($value)
+            && preg_match('/\A(\d{4})-(\d\d)-(\d\d)T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\dZ\z/', $value, $m)
+            && checkdate((int)$m[2], (int)$m[3], (int)$m[1]);
     }
 
     private static function message(array $message): array
@@ -258,6 +284,76 @@ final class Manager3ReadV1
         return $meta;
     }
 
+    /** The watch list supplies only a time, channel and reference. No conversation capability. */
+    private static function feeds(array $snapshot, array $data, string $feed, ?int $requested): array
+    {
+        $counts = self::fields($snapshot['feeds'] ?? [], ['selected', ...self::FEEDS]);
+        foreach (self::FEEDS as $key) {
+            if (!is_int($counts[$key]) || $counts[$key]<0 || $counts[$key]>9007199254740991) {
+                throw new UnexpectedValueException('invalid_manager3_feed_count');
+            }
+        }
+        $work = $counts['all'] - $counts['watch'];
+        $page = $data['ideas_page'] ?? null;
+        if (!self::validFeed($feed) || $counts['selected']!==$feed || $page===null
+            || ($requested!==null && $page!==min($requested,$data['ideas_pages']))
+            || $data['ideas_total']!==$counts[$feed] || max($counts['sale'],$counts['urgent'])>$work
+            || ($feed==='review' ? ($data['backlog_total']??0)!==$counts['review'] : array_key_exists('backlog_total',$data))) {
+            throw new UnexpectedValueException('inconsistent_manager3_feed');
+        }
+
+        $seen = [];
+        $sales = $urgent = $shown = 0;
+        foreach ($data['conversations'] as $entry) {
+            $id = $entry['id'];
+            if (!is_int($id) || $id<1 || $id>9007199254740991 || isset($seen[$id])) {
+                throw new UnexpectedValueException('invalid_manager3_feed_id');
+            }
+            $seen[$id]=true;
+            if (!empty($entry['defer_until'])) continue;
+            $review = isset($entry['idea']['backlog']);
+            if ($review!==($feed==='review')) throw new UnexpectedValueException('invalid_manager3_feed_review');
+            if ($review) continue;
+            $lane = $entry['idea_lane'] ?? null;
+            $sale = $lane==='both' || $lane==='sale';
+            $reply = $lane==='both' || $lane==='urgent';
+            if ($lane===null || $feed==='watch' || ($feed==='sale' && !$sale) || ($feed==='urgent' && !$reply)) {
+                throw new UnexpectedValueException('invalid_manager3_feed_lane');
+            }
+            ++$shown;
+            if ($sale) ++$sales;
+            if ($reply) ++$urgent;
+        }
+        // A dual-purpose row counts in both sublists but occupies just one place in All.
+        // Unseen members must still fit outside the current slice.
+        if ($sales>$counts['sale'] || $urgent>$counts['urgent']
+            || max($counts['sale']-$sales,$counts['urgent']-$urgent)>$work-$shown) {
+            throw new UnexpectedValueException('inconsistent_manager3_feed_count');
+        }
+        $offset = 100*($page-1);
+        $expected = match ($feed) {
+            'all' => max(0,min($offset+100,$counts['all'])-max($offset,$work)),
+            'watch' => min(100,max(0,$counts['watch']-$offset)),
+            default => 0,
+        };
+        $items = $snapshot['observations'] ?? null;
+        if (!is_array($items) || !array_is_list($items) || count($items)!==$expected) {
+            throw new UnexpectedValueException('inconsistent_manager3_observations');
+        }
+        $observations = [];
+        foreach ($items as $item) {
+            $entry = self::fields($item,['id','channel','at']);
+            $id = $entry['id'];
+            if (!is_int($id) || $id<1 || $id>9007199254740991 || isset($seen[$id])
+                || !in_array($entry['channel'],['max','telegram'],true) || !self::validTime($entry['at'])) {
+                throw new UnexpectedValueException('invalid_manager3_observation');
+            }
+            $seen[$id]=true;
+            $observations[]=$entry;
+        }
+        return ['feeds'=>$counts,'observations'=>$observations];
+    }
+
     /** The APP owns suggestion selection. Check only the returned snapshot's internal links. */
     private static function checkConversation(array $data): void
     {
@@ -282,8 +378,9 @@ final class Manager3ReadV1
 
     /** @return array{array, ?string} JSON body and optional transcript digest */
     public static function project(string $action, array $snapshot, string $binding, string $previous,
-        bool $salesChecks=false): array
+        bool $salesChecks=false, ?string $feed=null, ?int $requested=null): array
     {
+        if ($feed!==null && $action!=='ideas') throw new UnexpectedValueException('invalid_manager3_feed');
         $fields = match ($action) {
             'inbox', 'ideas' => ['ok', 'viewer_id', 'has_more', 'conversations'],
             'conversation' => ['ok', 'viewer_id', 'conversation', 'current_source_id', 'ghost_audit',
@@ -363,6 +460,10 @@ final class Manager3ReadV1
             if ($action === 'ideas') {
                 $held = count(array_filter(array_column($data['conversations'], 'defer_until')));
                 $active = count($data['conversations']) - $held;
+                if ($feed!==null) {
+                    if (!is_array($snapshot['observations']??null)) throw new UnexpectedValueException('missing_manager3_observations');
+                    $active += count($snapshot['observations']);
+                }
                 if ($held > 100 || $active > 100) {
                     throw new UnexpectedValueException('invalid_manager3_page');
                 }
@@ -380,6 +481,7 @@ final class Manager3ReadV1
                     }
                     $data['backlog_total']=$backlog;
                 }
+                if ($feed!==null) $data += self::feeds($snapshot, $data, $feed, $requested);
                 if (array_key_exists('ideas_previous_revision',$snapshot)
                     && (!isset($snapshot['ideas_revision']) || ($data['ideas_page'] ?? 1)===1)) {
                     throw new UnexpectedValueException('invalid_manager3_revision');
