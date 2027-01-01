@@ -223,11 +223,19 @@ jobs:
         continue-on-error: true
         env:
           EXPECTED_SHA: ${{ github.sha }}
+          EXPECTED_CHECKOUT_SHA: ${{ steps.release_plan.outputs.expected_checkout_sha }}
+          PREVIOUS_MAIN_SHA: ${{ github.event.before }}
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
-          git bundle create "$RUNNER_TEMP/production-deploy.bundle" HEAD
+          if [[ "$PREVIOUS_MAIN_SHA" == e4beb607975d2e49330b20fd5e108d0395e3e006 || "$EXPECTED_CHECKOUT_SHA" == 7a940b2191567b1af2de146730dda169aa3cc231 ]]; then
+            source tools/deploy_2389_bundle.sh
+            deploy_2389_candidate
+            git bundle create --version=2 "$RUNNER_TEMP/production-deploy.bundle" HEAD "^$EXPECTED_CHECKOUT_SHA"
+          else
+            git bundle create "$RUNNER_TEMP/production-deploy.bundle" HEAD
+          fi
           git bundle verify "$RUNNER_TEMP/production-deploy.bundle"
 
       - name: Sync canonical production checkout
@@ -251,7 +259,28 @@ jobs:
           sync_script="$RUNNER_TEMP/production-sync-with-monitor-lock.sh"
           PREVIOUS_MAIN_SHA="${PREVIOUS_MAIN_SHA:-}"
           EXPECTED_CHECKOUT_SHA="${EXPECTED_CHECKOUT_SHA:-}"
-          if [[ "$PREVIOUS_MAIN_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f || "$EXPECTED_CHECKOUT_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
+          pr2389_ready=''
+          if [[ "$PREVIOUS_MAIN_SHA" == e4beb607975d2e49330b20fd5e108d0395e3e006 || "$EXPECTED_CHECKOUT_SHA" == 7a940b2191567b1af2de146730dda169aa3cc231 ]]; then
+            source tools/deploy_2389_bundle.sh
+            deploy_2389_candidate
+            bash tools/check_public_runtime_log_fence.sh structured_events.log
+            ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" 2>/dev/null |
+              while IFS= read -r line; do
+                fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+                if [[ "$fingerprint" == 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]]; then printf '%s\n' "$line"; fi
+              done > "$RUNNER_TEMP/production-2389-host"
+            test -s "$RUNNER_TEMP/production-2389-host"
+            ssh_opts=(-i "$key_file" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+              -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$RUNNER_TEMP/production-2389-host"
+              -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4)
+            pr2389_script="$RUNNER_TEMP/production-2389-check.sh"
+            deploy_2389_script "$bundle_file" "$remote_bundle" > "$pr2389_script"
+            check_seconds=$(( checkout_deadline - $(date +%s) ))
+            (( check_seconds > 0 ))
+            { cat "$pr2389_script"; echo 'deploy_2389_check before_transfer "${pr2389_args[@]}"'; } |
+              timeout "$check_seconds" ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'bash -se'
+            pr2389_ready='deploy_2389_check ready "${pr2389_args[@]}"; '
+          elif [[ "$PREVIOUS_MAIN_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f || "$EXPECTED_CHECKOUT_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
             test "$PREVIOUS_MAIN_SHA" = b3386d558f72e9eb80acefad9e87b1ab91b4426f
             test "$EXPECTED_CHECKOUT_SHA" = "$PREVIOUS_MAIN_SHA"
             ssh "${ssh_opts[@]}" "$DEPLOY_USER@$DEPLOY_HOST" 'set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; test "$(git rev-parse HEAD)" = b3386d558f72e9eb80acefad9e87b1ab91b4426f; php tools/search_destination_smoke.php --http'
@@ -301,7 +330,10 @@ jobs:
           {
             cat tools/deploy_monitor_lock.sh
             cat tools/deploy_hotel_catalogue_guard.sh
-            if [[ "$EXPECTED_CHECKOUT_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
+            if [[ "$EXPECTED_CHECKOUT_SHA" == 7a940b2191567b1af2de146730dda169aa3cc231 ]]; then
+              cat "$pr2389_script"
+              echo 'deploy_2389_check locked "${pr2389_args[@]}"'
+            elif [[ "$EXPECTED_CHECKOUT_SHA" == b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
               cat <<'PR1664_CHECKOUT'
           cd /var/www/anytoour/data/www/app.anytoour.ru
           if [[ "$(git rev-parse HEAD)" != b3386d558f72e9eb80acefad9e87b1ab91b4426f ]]; then
@@ -401,7 +433,7 @@ jobs:
           PR1662_CHECKOUT
             fi
             cat tools/deploy_locked_migrations.sh
-            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; ui_releases='../max-search-bot-private-logs/manager2-ui-releases'; if [ -e \"\$ui_releases/current\" ] || [ -L \"\$ui_releases/current\" ] || [ -e \"\$ui_releases/pending.json\" ] || [ -L \"\$ui_releases/pending.json\" ]; then node tools/manager2_ui_activation.js core-compatible \"\$(pwd -P)\" '$EXPECTED_SHA'; fi; if ! deploy_manager3_core_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; deploy_invalidate_writer_state; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
+            printf '%s\n' "set -e; cd /var/www/anytoour/data/www/app.anytoour.ru; if ! git diff --quiet || ! git diff --cached --quiet; then echo 'ERROR: tracked production drift detected'; git status --short; rm -f '$remote_bundle'; exit 1; fi; git fetch '$remote_bundle' HEAD; git cat-file -e '$EXPECTED_SHA^{commit}'; if ! deploy_hotel_catalogue_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; ui_releases='../max-search-bot-private-logs/manager2-ui-releases'; if [ -e \"\$ui_releases/current\" ] || [ -L \"\$ui_releases/current\" ] || [ -e \"\$ui_releases/pending.json\" ] || [ -L \"\$ui_releases/pending.json\" ]; then node tools/manager2_ui_activation.js core-compatible \"\$(pwd -P)\" '$EXPECTED_SHA'; fi; if ! deploy_manager3_core_guard \"\$(pwd -P)\" '$EXPECTED_SHA'; then rm -f '$remote_bundle'; exit 1; fi; ${pr2389_ready}deploy_invalidate_writer_state; git reset --hard '$EXPECTED_SHA'; test \"\$(git rev-parse HEAD)\" = '$EXPECTED_SHA'; php tools/structured_runtime_log_smoke.php; rm -f '$remote_bundle'; echo production_sha=\$(git rev-parse HEAD)"
             printf 'deploy_locked_migrations %s\n' "$EXPECTED_SHA"
           } > "$sync_script"
           transfer_seconds=$(( checkout_deadline - $(date +%s) ))

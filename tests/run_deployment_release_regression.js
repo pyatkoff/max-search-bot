@@ -4015,6 +4015,50 @@ async function rankedParentCases() {
   await assert.rejects(()=>R.rankedParentEvidence(good.api,String(child),{id:String(child),sha:head}));assertions++;
 }
 
+async function unstarted2389Cases() {
+  const x = require('../tools/unstarted_2389_forward');
+  const head = 'a'.repeat(40), source = 'b'.repeat(40), tree = {sha:'c'.repeat(40)};
+  const original = {previous_pr:2389,previous_sha:x.BASE,previous_run_id:'53212484007',head_sha:head};
+  const body = '<!-- release-forward-unstarted:v1 ' + JSON.stringify(original) + ' -->';
+  equal(R.forwardMarker({body},head,2389),original);
+  for (const bad of [body + body, body.replace('53212484007','53212484008'),
+    body.replace(x.BASE,x.CHECKOUT),body.replace(head,source),body.replace('2389','2388')]) {
+    assert.throws(() => R.forwardMarker({body:bad},head,2389),e => e.code === 'invalid_forward_marker');
+  }
+  await assert.rejects(() => x.proveForward({pr:2389}),/invalid successor number/);
+  const target = {sha:head,tree,parents:[{sha:x.BASE}]};
+  const merge = {sha:source,tree,parents:[{sha:x.BASE},{sha:head}]};
+  const opts = {head,source,phase:'installation'};
+  x.requireTrees(target,merge,opts);
+  assert.throws(() => x.requireTrees({...target,parents:[{sha:x.CHECKOUT}]},merge,opts),/reviewed commit/);
+  assert.throws(() => x.requireTrees(target,{...merge,tree:{sha:head}},opts),/merged tree/);
+  assert.throws(() => x.requireTrees(target,{...merge,parents:[{sha:x.BASE}]},opts),/merged tree/);
+  equal([x.JOB,164792531944,x.JOB+1,'164792531944'].map(x.allowedLog),[true,true,false,false]);
+
+  const bundle = '/tmp/max-search-production-' + x.BASE + '.bundle';
+  const lines = ['  PREVIOUS_MAIN_SHA: ' + x.CHECKOUT,'scp: write remote "' + bundle + '": Failure',
+    'scp: failed to upload file /home/runner/work/_temp/production-deploy.bundle to ' + bundle,
+    '##[error]Process completed with exit code 1.','##[group]Run test "$PROVENANCE_OUTCOME" = success',
+    '  PROVENANCE_OUTCOME: success','  PLAN_OUTCOME: success','  RELEASE_OUTCOME: success',
+    '  KEY_OUTCOME: success','  BUNDLE_OUTCOME: success','  SYNC_OUTCOME: failure',
+    '  MIGRATION_OUTCOME: skipped','  MAX_WEBHOOK_OUTCOME: skipped','  METRIKA_CRON_OUTCOME: skipped',
+    '  INSTALLED_OUTCOME: skipped'];
+  x.requireScpFailure(lines);
+  const changed = (i,value) => lines.map((line,n) => n === i ? value : line);
+  for (const bad of [lines.slice(1),lines.concat(lines[1]),changed(2,'scp: other error'),
+    changed(10,'  SYNC_OUTCOME: success'),changed(11,'  MIGRATION_OUTCOME: success'),
+    lines.concat('production_sha=' + x.BASE),lines.concat('monitor_journal_lock=acquired')]) {
+    assert.throws(() => x.requireScpFailure(bad),/unstarted-install-2389/);
+  }
+  const volume = {free_inodes:24340637,free_mib:72,read_only:false,writable:true};
+  const receipt = 'PR2389_STORAGE ' + JSON.stringify({accepted_checkout:true,app:volume,
+    partial_bytes:82513920,quota:'no_warning',same_device:true,tmp:volume});
+  x.requireReadback([receipt]);
+  for (const bad of [[],[receipt,receipt],[receipt.replace('true','false')],[receipt.replace('82513920','0')]]) {
+    assert.throws(() => x.requireReadback(bad),/readback result changed/);
+  }
+}
+
 async function unstarted1704Cases() {
   const recovery = require('../tools/unstarted_1704_forward');
   const anchor = ['##[endgroup]','curl: (28) Operation timed out after 15000 milliseconds with 0 bytes received',
@@ -4161,7 +4205,14 @@ async function pr1921ContinuationCases(){
     'pr1921_publication_step_unconfirmed');
 }
 
-async function main(){await checkoutObserverRecoveryCases(R.CHECKOUT_2357_RECOVERY);await lateObserverRecoveryCases();await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
+async function checkout2357FixtureCases(){
+  return checkoutObserverRecoveryCases(R.CHECKOUT_2357_RECOVERY);
+}
+
+async function main(){
+  await withHistoricalPriority(R.CHECKOUT_2357_RECOVERY,'pr2357',checkout2357FixtureCases);
+  await withHistoricalPriority(R.LATE_OBSERVER_RECOVERY,'pr2357',lateObserverRecoveryCases);
+  await withHistoricalPriority(R.CHECKOUT_OBSERVER_RECOVERY,'pr2193',checkoutObserverRecoveryCases);await withHistoricalPriority(R.CANCELLED_OBSERVER_RECOVERY,'pr2027',cancelledObserverRecoveryCases);style1938Cases();await pr1921ContinuationCases();await heartbeat1751JobVisibilityCases();await superseded1701Cases();await unstarted1704Cases();await unstarted2389Cases();await closedPrewriteOriginCases();await rankedApprovedInputCases();await rankedParentCases();await rankedResumeOriginCases();hotelRegistryReadWorkflow();await pureValidation();await gitBridge();await metadataWaitCases();await failureBoundaries();await scheduledActivationCases();await publishedStatusReadbackCases();await transportBoundaries();await transientReadCases();await terminalContinuationCases();await terminalReadCases();await gateContinuationCases();await unpublishedTerminalCases();await priorWaveCases();await publisherBodyRecoveryCases();await publisherTimestampRecoveryCases();await withHistoricalPriority(R.OBSERVER_TERMINAL_RECOVERY,'pr1973',observerTerminalRecoveryCases);await unstartedForwardCases();
   execFileSync(process.execPath,[path.join(__dirname,'run_ranked_telegram_cli_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1702_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1721_forward_regression.js')],{stdio:'inherit'});
@@ -4170,9 +4221,10 @@ async function main(){await checkoutObserverRecoveryCases(R.CHECKOUT_2357_RECOVE
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_partial_install_1662_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_exhausted_verify_1664_forward_regression.js')],{stdio:'inherit'});
   execFileSync(process.execPath,['--test',path.join(__dirname,'run_telegram_health_1894_forward_regression.js')],{stdio:'inherit'});
+  execFileSync('python3',[path.join(__dirname,'run_deploy_2389_bundle.py')],{stdio:'inherit'});
   execFileSync('python3',[path.join(__dirname,'run_partial_install_1662_forward_sync.py')],{stdio:'inherit'});
   process.stdout.write('Deployment release regression: '+assertions+' assertions passed\n');}
-module.exports={lateObserverRecoveryCases,checkoutObserverRecoveryCases,cancelledObserverRecoveryCases,observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
+module.exports={checkout2357FixtureCases,lateObserverRecoveryCases,checkoutObserverRecoveryCases,cancelledObserverRecoveryCases,observerTerminalRecoveryCases,publisherTimestampFixtureCases,publisherBodyFixtureCases,unpublishedTerminalCases,rankedParentCases,closedPrewriteOriginCases,rankedResumeOriginCases,main,fixture,receipt,observation,installed,installNoopJobs,storedZip,terminalContinuationCases,publisherBodyRecoveryCases,max2HoldPairReadConsumer};
 if(require.main===module)main().catch(e=>{process.stderr.write(String(e.stack||e)+'\n');process.exitCode=1;});
 
 

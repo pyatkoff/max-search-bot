@@ -415,6 +415,18 @@ async function verifyPreviousRelease(context, token, fetchImpl) {
       return;
     }
   }
+  if (context.baseSha === 'e4beb607975d2e49330b20fd5e108d0395e3e006') {
+    const recovery = require('./unstarted_2389_forward');
+    const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
+    if (target?.head?.ref === recovery.BRANCH) {
+      const proof = await recovery.proveForward({api, pr:context.prNumber, head:context.headSha,
+        phase:context.publisher ? 'after_handoff' : 'before_handoff'});
+      if (context.publisher && (proof.binding.comment_id !== context.publisher.comment_id ||
+        proof.binding.owner_id !== context.publisher.owner_id ||
+        proof.binding.updated_at !== context.publisher.updated_at)) refusal('forward_publisher_changed');
+      return;
+    }
+  }
   const recovery1704 = require('./unstarted_1704_forward');
   if (context.baseSha === recovery1704.BASE) {
     const target = await api('GET', R.API_ROOT + '/pulls/' + context.prNumber);
