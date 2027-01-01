@@ -297,8 +297,17 @@ SQL);
             && tg279Source($s,$fresh,$plan['photo'])===$plan['source_hash'],'telegram_changed');
     }
 
+    /** Only an empty HTTP-0 transport failure. A negative, partial or malformed
+     * provider answer must never be treated as a lost reply. */
+    public static function lostReply(array $response):bool
+    {
+        return ($response['http']??null)===0 && ($response['transport_error']??null)===true
+            && in_array($response['data']??null,[null,[]],true)
+            && !array_diff_key($response,array_flip(['http','transport_error','data']));
+    }
+
     /** Read only the old and current revisions of the existing publication. */
-    public static function observed(PDO $db,array $s,array $row,array $plan,array $reply,int $at):int
+    public static function observed(PDO $db,array $s,array $row,array $plan,array $reply,int $at,bool $lost=false):int
     {
         tg279Need(!$db->inTransaction() && $s['cid']===6 && !isset($s['hold']),'telegram_existing_context');
         $db->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -313,16 +322,20 @@ SQL);
             $st->execute([$plan['publication_id'],$plan['version_id'],$row['version_id']]);
             $past=$st->fetchAll(PDO::FETCH_ASSOC);$st->closeCursor();
             tg279Need(count($past)===1,'telegram_existing_ambiguous');
-            return self::observedVersion($s,$row,$past[0],$plan,$reply,$at);
+            return self::observedVersion($s,$row,$past[0],$plan,$reply,$at,$lost);
         }finally{if($db->inTransaction())$db->rollBack();}
     }
 
     /** A native update may win the race with registerPublication. It is never a license to send. */
-    public static function observedVersion(array $s,array $row,array $past,array $plan,array $reply,int $at):int
+    public static function observedVersion(array $s,array $row,array $past,array $plan,array $reply,int $at,bool $lost=false):int
     {
-        $m=self::checkedMessage($s,$plan,$reply);
         $v=json_decode($row['snapshot_json'],true,64,JSON_THROW_ON_ERROR);
         $raw=$v['raw_body']??[];$meta=$v['metadata']??[];
+        if($lost){
+            tg279Need(self::lostReply($reply) && $s['cid']===6 && tg259NativeEvent($row,$meta)
+                && ($raw['chat']['id']??null)===-1001845835645,'transport_event');
+            $m=self::checkedContent($s,$plan,$raw);
+        }else $m=self::checkedMessage($s,$plan,$reply);
         $before=array_replace($row,['version_id'=>$plan['version_id'],'snapshot_json'=>$past['snapshot_json'],
             'receipt_json'=>$past['receipt_json']]);
         tg279Need($s['cid']===6 && !isset($s['hold']) && $row['state']==='sent' && (string)$row['busy']==='0'
@@ -400,12 +413,17 @@ SQL);
 
     public static function checkedMessage(array $s,array $plan,array $reply):array
     {
-        [$name,$channel]=self::CHANNELS[$s['cid']];
         $m=$reply['data']['result']??null;
+        tg279Need(($reply['http']??0)===200 && ($reply['data']['ok']??null)===true
+            && ($reply['transport_error']??false)===false && is_array($m),'telegram_response_unverified');
+        return self::checkedContent($s,$plan,$m);
+    }
+
+    private static function checkedContent(array $s,array $plan,array $m):array
+    {
+        [$name,$channel]=self::CHANNELS[$s['cid']];
         $expected=$plan['hash'];unset($plan['hash']);
         tg279Need(tg279Hash($plan)===$expected && $plan['tv']===$s['tv'] && $s['mid']===$plan['mid']
-            && ($reply['http']??0)===200 && ($reply['data']['ok']??null)===true
-            && ($reply['transport_error']??false)===false && is_array($m)
             && ($m['chat']['type']??'')==='channel' && (string)($m['chat']['id']??'')===$channel
             && ($m['chat']['username']??null)===$name && ($m['message_id']??null)===$s['mid']
             && is_int($m['edit_date']??null) && $m['edit_date']>0 && empty($m['media_group_id'])
