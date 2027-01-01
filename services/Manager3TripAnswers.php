@@ -384,9 +384,7 @@ final class Manager3TripAnswers
                 break;
             }
             $last=$q['at'];
-            if ($complete && $i===0 && preg_match('~\A(?:Направление — [\pL -]{2,45}\. )?Вылет в [а-яё]{3,10}\. Когда определитесь с днём, напишите число для поиска на сайте\.\z~iuD',trim($q['body']))
-                && preg_match('~\A([1-9]|[12]\d|3[01])\s*[-–—]\s*([1-9]|[12]\d|3[01])\z~uD',trim($a['body']),$window)
-                && (int)$window[1]<(int)$window[2]) {
+            if ($complete && $i===0 && self::monthDay(trim($q['body']),trim($a['body']))) {
                 $flexible=true;
                 continue;
             }
@@ -449,7 +447,7 @@ final class Manager3TripAnswers
             }
             if ($ageCount!==null) {
                 if ($handoff && $field==='adults' && !isset($seen['children']) && !isset($seen['adults'])
-                    && preg_match('~\A([1-6]) взросл(?:ый|ых|ого) и ([1-3]) (?:реб[её]н(?:ок|ка)|детей)[.]?\z~iuD',trim($a['body']),$party)
+                    && preg_match('~\A([1-6]) взросл(?:ый|ых|ого) (?:и )?([1-3]) (?:реб[её]н(?:ок|ка)|детей)[.]?\z~iuD',trim($a['body']),$party)
                     && (int)$party[2]===$ageCount) {
                     $out['adults']=(int)$party[1];
                     $out['children']=$ageCount;
@@ -466,12 +464,27 @@ final class Manager3TripAnswers
                 // Normalize only the answer to its own prompt. A prior "yes"
                 // is usable once, immediately before the exact child count.
                 if ($field==='date') {
+                    // A shared month is only meaningful next to a period clarification.
+                    // Both calendar bounds still have to match the recorded question.
+                    if ($period!==null) $text=preg_replace('~\A(\d{1,2})\h*[-–—]\h*(\d{1,2})\h+([а-яё]{3,10})\z~iuD',
+                        '$1 $3-$2 $3',$text);
                     $text=preg_replace('~\A([0-9]{1,2})(?=[а-я])~iu','$1 ',$text);
                     $text=preg_replace('~\b(\d{1,2}\.\d\d\.) +(?=\d{2,4}\b)~u','$1',$text);
                 }
                 if (isset($flexible,$out['min_nights'],$out['adults'],$out['children'],$seen['country'])
                     && (isset($out['destination']) || isset($intakeDestination) || isset($resort['destination']))
-                    && $field==='city' && Manager3OfferGap::cityKey($text)!==null) return ['request_only'=>true];
+                    && Manager3OfferGap::cityKey($text)!==null) {
+                    if ($field==='city') return ['request_only'=>true];
+                    if (preg_match('~\AВарианты вылета — ([\pL. -]+(?:, [\pL. -]+){1,5})\. Для первого поиска на сайте нужен один город\. С какого начнём\? '
+                        .'Чтобы сравнить все варианты, напишите «Позвать менеджера»\.\z~uD',trim($q['body']),$cities)
+                        && in_array(mb_strtolower($text,'UTF-8'),explode(', ',mb_strtolower($cities[1],'UTF-8')),true)) {
+                        return ['request_only'=>true];
+                    }
+                }
+                // A place mentioned in a refusal or a completed transaction
+                // is not an active destination answer.
+                if ($field==='country' && preg_match('~\b(?:отказ\pL*|отмен\pL*|передум\pL*|отлож\pL*|пауза|позже|потом'
+                    .'|купил[аи]?|забронировал[аи]?|оплатил[аи]?|неактуальн\pL*)\b~iu',$text)) return [];
                 // A mistyped date in the destination step must agree with the
                 // actual date answer. It is never a departure by itself.
                 if ($complete && $field==='country' && isset($seen['country']) && !isset($repeatedDate)
@@ -536,6 +549,13 @@ final class Manager3TripAnswers
                 return ['from'=>$out['from'],'until'=>$out['until']];
             } elseif ($field==='city' && ($refs!==null || $handoff)) {
                 $city=Manager3OfferGap::cityKey($text);
+                // Five verified pairs after a control establish demand on their
+                // own. A control never supplies a date, destination or price.
+                if ($handoff && $complete && $i===8 && isset($city,$familyCount) && $familyCount===$out['children']
+                    && array_keys($seen)===['nights','children','adults','city']
+                    && (count($rows)===10 || (json_decode($rows[10]['meta']??'',true,32)['type']??null)==='callback')) {
+                    return ['request_only'=>true];
+                }
             } elseif ($field==='country') {
                 $country=Manager3TripFit::destination($text);
                 if ($country!==null) $out['destination']=$country;
@@ -559,6 +579,17 @@ final class Manager3TripAnswers
             if (isset($city)) $out['city_key']=$city;
         } elseif (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
+    }
+
+    /** Never infer the year or a deadline from a month clarification. */
+    private static function monthDay(string $question,string $answer): bool
+    {
+        if (!preg_match('~\A(?:Направление — [\pL -]{2,45}\. )?Вылет в ([а-яё]{3,10})\. Когда определитесь с днём, напишите число для поиска на сайте\.\z~iuD',$question,$m)
+            || !preg_match('~\A([1-9]|[12]\d|3[01])(?:\h*[-–—]\h*([1-9]|[12]\d|3[01]))?\z~uD',$answer,$days)) return false;
+        $months=explode(' ','январе феврале марте апреле мае июне июле августе сентябре октябре ноябре декабре');
+        $month=array_search(mb_strtolower($m[1],'UTF-8'),$months,true);
+        return $month!==false && (!isset($days[2]) || (int)$days[1]<(int)$days[2])
+            && checkdate($month+1,(int)($days[2]??$days[1]),2000);
     }
 
     private static function intakeDestination(string $text): bool
