@@ -1,7 +1,7 @@
-name: MAX20 restricted report installation
+name: MAX20 EPK iOS phones
 on:
   push:
-    branches: ['ops/max20-read-20270101-735b']
+    branches: ['ops/max20-ios-epk-20270101-a008']
 permissions:
   contents: read
 jobs:
@@ -13,10 +13,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - name: Check or install MAX20 reader without fetching reports
+      - name: MAX20 scoped iPhone campaign settings only
         env:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          SOURCE_SHA: 001bd1ca819cbf11b5bb41e0f5f46a0b45da7a3ee72cc94cf729e630e52fbd79
+          SOURCE_SHA: f6059c5db176bd48ceaa3aaa9d941e3bdbe09b07a845f107b5700549020a794e
         run: /usr/bin/python3 -I -B ops/max20/runner.py
