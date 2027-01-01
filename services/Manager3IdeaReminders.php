@@ -148,6 +148,13 @@ final class Manager3IdeaReminders
         return $package;
     }
 
+    private static function closingConflict(?array $forecast): bool
+    {
+        return !empty($forecast['review_soon']) && !empty($forecast['offer_window_conflict'])
+            && empty($forecast['priced']) && ($forecast['fit']??null)==='mismatch'
+            && (empty($forecast['historical_fit']) || !empty($forecast['route_review']));
+    }
+
     /** Last resort for quiet conversations only. The caller has already checked
      * operational work, the owner's calendar and delivery issues. Neither an old
      * price nor a matching historical offer is a reason to interrupt the manager. */
@@ -166,11 +173,10 @@ final class Manager3IdeaReminders
             || !in_array($input['interest'] ?? null,[null,'request','offer','booking'],true)
             || !empty($input['trip']['unresolved']) || ($input['end'] ?? PHP_INT_MAX)<=$now) return null;
 
-        $closing=!empty($forecast['review_soon']) && !empty($forecast['offer_window_conflict'])
-            && empty($forecast['priced']) && ($forecast['fit']??null)==='mismatch';
+        $closing=self::closingConflict($forecast);
         if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['contextual'])
             || (!$closing && ($forecast['days'] ?? 0)<1) || ($forecast['value_rub'] ?? 0)<1
-            || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
+            || (!$closing && !empty($forecast['historical_fit'])) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
             || !empty($forecast['aged']) || !empty($forecast['behavioural']) || !empty($forecast['history_only'])) return null;
 
         // The 1–7 day delivery calendar runs first. An otherwise quiet
@@ -240,7 +246,8 @@ final class Manager3IdeaReminders
             || $at<$now-Manager3IdeaValue::ACTIVITY_WINDOW || $at>$now || ($input['end']??PHP_INT_MAX)<=$now
             || !in_array($input['interest']??null,[null,'request','offer','booking'],true)
             || !empty($input['trip']['unresolved']) || !empty($forecast['offer_date_changed'])
-            || !empty($forecast['historical_fit']) || !empty($forecast['history_only']) || !empty($forecast['aged'])) return null;
+            || (!empty($forecast['historical_fit']) && !self::closingConflict($forecast))
+            || !empty($forecast['history_only']) || !empty($forecast['aged'])) return null;
         $requested=in_array($forecast['deadline_days']??null,[0,1,2,3],true);
         if ($specific) return $requested && ($forecast['sales_check']??null)===$kind ? 'mismatch_soon' : null;
         $conflict=!empty($forecast['offer_window_conflict']) && empty($forecast['priced'])

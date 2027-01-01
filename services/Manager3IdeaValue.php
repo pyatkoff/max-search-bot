@@ -331,12 +331,16 @@ final class Manager3IdeaValue
             if (!$record['fresh']) $out[$id]['historical_fit']=true;
             // A fresh answer may amend suitability, but a change of topic,
             // a refusal or a pause cannot revive the sales opportunity.
-            if (!$record['fresh'] || !empty($item['new_handoff']) || isset($inputs[$id]['idea_preview'])
+            if (!empty($item['new_handoff']) || isset($inputs[$id]['idea_preview'])
                 || in_array($item['context']['interest'] ?? null,['decline','pause','price','ping','courtesy'],true)
                 || !empty($out[$id]['aged']) || isset($out[$id]['sales_check'])) continue;
             if (!empty($record['review_soon']) && $fit==='mismatch' && $record['offer_id']===$record['latest_id']
                 && isset($item['reply_at'],$item['review']) && !empty($out[$id]['offer_window_conflict'])
-                && empty($out[$id]['priced'])) $out[$id]['review_soon']=true;
+                && empty($out[$id]['priced'])) {
+                $out[$id]['review_soon']=true;
+                if (!$record['fresh']) $out[$id]['route_review']=true;
+            }
+            if (!$record['fresh']) continue;
             $f=$out[$id];
             $p=$f['probability'];
             $odds=self::fitFactor($fit);

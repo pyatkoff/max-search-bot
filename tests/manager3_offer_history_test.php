@@ -118,24 +118,35 @@ $check(($away['fit'] ?? null)==='mismatch' && $away['value_rub']<$missed['value_
 (static function() use ($db,$now,$message,$current,$stamp,$check):void {
     $midnight=strtotime('2026-12-25 00:00:00 Europe/Moscow');
     $r=$current[10]+['project_key'=>'anytour','lead_outcome'=>'open','lead_stage_key'=>'working'];
-    $run=static function(string $date,int $readAt,string $offered='25.12',bool $missing=false,int $age=3)
+    $run=static function(string $date,int $readAt,string $offered='25.12',bool $missing=false,int $age=3,
+        ?string $family=null,?string $ack=null)
         use ($db,$message,$r,$stamp,$now):array {
         $db->exec('SAVEPOINT short_form; DELETE FROM messages WHERE conversation_id=10');
-        $sent=$now-$age*86400;
+        $sent=($family===null ? $now : strtotime('2027-01-02 09:00:00 UTC'))-$age*86400;
         $at=$sent-1000;
         $i=80;
-        foreach (['date'=>$date,'city'=>'Казань','country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'6_7'] as $field=>$answer) {
+        $answers=$family===null
+            ? ['date'=>$date,'city'=>'Казань','country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'6_7']
+            : ['date'=>$date,'city'=>'казань','country'=>'Шарджа','adults'=>'2 взрослых 2 ребёнка 14лет8лет','nights'=>'8_9'];
+        foreach ($answers as $field=>$answer) {
             $prompt=ModeledConversionQuestionnaireContext::QUESTIONS[$field];
             $message->execute([++$i,10,'outbound','ai',$prompt,$stamp(++$at),null,null]);
             $message->execute([++$i,10,'inbound','customer',$answer,$stamp(++$at),'user10','got'.$i]);
         }
         $offer="✈️ из Москвы → Египет, Хургада\n📅 $offered на 🌙 6 ночей\n🌴 Palm Beach 4*\n🛌 Standard, 2 взрослых\n🍽 AI\n🔥 170 000 RUB";
+        if ($family!==null) {
+            $message->execute([95,10,'outbound','ai',$ack??ManagerRequestService::onlineMessageText(true),$stamp($at+1),null,null]);
+            $first="✈️ из Москвы → ОАЭ, Шарджа\n📅 04.01 на 🌙 8 ночей\n🌴 Oasis Four 4*\n🛌 Twin, 3 взрослых 1 ребёнок (возраст 8)\n🍽 AI\n🔥 360 000 RUB";
+            $next=str_replace(['Four','360'],['Green','385'],$first);
+            $last=str_replace(['Four','360','04.01','из Москвы'],['Blue','405',$offered,$family],$first);
+            $offer="$first\n\n$next\n\n$last";
+        }
         $meta=$stamp($sent,['_manager_reply_boundary'=>['version'=>1,'customer_message_id'=>$i,'request_event_id'=>0]]);
         $message->execute([100,10,'outbound','manager',$offer,$meta,'7',$missing?'':'sent100']);
         $options=(new ReflectionMethod(Manager3IdeaOutreach::class,'options'))->invoke(null,$offer,$sent,$readAt);
         $input=['evidence'=>Manager3IdeaInterest::evidence(['input_id'=>$i,'input_text'=>$answer,'input_meta'=>$stamp($at)])];
         $work=$input+['needed'=>false,'restricted'=>false,'task_id'=>null];
-        $package=['id'=>100,'at'=>$sent,'rub'=>170000,'potential'=>true,'inspection'=>true,'estimate_only'=>false,'options'=>$options];
+        $package=['id'=>100,'at'=>$sent,'rub'=>$family===null ? 170000 : 360000,'potential'=>true,'inspection'=>true,'estimate_only'=>false,'options'=>$options];
         $v=Manager3IdeaValue::forecasts($db,[$r],[10=>$input],$readAt,$done,[10=>$package])[10];
         $review=Manager3IdeaReminders::potential($r,$work,$v,$package,false,$readAt);
         $reason=Manager3IdeaReminders::reviewReason($r,['offer_at'=>gmdate('Y-m-d\TH:i:s\Z',$sent)],$work,$v,$package,$readAt);
@@ -159,6 +170,23 @@ $check(($away['fit'] ?? null)==='mismatch' && $away['value_rub']<$missed['value_
     $check($quiet==='mismatch_soon' && $attention==='soon' && ($review['idea_next']??null)==='review'
         && $old['value_rub']<$v['value_rub'] && !$run('25.12.2026',$now,age:14)[3]
         && !$run('30.12.2026',$now,age:10)[3], 'old delivery remains discounted, bound to its request and original lifetime');
+    $newYear=strtotime('2027-01-02 09:00:00 UTC');
+    $start=strtotime('2027-01-04 00:00:00 Europe/Moscow');
+    $family=static fn(string $date='4.01.2027',?int $at=null,string $last='04.01',string $city='из Москвы',
+        bool $missing=false,int $age=4,?string $ack=null)=>$run($date,$at??$newYear,$last,$missing,$age,$city,$ack);
+    [$why,$audit,$v,$review]=$family();
+    [$later,,$reference]=$family('8.01.2027');
+    $check($why==='mismatch_soon' && $audit==='soon' && ($review['idea_next']??null)==='review'
+        && $review['turn']===null && !$review['idea']['ghost'] && $v['historical_fit'] && $v['offer_window_conflict']
+        && $v['probability']===$reference['probability'] && $v['value_rub']===$reference['value_rub']
+        && $v['base_rub']===10000 && !isset($v['priced']) && !isset($v['days']) && !isset($v['deadline_days']),
+        'an uncertain family tariff cannot hide the independently verified wrong city or change the forecast');
+    $check($later!=='mismatch_soon' && $family(age:9)[0]==='mismatch_soon' && $family(age:14)[0]!=='mismatch_soon'
+        && $family(at:$start-1)[0]==='mismatch_soon' && $family(at:$start)[0]!=='mismatch_soon'
+        && $family('4.01.2027-5.01.2027')[0]!=='mismatch_soon' && $family(last:'06.01')[0]!=='mismatch_soon'
+        && $family(ack:'Нужны дополнительные сведения')[0]!=='mismatch_soon'
+        && $family(city:'из Казани')[0]!=='mismatch_soon' && $family(missing:true)[0]!=='mismatch_soon',
+        'require one explicit future date, complete current delivery and the same conflicting city throughout');
 })();
 $check(!$project(['restricted'=>true]) && !$project(['support'=>true])
     && !isset($project([])['fit']),'no carry-over across restrictions or new handoff');
