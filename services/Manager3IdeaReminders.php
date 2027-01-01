@@ -314,11 +314,13 @@ final class Manager3SelfSearch
                 $allowed=ManagerConversationAccessPolicy::visibleRows($actor,$batch);
                 if (!$allowed) continue;
                 $tails=self::tails($pdo,array_column($allowed,'id'));
+                $inProgress=[];
                 foreach ($allowed as $row) {
                     $id=(int)$row['id'];
-                    $at=self::continued($row,$tails[$id]??[],$now);
+                    $at=self::continued($row,$tails[$id]??[],$now,$inProgress);
                     if ($at!==null) $out[]=['id'=>$id,'channel'=>$row['channel'],'at'=>gmdate('Y-m-d\TH:i:s\Z',$at)];
                 }
+                if ($inProgress) array_push($out,...self::applied($pdo,$inProgress,$now));
             }
             usort($out,static fn($a,$b)=>[$b['at'],$b['id']]<=>[$a['at'],$a['id']]);
             return $out;
@@ -384,6 +386,7 @@ final class Manager3SelfSearch
         $slots=implode(',',array_fill(0,count($ids),'?'));
         // Missing the original input in the last 64 messages is inconclusive.
         $q=$pdo->prepare("SELECT m.conversation_id,m.id,m.direction,m.sender_type,m.sender_id,m.channel,
+                CASE WHEN LENGTH(TRIM(m.external_message_id))>0 THEN 1 ELSE 0 END AS external_id_present,
                 CASE WHEN LENGTH(m.text)<=4096 THEN m.text END AS body,
                 CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END AS metadata_json
             FROM (SELECT c.id,(SELECT x.id FROM messages x WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1 OFFSET 63) AS floor_id
@@ -397,9 +400,61 @@ final class Manager3SelfSearch
         return $out;
     }
 
-    private static function continued(array $row,array $tail,int $now): ?int
+    /** Parameter navigation is not a new search. Only a subsequent result
+     * or accepted show control can place the dialogue back in observation. */
+    private static function editing(string $raw): bool
+    {
+        $wrapped=CallbackGeneration::parse($raw);
+        if ($wrapped && CallbackGeneration::wrap($wrapped['payload'],$wrapped['generation'])!==$raw) return false;
+        $key=$wrapped['payload']??$raw;
+        if ($wrapped) return $key==='edit_params';
+        if (in_array($key,['back_check','edit_params','edit_date','edit_meal','meal_3','meal_4','meal_5','meal_7','meal_999'],true)) return true;
+        require_once __DIR__.'/DateValueContract.php';
+        return DateValueContract::fromCallbackPayload($key)!==null
+            || (preg_match('/\Amonth_change_(\d{2}\.\d{4})\z/D',$key,$m)
+                && DateValueContract::fromStorageValue('01.'.$m[1])!==null);
+    }
+
+    /** A search may still be in the wizard. Require two independently
+     * applied fields, never just a pair of messages or a section visit. */
+    private static function applied(PDO $pdo,array $pending,int $now): array
+    {
+        $slots=implode(',',array_fill(0,count($pending),'?'));
+        $q=$pdo->prepare("SELECT e.id,e.conversation_id,SUBSTR(e.payload_json,1,4097) AS payload_json
+            FROM conversation_events e
+            WHERE e.conversation_id IN ($slots) AND e.event_type='wizard_value_applied'
+              AND e.actor_type='system' AND e.actor_id IS NULL AND e.id>?
+              AND e.id>=COALESCE((SELECT h.id FROM conversation_events h
+                WHERE h.conversation_id=e.conversation_id ORDER BY h.id DESC LIMIT 1 OFFSET 63),0)
+            ORDER BY e.id");
+        $q->execute([...array_keys($pending),min(array_column($pending,'event'))]);
+        $out=$fields=$inputs=[];
+        while ($e=$q->fetch(PDO::FETCH_ASSOC)) {
+            $id=(int)$e['conversation_id'];
+            $item=$pending[$id];
+            if ((int)$e['id']<=$item['event'] || strlen($e['payload_json']??'')>4096) continue;
+            $at=ConversationRecordClock::read($e['payload_json']);
+            if ($at===null || $at>$now) continue;
+            $p=json_decode($e['payload_json'],true,32);
+            $mid=$p['input_message_id']??null;
+            $field=$p['field']??null;
+            if (($p['version']??null)!==1 || ($p['origin']??null)!=='existing_wizard_step_application'
+                || ($p['input_kind']??null)!=='message' || !is_string($mid) || !isset($item['turns'][$mid])
+                || !in_array($field,['city','country','adults','children','child_ages','stars','meal','nights','date'],true)
+                || !is_string($p['storage_value']??null) || $p['storage_value']==='' || strlen($p['storage_value'])>160
+                || $at<$item['turns'][$mid][0] || ($p['input_text_sha256']??null)!==$item['turns'][$mid][1]) continue;
+            $fields[$id][$field]=$inputs[$id][$mid]=true;
+            if (count($fields[$id])>=2 && count($inputs[$id])>=2) {
+                $out[$id]=['id'=>$id,'channel'=>$item['channel'],'at'=>gmdate('Y-m-d\TH:i:s\Z',$at)];
+            }
+        }
+        return array_values($out);
+    }
+
+    private static function continued(array $row,array $tail,int $now,array &$inProgress=[]): ?int
     {
         $bound=$back=false;
+        $turns=[];
         $previous=$found=null;
         foreach ($tail as $m) {
             $mid=(int)$m['id'];
@@ -410,9 +465,18 @@ final class Manager3SelfSearch
                 || !is_string($body) || trim($body)==='') return null;
             $previous=$at;
             $meta=json_decode($m['metadata_json'],true,32);
-            if (!empty($meta['is_deleted']) || !empty($meta['is_bot']) || !empty($meta['is_hidden'])
+            // MAX callback.user is the sender. The enclosing message may
+            // belong to the bot. Never apply this exception to message text.
+            $control=$row['channel']==='max' && ($meta['type']??null)==='callback'
+                && ($meta['is_bot']??null)===true && $m['direction']==='inbound' && $m['sender_type']==='customer'
+                && (int)$m['external_id_present']===1 && is_string($meta['source_key']??null) && trim($meta['source_key'])!=='';
+            // A reply after the search cannot supply a new signal. Inspect
+            // only the customer's own words, including any later refusal.
+            $reply=$found!==null && $m['direction']==='inbound' && $m['sender_type']==='customer'
+                && ($meta['type']??null)==='message' && ($meta['linked_message']['type']??null)==='reply';
+            if (!empty($meta['is_deleted']) || (!empty($meta['is_bot']) && !$control) || !empty($meta['is_hidden'])
                 || !empty($meta['is_spam']) || !empty($meta['attachments']) || isset($meta['edited_at'])
-                || !empty($meta['linked_message']) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
+                || (!empty($meta['linked_message']) && !$reply) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
                 || !empty($meta['forward_origin']) || ($meta['project_key']??'anytour')!=='anytour') return null;
             if ($m['sender_type']==='ai' && $m['direction']==='outbound' && trim((string)$m['sender_id'])==='') {
                 if (!$bound) return null;
@@ -432,15 +496,31 @@ final class Manager3SelfSearch
                     .'|отказ\pL*|отменил\pL*|прекрат\pL*|не (?:хочу|надо|нужн[аоы]?|звоните|пишите|беспокойте|поедем))\b~iu',$body))) return null;
             if ($mid===$row['start']) {
                 if ($at>$row['wait'] || ($callback && in_array($body,['back_check','tours_checked'],true))) return null;
+                if ($control && !in_array(NativeReviewEvidence::click($body)['action']??null,
+                    ['request_manager','manager_request','manager_after_tours'],true)) return null;
                 $bound=true;
             } elseif (!$bound) return null;
             elseif (!$back && $callback && in_array($body,['back_check','tours_checked'],true)) {
                 if ($at<$row['wait'] || $at>$row['resume']) return null;
                 $back=true;
             } elseif ($callback) {
-                if (!$back || $at<$row['resume'] || (NativeReviewEvidence::click($body)['action']??null)!=='show_tours') return null;
-                $found=$at;
+                if (!$back || $at<$row['resume']) return null;
+                if (self::editing($body)) {
+                    $found=null;
+                    $turns=[];
+                    continue;
+                }
+                if ((NativeReviewEvidence::click($body)['action']??null)!=='show_tours') return null;
+                // With ambiguous authorship require the separate, verified
+                // outbound result above. A flagged click alone is insufficient.
+                $found=$control ? null : $at;
+                $turns=[];
+            } elseif ($back && $at>=$row['resume'] && !$reply && (int)$m['external_id_present']===1) {
+                $turns[$mid]=[$at,hash('sha256',$body)];
             }
+        }
+        if ($found===null && count($turns)>=2) {
+            $inProgress[(int)$row['id']]=['event'=>(int)$row['event_id'],'channel'=>$row['channel'],'turns'=>$turns];
         }
         return $found;
     }

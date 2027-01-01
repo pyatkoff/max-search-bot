@@ -260,6 +260,93 @@ $tg=['id'=>4,'channel'=>'telegram','at'=>gmdate('Y-m-d\TH:i:s\Z',$now-93)];
 outreachCheck($search()===[$max] && $search(8,'admin')===[$tg,$max],'returned search is private, scoped and newest first');
 outreachCheck($search(7,'admin')===[] && $search(99)===[] && $search(later:7*86400-98)===[$max]
     && $search(later:7*86400-97)===[],'role and weekly boundary');
+// MAX may label the enclosing button message as bot-authored. Keep the
+// external callback receipt, customer identity and a separate search result.
+$db->exec('SAVEPOINT parent_bot');
+$marked=static fn(int $at)=>$clock($at,['type'=>'callback','source_key'=>'max:default','is_bot'=>true]);
+$mark=$db->prepare('UPDATE messages SET metadata_json=? WHERE id=?');
+foreach ([302,303] as $mid) $mark->execute([$marked($now-97+$mid-300),$mid]);
+outreachCheck($search()===[],'ambiguous MAX button alone is not customer input');
+$receipt=$clock($now-93,['has_buttons'=>true,'quality_reply'=>['version'=>1,'kind'=>'search_results',
+    'text_sha256'=>hash('sha256',$result),'search_button'=>true]]);
+$message->execute([304,3,'outbound','ai',null,null,'max',$result,$receipt]);
+$sent=['id'=>3,'channel'=>'max','at'=>gmdate('Y-m-d\TH:i:s\Z',$now-93)];
+outreachCheck($search()===[$sent],'MAX return from text handoff survives parent bot flag with a verified result');
+$mark->execute([$marked($now-97),300]);
+$db->exec("UPDATE messages SET text='source_choice_manager' WHERE id=300");
+outreachCheck($search()===[$sent],'verified MAX manager control and subsequent search');
+foreach ([
+    "UPDATE messages SET sender_id='other' WHERE id=302",
+    "UPDATE messages SET external_message_id=NULL WHERE id=303",
+    "UPDATE messages SET metadata_json=json_remove(metadata_json,'$.source_key') WHERE id=302",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.type','message') WHERE id=300",
+    "UPDATE messages SET text='other' WHERE id=300",
+    "UPDATE messages SET text='not_a_control' WHERE id=303",
+    "UPDATE messages SET text='copied result' WHERE id=304",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_bot',json('true')) WHERE id=304",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.linked_message',json_object('type','forward')) WHERE id=303",
+] as $change) {
+    $db->exec("SAVEPOINT negative; $change");
+    outreachCheck($search()===[],'do not trust unrelated bot, control or sender');
+    $db->exec('ROLLBACK TO negative; RELEASE negative');
+}
+$db->exec('ROLLBACK TO parent_bot; RELEASE parent_bot');
+$db->exec("SAVEPOINT tg_bot; UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_bot',json('true')) WHERE id=402");
+outreachCheck($search(8,'admin')===[$max],'MAX parent exception never changes Telegram');
+$db->exec('ROLLBACK TO tg_bot; RELEASE tg_bot');
+foreach ([
+    ['back_check'],
+    ['edit_params','back_check'],
+    ['edit_params','edit_date','month_change_04.2027','pick_date_18.04.2027'],
+    ['edit_params','edit_meal','meal_5']
+] as $navigation) {
+    $db->exec('SAVEPOINT edit');
+    $mid=304;
+    foreach ($navigation as $action) {
+        $message->execute([$mid,3,'inbound','customer','member3','n'.$mid,'max',$action==='edit_params'?'g1_0123abcd_edit_params':$action,
+            $clock($now-93,['type'=>'callback'])]);
+        ++$mid;
+    }
+    outreachCheck($search()===[],'editing parameters does not itself prove a new search');
+    $message->execute([$mid,3,'inbound','customer','member3','t','max','g1_0123abcd_show_tours',
+        $clock($now-92,['type'=>'callback'])]);
+    outreachCheck($search()===[array_replace($sent,['at'=>gmdate('Y-m-d\TH:i:s\Z',$now-92)])],
+        'renewed search after a parameter edit is visible once');
+    $db->exec('ROLLBACK TO edit; RELEASE edit');
+}
+$db->exec('SAVEPOINT later_reply');
+$reply=$clock($now-93,['type'=>'message','linked_message'=>['type'=>'reply']]);
+$message->execute([304,3,'inbound','customer','member3','budget','max','До 100 тысяч на всех',$reply]);
+outreachCheck($search()===[$max],'a later direct reply does not erase the existing search or change its age');
+$db->exec("UPDATE messages SET text='Не пишите мне' WHERE id=304");
+outreachCheck($search()===[],'later decline still closes the earlier search');
+$db->exec('ROLLBACK TO later_reply; RELEASE later_reply');
+// Continued search before the results page. Require two different customer
+// inputs and two different applied fields after the documented cancellation.
+$db->exec('SAVEPOINT wizard; DELETE FROM messages WHERE id=303');
+foreach ([303=>['city','Казань','2'],304=>['adults','2','2']] as $id=>[$field,$text,$value]) {
+    $time=$now-396+$id;
+    $message->execute([$id,3,'inbound','customer','member3','s'.$id,'max',$text,$clock($time,['type'=>'message'])]);
+    $applied=$clock($time,['version'=>1,'origin'=>'existing_wizard_step_application','input_message_id'=>(string)$id,
+        'input_kind'=>'message','input_text_sha256'=>hash('sha256',$text),'field'=>$field,'storage_value'=>$value]);
+    $db->prepare("INSERT INTO conversation_events VALUES(?,3,'wizard_value_applied','system',NULL,?,?)")
+        ->execute([$id,$applied,gmdate('Y-m-d H:i:s',$time)]);
+    if ($id===303) outreachCheck($search()===[],'one field does not prove a continuing search');
+}
+outreachCheck($search()===[array_replace($max,['at'=>gmdate('Y-m-d\TH:i:s\Z',$now-92)])],
+    'two recorded wizard applications after return establish an in-progress search');
+foreach ([
+    "UPDATE messages SET text='другой ввод' WHERE id=303",
+    "UPDATE conversation_events SET actor_type='customer' WHERE id=303",
+    "UPDATE conversation_events SET payload_json=json_set(payload_json,'$.field','city') WHERE id=304",
+    "UPDATE conversation_events SET payload_json=json_set(payload_json,'$.input_message_id','303') WHERE id=304",
+    "INSERT INTO messages SELECT 305,3,'inbound','customer','member3','x','max','Уже купили тур',metadata_json FROM messages WHERE id=304",
+] as $change) {
+    $db->exec("SAVEPOINT invalid; $change");
+    outreachCheck($search()===[],'missing evidence or a later refusal suppresses a partial wizard search');
+    $db->exec('ROLLBACK TO invalid; RELEASE invalid');
+}
+$db->exec('ROLLBACK TO wizard; RELEASE wizard');
 foreach ([
     "DELETE FROM messages WHERE id=303",
     "UPDATE messages SET text='show_tours' WHERE id=302",
