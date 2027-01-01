@@ -2,6 +2,8 @@
 name: Manager3 independent interface v2
 run-name: "m3-ui:v2:${{ inputs.action }}:${{ inputs.slot_id }}:${{ inputs.grant_at }}"
 on:
+  push:
+    branches: [ops/inspect-pr2131-20261218]
   workflow_dispatch:
     inputs:
       action:
@@ -138,3 +140,39 @@ jobs:
           MANAGER3_ARCHIVE_ID: ${{ steps.archive.outputs.artifact-id }}
           MANAGER3_ARCHIVE_SHA: ${{ steps.archive.outputs.artifact-digest }}
         run: node tools/manager3_app_publish.js verify-archive
+
+  inspect-2131:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' && github.event_name == 'push' &&
+      github.ref == 'refs/heads/ops/inspect-pr2131-20261218' && github.event.created == true &&
+      github.event.deleted == false && github.event.forced == false && github.event.sender.id == 226193297 &&
+      github.run_attempt == 1 && github.workflow_ref == 'pyatkoff/max-search-bot/.github/workflows/manager3-ui-route.yml@refs/heads/ops/inspect-pr2131-20261218'
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Authenticate the original refusal and the exact reviewed inspection
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node tools/manager3_inspect_evidence_2131.js authorize
+      - name: Read the original locked journal and both retained interfaces
+        env:
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        run: bash tools/manager3_inspect_channel_2131.sh > "$RUNNER_TEMP/manager3-read.json"
+      - name: Check that the failed publish never entered the journal
+        run: node tools/manager3_inspect_evidence_2131.js verify
+      - name: Preserve the read-only observation of the original publish
+        uses: actions/upload-artifact@v4
+        with:
+          name: manager3-observation-50195204461-${{ github.run_id }}
+          path: ${{ runner.temp }}/manager3-read.json
+          if-no-files-found: error
+          retention-days: 7
