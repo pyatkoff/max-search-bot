@@ -244,6 +244,17 @@ final class Manager3TripAnswers
         return ['from'=>$answers['from'],'until'=>$answers['until']];
     }
 
+    /** Closing day of a complete request, evaluated only for a private
+     * delivery check. A return date or an approximate month is not a deadline. */
+    public static function reviewSoon(array $answers,int $now): bool
+    {
+        if (!isset($answers['city_key']) || !empty($answers['unresolved']) || !self::confirmedDates($answers)
+            || $answers['from']>$answers['until'] || $answers['until']<=$now
+            || ($answers['return_by']??null)===$answers['until']) return false;
+        $today=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
+        return $answers['until']<=$today->modify('+3 days')->getTimestamp();
+    }
+
     /** Only for an admitted, explicitly acknowledged turn with no profile or
      * journal at all. Never skip a broken pair to recover earlier dates. */
     public static function nativeDates(array $list,int $inputAt,?string $ack=null): array

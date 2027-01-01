@@ -612,12 +612,16 @@ final class Manager3IdeaFeed
             // Until day seven keep the real turn, its original service clock
             // and its ordinary sales key. Afterwards only a dated review can remain.
             if (isset($sales[$id]['question_since'])) {
-                if (!$forecast || isset($settled[$id]) || ($forecast['days']??0)<0 || !empty($forecast['offer_window_conflict'])
-                    || !empty($forecast['offer_date_changed']) || ($forecast['fit']??null)==='mismatch') {
+                $links=$sales[$id]['kind']==='links';
+                if (!$forecast || isset($settled[$id]) || ($forecast['days']??0)<0 || (!$links
+                    && (!empty($forecast['offer_window_conflict']) || !empty($forecast['offer_date_changed'])
+                        || ($forecast['fit']??null)==='mismatch'))) {
                     unset($sales[$id]);
                 } elseif ($sales[$id]['at']>$now-7*self::DAY) {
                     $w['open_question']=true;
-                    unset($sales[$id]);
+                    // A request for links has no standalone purchase category.
+                    // Keep the private sales key without replacing a live reply.
+                    if (!$links) unset($sales[$id]);
                 }
             }
             $priceArgs=[$now,$value,($forecast['source'] ?? null)==='baseline',!empty($forecast['confirmed_request']),

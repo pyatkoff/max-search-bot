@@ -125,3 +125,97 @@ declare(strict_types=1);
         !isset($view($now)['idea_lane']) && !isset($view($week)['idea_lane']));
     $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id=939");
 })();
+
+// An unanswered request for the hotel links belongs to this delivery only.
+// A flight footer and the offered amount cannot establish request fit or price.
+(static function()use($pdo,$seed,$stamp,$utc,$now):void {
+    $day=86400;
+    $sent=$now-10*$day;
+    $asked=$sent+5400;
+    $package="✈️ Москва → Египет\n📅 09.02 на 🌙 7 ночей\n🌴 Synthetic Sands 4*\n🛌 standard, 2 взрослых\n🍽 AI\n🔥 243 000 RUB";
+    $body=$package."\n".str_replace('Synthetic Sands','Synthetic Waves',$package)
+        ."\nРейсы: туда 09.02 в 10:00, обратно 16.02 в 15:00";
+    $seed(949,'offer_sent',10,'Подберите тур в Египет с 8 по 14 февраля на двоих из Москвы',null,$body);
+    $ask='Добрый день! Ссылки на эти отэли можно, пожалуйста';
+    $pdo->mutate("INSERT INTO messages VALUES(94902,949,'inbound','customer',".$pdo->quote($ask).",
+        '".$utc($asked)."','telegram',".$pdo->quote($stamp($asked)).",'guest949','hotel-question')");
+    $read=static fn(int $at,int $who=1)=>array_column(Manager3IdeaFeed::page($pdo,$who,
+        $who===1?'manager':'admin',$utc($at)),null,'id')[949]??[];
+    $week=$asked+7*$day;
+    $end=$asked+14*$day;
+    foreach ([299,300,3*$day,7*$day-1] as $age) {
+        $card=$read($asked+$age);
+        preparedReplyCheck("Only a real waiting link request supplies an urgent shortcut, age $age",
+            ($card['idea_lane']??null)===($age<300?'sale':'both') && $card['idea_next']==='reply'
+            && $card['turn']===94902 && $card['idea']['since']===gmdate('Y-m-d\TH:i:s\Z',$asked)
+            && !isset($card['idea']['departure_soon']) && $card['sort']===$read($asked+$age,2)['sort']);
+    }
+    foreach ([$week,$now,$end-1] as $at) {
+        $card=$read($at);
+        preparedReplyCheck('At one week only a private offer check remains for the same forecast in both roles',
+            ($card['idea_lane']??null)==='sale' && $card['idea_next']==='review' && $card['turn']===null
+            && $card['idea']===['action'=>'check_offer','reason'=>'review','ghost'=>false]
+            && $card['sort']===$read($at,2)['sort'] && !isset($card['review_key']) && !isset($card['urgent_sort']));
+    }
+    $value=null;
+    $collect=static function($rows,$work,$inputs,$values,$settled,$entries,$gaps,$unsupported,$calibration)use(&$value):void {
+        if (isset($values[949])) $value=Manager3ForecastCalibration::value($values[949],$calibration);
+    };
+    Manager3IdeaFeed::page($pdo,2,'admin',$utc($now),1,$page,$collect);
+    preparedReplyCheck('The quote supplies no price or inferred decision to the common order',
+        $value!==null && $read($now)['sort']===[-$value,8,-$asked,949]);
+    preparedReplyCheck('The exact fourteen-day boundary leaves the turn in review',
+        !empty($read($end)['idea']['unanswered']));
+    $changed=static fn(string $text,int $mid=94902)=>$pdo->mutate("UPDATE messages SET text=".$pdo->quote($text)." WHERE id=$mid");
+    $changed('Пришлите, пожалуйста, ссылки на отели из подборки.');
+    preparedReplyCheck('A normal direct request also keeps its own private check',($read($now)['idea_lane']??null)==='sale');
+    foreach (['Ссылки на отели не нужны','Можно ссылки на отели, если решим?', 'Спасибо, пока подумаем',
+        'Не пишите больше','Пришлите ссылки на отели. Уже купили.','Как получить ссылку на оплату?'] as $i=>$text) {
+        $changed($text);
+        preparedReplyCheck("No active hotel check for a negative, uncertain, settled or unrelated turn $i",
+            !isset($read($now)['idea_lane']));
+    }
+    $changed($ask);
+    $changed(str_replace('09.02','22.12',$body),94901);
+    $departure=strtotime('2026-12-21 21:00:00 UTC');
+    preparedReplyCheck('A flight footer cannot extend an expired package beyond Moscow midnight',
+        ($read($departure-1)['idea_lane']??null)==='sale' && !empty($read($departure)['idea']['unanswered']));
+    $changed($body,94901);
+    foreach (["external_message_id=''","sender_id='2'","metadata_json='{}'"] as $i=>$bad) {
+        $pdo->mutate("UPDATE messages SET $bad WHERE id=94901");
+        preparedReplyCheck("No check without the current owner's verified delivery $i",!isset($read($now)['idea_lane']));
+        $pdo->mutate("UPDATE messages SET sender_id='1',external_message_id='out949',metadata_json="
+            .$pdo->quote($stamp($sent))." WHERE id=94901");
+    }
+    $pdo->mutate("UPDATE conversations SET manager_id=2 WHERE id=949");
+    preparedReplyCheck('Reassignment prevents carrying the old selection into a different scope',
+        !$read($now) && !isset($read($now,2)['idea_lane']));
+    $pdo->mutate("UPDATE conversations SET manager_id=1 WHERE id=949;
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json)
+            VALUES(4949,949,'conversation_reopened','manager',".$pdo->quote($stamp($sent+30)).")");
+    preparedReplyCheck('A session boundary separates a selection from a later request',!isset($read($now)['idea_lane']));
+    $pdo->mutate("UPDATE conversation_events SET event_type='manager_reassigned' WHERE id=4949");
+    preparedReplyCheck('A reassignment still separates the turns after the owner has changed back',
+        !isset($read($now)['idea_lane']));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id=4949;
+        UPDATE messages SET sender_id='other' WHERE id=94902");
+    preparedReplyCheck('A different sender cannot borrow the itinerary',!isset($read($now)['idea_lane']));
+    $pdo->mutate("UPDATE messages SET sender_id='guest949',metadata_json="
+        .$pdo->quote($stamp($asked,['forwarded'=>true]))." WHERE id=94902");
+    preparedReplyCheck('Forwarded words cannot start this check',!isset($read($now)['idea_lane']));
+    $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($asked))." WHERE id=94902;
+        INSERT INTO manager_send_attempts(conversation_id,state) VALUES(949,'pending')");
+    preparedReplyCheck('A pending answer blocks a second check',!isset($read($now)['idea_lane']));
+    $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=949;
+        INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
+            VALUES(4954,949,'manager_reply_queue','manager',1,".$pdo->quote($stamp($asked+5,
+                ['current'=>['through_request_event_id'=>0,'through_message_id'=>94902]])).")");
+    preparedReplyCheck('Manual queue clearance removes the outstanding request',!isset($read($now)['idea_lane']));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id=4954");
+    preparedReplyCheck('The unresolved original turn remains admissible before a genuine answer',
+        ($read($now)['idea_lane']??null)==='sale');
+    $pdo->mutate("INSERT INTO messages VALUES(94903,949,'outbound','manager','Отель https://example.invalid/sands',
+        '".$utc($asked+15)."','telegram',".$pdo->quote($stamp($asked+15)).",'1','hotel-answer')");
+    preparedReplyCheck('A delivered answer removes the outstanding request',!isset($read($now)['idea_lane']));
+    $pdo->mutate("UPDATE conversations SET status='closed',closed_at='2026-12-20 10:00:00' WHERE id=949");
+})();

@@ -166,8 +166,10 @@ final class Manager3IdeaReminders
             || !in_array($input['interest'] ?? null,[null,'request','offer','booking'],true)
             || !empty($input['trip']['unresolved']) || ($input['end'] ?? PHP_INT_MAX)<=$now) return null;
 
+        $closing=!empty($forecast['review_soon']) && !empty($forecast['offer_window_conflict'])
+            && empty($forecast['priced']) && ($forecast['fit']??null)==='mismatch';
         if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['contextual'])
-            || ($forecast['days'] ?? 0)<1 || ($forecast['value_rub'] ?? 0)<1
+            || (!$closing && ($forecast['days'] ?? 0)<1) || ($forecast['value_rub'] ?? 0)<1
             || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
             || !empty($forecast['aged']) || !empty($forecast['behavioural']) || !empty($forecast['history_only'])) return null;
 
@@ -184,7 +186,7 @@ final class Manager3IdeaReminders
             if ($quiet<self::DAY || empty($estimate['inspection']) || empty($forecast['offer_window_conflict'])
                 || !empty($forecast['priced']) || !in_array($fit,['partial','mismatch'],true)
                 || (!in_array($input['interest']??null,['request','offer','booking'],true)
-                    && empty($forecast['review_request']))) return null;
+                    && empty($forecast['review_request']) && !$closing)) return null;
             foreach ($estimate['options'] as $option) {
                 if (is_int($option['departure']??null) && $option['departure']>$now
                     && is_int($option['amount']??null) && $option['amount']>=10000)
@@ -248,7 +250,7 @@ final class Manager3IdeaReminders
         // without a request deadline, reuse the stricter direct-package check.
         if (empty($estimate['inspection']) || (!$conflict && !in_array($forecast['days']??null,[1,2,3],true))
             || !self::potential($row,$work,$forecast,$estimate,false,$now)) return null;
-        if ($conflict) return 'mismatch';
+        if ($conflict) return !empty($forecast['review_soon']) ? 'mismatch_soon' : 'mismatch';
         return self::closeDepartures($estimate['options'],$now) ? 'quoted' : null;
     }
 

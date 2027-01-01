@@ -87,7 +87,7 @@ final class Manager3OfferComparison
 
     /**
      * @param list<array{id:int,role:string,text:string,at:?int,verified?:bool,offer?:bool,questionnaire_only?:bool,options?:array}> $turns
-     * @return array{offer_id:int,status:string,fresh:bool,fit?:string,days?:int,gap?:string}|array{}
+     * @return array{offer_id:int,status:string,fresh:bool,fit?:string,days?:int,gap?:string,review_soon?:true}|array{}
      */
     public static function evaluate(array $turns,int $now,bool $legacy=false,?string &$reason=null): array
     {
@@ -160,6 +160,7 @@ final class Manager3OfferComparison
         $reason='request_context';
         $wanted=self::request($turns,$offer,$invalid,$now,$fresh,$legacy,$reason,$change!==null);
         if ($wanted===null) return $result('unverified');
+        $form=$reason==='form';
         $reason='reply_context';
         $known=(bool)$wanted;
         $pick=null;
@@ -248,6 +249,10 @@ final class Manager3OfferComparison
             else $fit['fit']='partial';
         }
         $out=['fresh'=>$fresh && empty($wanted['unresolved']),'fit'=>$fit['fit']]+$result('compared');
+        // A short final answer may have no date of its own. Preserve only a
+        // check of this delivery, never its price or the substitute's date.
+        if (!$legacy && $form && $out['fresh'] && $offer===count($turns)-1 && !empty($fit['wrong_origin'])
+            && Manager3TripAnswers::reviewSoon($wanted,$now)) $out['review_soon']=true;
         if ($out['fresh'] && $fit['fit']==='match' && isset($wanted['from'])) {
             $day=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
             $out['days']=intdiv($fit['departure']-$day->getTimestamp(),86400);
