@@ -979,6 +979,41 @@ PHP
                 AiInvocationService::$calls=[];
                 require_once $tmp . '/services/ManagerHandoffContextService.php';
                 $brief = static fn() => ManagerHandoffContextService::build(MaxSearchApi::getAiSearchContext($chat), [], [], $chat);
+                $native($platform,$user,++$mid,"06.03.$year – 16.03.$year");
+                $native($platform,$user,++$mid,"06.03.$year");
+                $check($platform.' restating the start prompts specifically for the return without choosing a preview',
+                    [isset(MaxSearchApi::$needs[$chat][73]),str_contains(end($sent)['text'],"вылет 06.03.$year"),
+                     str_contains(end($sent)['text'],'дату возврата')],[false,true,true]);
+                $native($platform,$user,++$mid,"Прилет 16.03.$year");
+                $check($platform.' an arrival is never written to the outbound filter or sent to the model',
+                    [isset(MaxSearchApi::$needs[$chat][73]),MaxSearchApi::getAiMissingFields($chat,true),
+                     str_contains($brief(),"Вылет: 06.03.$year, возврат: 16.03.$year"),
+                     str_contains(end($sent)['text'],"вернуться нужно 16.03.$year"),end($sent)['buttons'],
+                     AiInvocationService::$calls],[false,['date'],true,true,[],[]]);
+
+                PendingMonthStore::clear($chat);
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,"04.04.$year – 05.04.$year");
+                $native($platform,$user,++$mid,'Любой день вылета');
+                $prompt=end($sent)['text'];
+                $check($platform.' a flexible day reply confirms the window on the first attempt',
+                    [str_contains($brief(),"Вылет: в любой день с 04.04.$year по 05.04.$year"),
+                     str_contains($prompt,'одну дату'),str_contains($prompt,'Позвать менеджера'),
+                     isset(MaxSearchApi::$needs[$chat][73]),AiInvocationService::$calls],[true,true,true,false,[]]);
+                $native($platform,$user,++$mid,'Любой вылет');
+                $check($platform.' repeating flexibility explains comparison instead of looping or guessing',
+                    [end($sent)['text']!==$prompt,str_contains(end($sent)['text'],'Позвать менеджера'),
+                     isset(MaxSearchApi::$needs[$chat][73])],[true,true,false]);
+                $native($platform,$user,++$mid,'5');
+                require_once $tmp.'/services/TourSearchHandoffService.php';
+                $query=TourSearchHandoffService::queryFromSavedData(MaxSearchApi::getSavedData($chat),MaxSearchApi::statusMap());
+                $check($platform.' the selected preview alone enters search without narrowing the brief',
+                    [$query['dateFrom'],$query['dateTo'],str_contains($brief(),"Вылет: в любой день с 04.04.$year по 05.04.$year"),
+                     AiInvocationService::$calls],["$year-04-05","$year-04-05",true,[]]);
+                PendingMonthStore::clear($chat);
+                MaxSearchApi::$needs[$chat]=$seed;
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                 $native($platform,$user,++$mid,'10.02.-25.02');
                 $check($platform.' an unresolved interval asks the manager to clarify its meaning',
                     str_contains($brief(), 'Уточнить смысл дат'), true);
@@ -1105,6 +1140,21 @@ PHP
                     [array_map(static fn($k)=>(string)($saved[$k]??''),[65,67,68,69,72]),
                      MaxSearchApi::getAiMissingFields($chat,true),str_contains(end($sent)['text'],'первого просмотра')],
                     [['4','2','1','8','9'],['date'],true]);
+                $user=$chatBase+956+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
+                MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'0',70=>'4',71=>'7',72=>'10'];
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                $native($platform,$user,++$mid,"06.03.$year – 16.03.$year");
+                $back('manager_request');
+                $sentBefore=count($sent);
+                $native($platform,$user,++$mid,"06.03.$year");
+                $native($platform,$user,++$mid,"Прилёт 16.03.$year");
+                $check($platform.' no bot reply to arrival during handoff',count($sent),$sentBefore);
+                $back('back_check');
+                $check($platform.' a return confirmed while waiting blocks a one-day search on re-entry',
+                    [MaxSearchApi::getAiMissingFields($chat,true),isset(MaxSearchApi::$needs[$chat][73]),
+                     str_contains(end($sent)['text'],"Вылет 06.03.$year, вернуться нужно 16.03.$year"),
+                     end($sent)['buttons']],[['date'],false,true,[]]);
+
                 $user=$chatBase+960+$index; $chat=$platform==='max'?-$user:$user; $chats[]=$chat;
                 MaxSearchApi::$needs[$chat]=[65=>'4',66=>'4',67=>'2',68=>'1',69=>'8',70=>'4',71=>'7',72=>'9'];
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;

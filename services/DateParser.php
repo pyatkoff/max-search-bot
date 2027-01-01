@@ -121,7 +121,7 @@ class DateParser
         $month = '(?:'.implode('|', array_keys(self::MONTHS)).')[а-яё]*';
         $suffix = '(?:[.\/]\d{1,2}(?:[.\/](?:20\d{2}|\d{2}))?|\s+'.$month.'(?:\s+20\d{2})?)';
         $pattern = '/\A\s*(?:вылет\s+)?(?:с\s+)?(\d{1,2})('.$suffix.')?'
-            .'\s*(или|либо|[-–—]|по|,?\s*(?:возврат|возвращение|вернуться(?:\s+нужно)?|обратно))\s*'
+            .'\s*(или|либо|[-–—]|по|,?\s*(?:возврат|возвращение|вернуться(?:\s+нужно)?|обратно|прил[её]т))\s*'
             .'(\d{1,2})('.$suffix.')(?:\s+(вылет))?'
             .'(?:(?:,\s*|\s+)(?<days>на\s*[1-9]\d?\s*(?:день|дня|дней)))?[.!]?\s*\z/ui';
         if (!preg_match($pattern, $text, $m, PREG_UNMATCHED_AS_NULL)) return null;
@@ -136,7 +136,9 @@ class DateParser
         if ($kind === 'trip' && isset($m[6])) return null;
         [$m1, $y1] = self::monthAndYear($m[2] ?: $m[5]);
         [$m2, $y2] = self::monthAndYear($m[5]);
-        return self::twoDates((int)$m[1], $m1, $y1, (int)$m[4], $m2, $y2, $kind);
+        $pair = self::twoDates((int)$m[1], $m1, $y1, (int)$m[4], $m2, $y2, $kind);
+        if ($pair && $pair['from'] === $pair['to'] && preg_match('/прил[её]т/iu', $m[3])) return [];
+        return $pair;
     }
 
     /** A complete answer to the interval question, never a guess from prose. */
@@ -145,12 +147,23 @@ class DateParser
         if (preg_match('/\A(?:даты поездки|вылет и (?:возврат|возвращение|обратно|прил[её]т)|туда и обратно)[.!]?\z/ui', $text)) {
             return 'trip';
         }
-        if (preg_match('/\A(?:(?:(?:можно|можем|подходит|подойд[её]т)\s+)?(?:вылететь\s+)?(?:в\s+)?любой день'
+        if (preg_match('/\A(?:(?:(?:можно|можем|подходит|подойд[её]т)\s+)?'
+            .'(?:вылет(?:еть)?\s+)?(?:в\s+)?любой\s+день(?:\s+(?:для\s+)?вылета)?'
             .'|любой вылет|любые(?: даты)?|(?:(?:мне|нам) )?без разницы|любая дата|второй вариант)'
             .'(?: в этом (?:интервале|диапазоне|промежутке))?[.!]?\z/ui', $text)) {
             return 'window';
         }
         return null;
+    }
+
+    /** null is unrelated, '' is an arrival whose date or role needs clarification. */
+    public static function arrivalAnswer(string $text): ?string
+    {
+        if (!preg_match('/\A\s*прил[её]т\b[\s:–—-]*(.+)\z/isu', $text, $match)) return null;
+        $day = trim($match[1]);
+        if (self::namesDay($day) || preg_match('/\A\d{1,2}(?:\s+числа)?[.!]?\z/ui', $day)) return $day;
+        // A time or terminal number alone does not change the travel dates.
+        return preg_match('~\d{1,2}[./]\s*\d{1,2}~u', $day) || self::detectMonth($day) ? '' : null;
     }
 
     /** "Можно и" adds a discrete alternative. Never interpolate days between the two. */
@@ -217,6 +230,8 @@ class DateParser
 
     public static function resolveDate(string $text): array
     {
+        // A labelled arrival is never a scalar departure, including in the calendar wizard.
+        if (self::arrivalAnswer($text) !== null) return [];
         // A whole-message correction names the replacement after "а". Never
         // let the rejected first date win, including when the new date is invalid.
         if (preg_match('/^\s*не\s+.+?\s*,?\s+а\s+(.+?)\s*$/ui', $text, $correction)) {

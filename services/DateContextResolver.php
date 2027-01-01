@@ -46,16 +46,30 @@ class DateContextResolver
             $choice = PendingMonthStore::currentChoice($chatId, $previous);
             // A separately stated return constrains the whole set of outbound
             // dates. Never promote a preview to the only possible flight.
-            if (preg_match('/\A(?:нужно\s+)?(?:вернуться|возврат|возвращение|обратно)(?:\s+нужно)?\s+(?:(до|не позднее)\s+)?(.+)\z/iu',$text,$ret)
-                && DateParser::namesDay($ret[2])) {
+            $arrival = DateParser::arrivalAnswer($text);
+            if ($arrival !== null || (preg_match('/\A(?:нужно\s+)?(?:вернуться|возврат|возвращение|обратно)(?:\s+нужно)?\s+(?:(до|не позднее)\s+)?(.+)\z/iu',$text,$ret)
+                && DateParser::namesDay($ret[2]))) {
                 $from = $choice['from'] ?? $previous;
-                $end = $from !== '' ? DateParser::choiceDay($ret[2],$from,$from) : '';
+                $anchor = $arrival !== null ? ($choice['to'] ?? $from) : $from;
+                $end = $from !== '' ? DateParser::choiceDay($arrival ?? $ret[2], $from, $anchor) : '';
+                if ($arrival !== null) {
+                    // Arrival can also mean reaching the destination. Only the end of
+                    // the interval being clarified identifies a return unambiguously.
+                    $matches = $end && $end === ($choice['to'] ?? '') && strtotime($end) > strtotime($from)
+                        && NativeDateService::isTodayOrFuture($end);
+                    if ($matches && $choice['kind'] === 'trip') return ['ask'=>true];
+                    if (!$matches || $choice['kind'] !== 'undecided') {
+                        if ($choice) unset($choice['preview']);
+                        PendingMonthStore::set($chatId, 0, 0, true, $choice);
+                        return ['ask'=>true, 'unclear_arrival'=>true];
+                    }
+                }
                 if (!$end || !NativeDateService::isTodayOrFuture($end) || strtotime($end)<strtotime($from)) {
                     PendingMonthStore::set($chatId,0,0,true);
                     return ['invalid'=>true];
                 }
                 $trip = ['kind'=>'trip','from'=>$from,'to'=>$end,'separate_return'=>true];
-                if (!empty($ret[1])) $trip['return_by']=true;
+                if ($arrival === null && !empty($ret[1])) $trip['return_by']=true;
                 if (in_array($choice['kind']??'', ['window','either'], true)) {
                     $trip['outbound_kind']=$choice['kind'];
                     $trip['outbound_end']=$choice['to'];
@@ -91,6 +105,11 @@ class DateContextResolver
             $undecided = $choice['kind'] === 'undecided';
             $answer = DateParser::periodAnswer($text);
             if ($undecided) {
+                $dayText = preg_replace('/\Aвылет\s+/iu', '', $text);
+                if (DateParser::namesDay($dayText)
+                    && DateParser::choiceDay($dayText, $choice['from'], $choice['to']) === $choice['from']) {
+                    return ['ask'=>true, 'restated_start'=>true];
+                }
                 // Agreement confirms the pair, not its meaning. The search contract
                 // can still list city first while this clarification is pending.
                 if (in_array($missing, ['city','date'], true)
@@ -119,7 +138,7 @@ class DateContextResolver
             } elseif (!$undecided && $missing !== 'date') {
                 return null;
             } elseif ($answer === 'window') {
-                if (!$undecided) return ['ask'=>true];
+                if (!$undecided) return ['ask'=>true, 'repeat_window'=>$choice['kind'] === 'window'];
                 $choice['kind'] = 'window';
             } else {
                 if ($missing !== 'date') return null;

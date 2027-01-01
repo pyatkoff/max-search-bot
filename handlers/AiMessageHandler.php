@@ -26,6 +26,9 @@ class AiMessageHandler
                 'sol_input'=>$input,
                 'invalid_period'=>!empty($choice['invalid']),
                 'new_period'=>!empty($choice['new_period']),
+                'unclear_arrival'=>!empty($choice['unclear_arrival']),
+                'restated_start'=>!empty($choice['restated_start']),
+                'repeat_window'=>!empty($choice['repeat_window']),
                 'ambiguous_day'=>$choice['ambiguous_day'] ?? null,
                 'possible_option'=>$choice['possible_option'] ?? null,
             ]);

@@ -76,6 +76,7 @@ foreach (['Вылет и обратно','Вылет и прилёт','Выле�
         && PendingMonthStore::get($chatId)['departure_choice']===['from'=>'05.07.2030','to'=>'09.07.2030','kind'=>'trip']);
 }
 foreach (['Можно в любой день','Мне без разницы','Любой вылет','В любой день в этом интервале',
+    'Любой день вылета', 'Вылет в любой день!', 'Подойдёт любой день для вылета.',
     'Вылет с 5 до 9', 'Вылет с 05 по 09.', 'Вариант 2', '2-й вариант', '2‑й вариант!'] as $reply) {
     $turn('с 5 по 9 июля 2030');
     dcrCheck('clarifies window without narrowing to a single date: '.$reply,
@@ -93,6 +94,7 @@ foreach (['1','2'] as $number) {
     }
 }
 foreach (['Не в любой день','Мне без разницы какой отель','Вылет 5, возврат 4','Вылет и прилёт?','Любой день, но только до 7',
+    'Не любой день вылета', 'Любой день вылета?', 'Любой день вылета, кроме среды',
     'Вылет с 6 до 9','Вылет с 9 до 5','Вылет с 5 по 9?','С 5 до 9','Вылет с 5 до 9 утра',
     'вариант 2?', 'не 1-й вариант', 'вариант 2 на 7 ночей', '2 взрослых'] as $reply) {
     $turn($reply);
@@ -195,7 +197,50 @@ dcrCheck('a scalar guess cannot supersede a hard return',
     AiDateContextService::applyAiGuard($chatId, 'вылет 4 апреля', ['date'=>'04.04.2030']) === ['date'=>null]
     && PendingMonthStore::requiresClarification($chatId));
 DateContextResolver::clear($chatId);
+foreach (['Прилёт 16.03.2031', 'Прилет 16 марта', 'Прилёт: 16.03!', 'Прилёт 16'] as $reply) {
+    $turn('06.03.2031 - 16.03.2031');
+    $turn('06.03.2031');
+    dcrCheck('separate arrival completes the original travel dates: '.$reply,
+        !empty($turn($reply)['ask']) && PendingMonthStore::requiresClarification($chatId)
+        && (PendingMonthStore::get($chatId)['departure_choice']??[])===
+            ['kind'=>'trip','from'=>'06.03.2031','to'=>'16.03.2031','separate_return'=>true]
+        && AiDateContextService::applyAiGuard($chatId,$reply,['date'=>'16.03.2031'])===['date'=>null]);
+    DateContextResolver::clear($chatId);
+}
+dcrCheck('an arrival on its own cannot seed a departure, even via the model',
+    DateParser::resolveDate('Прилет 16.03.2031')===[]
+    && AiDateContextService::applyAiGuard($chatId,'Прилёт 16.03.2031',['date'=>'16.03.2031'])===['date'=>null]
+    && !empty($turn('Прилёт 16.03.2031')['ask']) && PendingMonthStore::requiresClarification($chatId));
+$turn('06.03.2031 - 16.03.2031');
+$unresolved=PendingMonthStore::get($chatId);
+dcrCheck('restating the full first day while city is missing cannot discard the unresolved pair',
+    !empty($turn('06.03.2031','city')['restated_start']) && PendingMonthStore::get($chatId)===$unresolved);
+foreach (['Прилёт 06.03.2031','Прилёт 05.03.2031','Прилет 31.02.2031','Прилёт в отель 07.03.2031'] as $arrival) {
+    dcrCheck('unclear or invalid arrival preserves the open pair: '.$arrival,
+        !empty($turn($arrival)['ask']) && PendingMonthStore::get($chatId)===$unresolved);
+}
+DateContextResolver::clear($chatId);
+$turn('29.12.2030 – 08.01.2031');
+dcrCheck('a repeated outbound day and a labelled arrival retain the year boundary',
+    !empty($turn('Вылет 29.12.2030')['restated_start']) && !empty($turn('Прилёт 8')['unclear_arrival'])
+    && !empty($turn('Прилёт 08.01')['ask'])
+    && PendingMonthStore::tripLabels(PendingMonthStore::get($chatId)['departure_choice'])===['29.12.2030','08.01.2031']);
+$bound=PendingMonthStore::get($chatId);
+dcrCheck('a conflicting arrival cannot erase a fixed return',
+    !empty($turn('Прилёт 12.01.2031')['unclear_arrival']) && PendingMonthStore::get($chatId)===$bound);
+DateContextResolver::clear($chatId);
+dcrCheck('a complete labelled pair also protects the return',
+    (DateParser::departurePair('Вылет 06.03.2031, прилёт 16.03.2031')['kind']??null)==='trip');
+dcrCheck('same-day flight arrival alone does not establish a return home',
+    DateParser::departurePair('Вылет 06.03.2031, прилёт 06.03.2031')===[]);
+dcrCheck('arrival time and terminal number do not revoke an existing search',
+    $turn('Прилёт в 09:30?','','06.03.2031')===null && $turn('Прилет в терминал 2','','06.03.2031')===null
+    && PendingMonthStore::get($chatId)===[]);
 $preview = ['from'=>'04.04.2030','to'=>'06.04.2030','kind'=>'either','preview'=>'06.04.2030'];
+PendingMonthStore::set($chatId,0,0,false,$preview);
+dcrCheck('arrival during waiting suspends the preview and preserves the alternatives',
+    !empty($turn('Прилёт 6 апреля','','06.04.2030')['unclear_arrival']) && PendingMonthStore::requiresClarification($chatId)
+    && PendingMonthStore::currentChoice($chatId,'')===['from'=>'04.04.2030','to'=>'06.04.2030','kind'=>'either']);
 PendingMonthStore::set($chatId,0,0,false,$preview);
 $turn('Вернуться нужно до 15 апреля','','06.04.2030');
 $trip=PendingMonthStore::get($chatId)['departure_choice']??[];
