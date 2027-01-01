@@ -289,3 +289,159 @@ final class Manager3IdeaReminders
         return $out;
     }
 }
+
+/** Private observation only. Cancellation ends the human queue. Neither a
+ * search click nor a bot receipt authorizes a reply, assignment or draft. */
+final class Manager3SelfSearch
+{
+    private const WINDOW=7*86400;
+
+    /** @return list<array{id:int,channel:string,at:string}> */
+    public static function rows(PDO $pdo,int $actor,string $role,int $now): array
+    {
+        if ($actor<1 || !in_array($role,['manager','admin'],true) || $pdo->inTransaction()) return [];
+        try {
+            if ($pdo!==ConversationDb::connection()) return [];
+            ProjectAccessService::initializeReadOnly();
+            if (Manager3ReadAccess::role($actor)!==$role) return [];
+            $candidates=self::recent($pdo,$now);
+            if (!$candidates) return [];
+            require_once __DIR__.'/NativeReviewEvidence.php';
+            $out=[];
+            foreach (array_chunk($candidates,200) as $batch) {
+                // Use the real AI state, including source fallback and regional
+                // checks. Read no messages before the subject passes the ACL.
+                $allowed=ManagerConversationAccessPolicy::visibleRows($actor,$batch);
+                if (!$allowed) continue;
+                $tails=self::tails($pdo,array_column($allowed,'id'));
+                foreach ($allowed as $row) {
+                    $id=(int)$row['id'];
+                    $at=self::continued($row,$tails[$id]??[],$now);
+                    if ($at!==null) $out[]=['id'=>$id,'channel'=>$row['channel'],'at'=>gmdate('Y-m-d\TH:i:s\Z',$at)];
+                }
+            }
+            usort($out,static fn($a,$b)=>[$b['at'],$b['id']]<=>[$a['at'],$a['id']]);
+            return $out;
+        } catch (PDOException $unavailable) {
+            // An incomplete optional history must not drop the human queue.
+            return [];
+        }
+    }
+
+    private static function recent(PDO $pdo,int $now): array
+    {
+        // Drive the sparse read by (event_type,created_at). The extra day
+        // tolerates server timezone differences. Only stamped times qualify.
+        $mysql=$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql';
+        $recent=$mysql?' FORCE INDEX (idx_conversation_events_type)':'';
+        $history=$mysql?' FORCE INDEX (idx_conversation_events_conversation)':'';
+        $demo=InternalOwnerDialogueScope::conversationSql('c');
+        require_once __DIR__.'/ManagerHandoffCancellationViewService.php';
+        $q=$pdo->prepare("SELECT c.id,c.project_key,c.source_id,c.channel,c.manager_id,c.status,c.started_at,c.last_message_at,
+                cc.project_key AS recipient_project,cc.channel AS recipient_channel,
+                c.external_chat_id,cc.external_chat_id AS recipient,cc.external_user_id,
+                r.id AS event_id,r.event_type,r.actor_type,r.created_at,SUBSTR(r.payload_json,1,4097) AS payload_json,
+                w.event_type AS prior,w.actor_type AS requester,SUBSTR(w.payload_json,1,4097) AS request_payload
+            FROM conversation_events r$recent JOIN conversations c ON c.id=r.conversation_id
+            JOIN customer_channels cc ON cc.id=c.customer_channel_id AND cc.customer_id=c.customer_id
+                AND cc.project_key=c.project_key AND cc.channel=c.channel
+            JOIN conversation_events w ON w.id=(SELECT prev.id FROM conversation_events prev$history
+                WHERE prev.conversation_id=c.id AND prev.id<r.id AND prev.event_type='waiting_manager'
+                ORDER BY prev.id DESC LIMIT 1)
+            WHERE r.event_type='ai_resumed' AND r.created_at>=? AND r.actor_type='customer' AND r.actor_id IS NULL
+                AND w.actor_type='customer' AND w.actor_id IS NULL AND c.id BETWEEN 1 AND 9007199254740991
+                AND c.project_key='anytour' AND c.channel IN ('telegram','max') AND c.status='ai'
+                AND c.closed_at IS NULL AND c.manager_id IS NULL AND c.is_test=0 AND NOT $demo
+                AND (c.lead_outcome IS NULL OR c.lead_outcome='open') AND c.lead_stage_key NOT IN ('won','lost','booking')
+                AND NOT EXISTS (SELECT 1 FROM manager_send_attempts a WHERE a.conversation_id=c.id AND a.state<>'cancelled')
+                AND NOT EXISTS (SELECT 1 FROM conversation_events e$history WHERE e.conversation_id=c.id
+                    AND (e.event_type='tour_booking_record' OR (e.id>w.id AND e.id<>r.id AND e.event_type IN
+                    ('waiting_manager','ai_resumed','bot_started','channel_post_entry','max2_catalog_entry','manager_taken',
+                    'manager_reassigned','manager_released','manager_selection_referral','manager_message','manager_message_failed',
+                    'conversation_closed','conversation_reopened'))))");
+        $q->execute([gmdate('Y-m-d H:i:s',$now-self::WINDOW-86400)]);
+        $rows=[];
+        while ($row=$q->fetch(PDO::FETCH_ASSOC)) {
+            if ($row['project_key']!=='anytour' || $row['status']!=='ai' || !in_array($row['channel'],['max','telegram'],true)
+                || $row['recipient_project']!==$row['project_key'] || $row['recipient_channel']!==$row['channel']
+                || !trim((string)$row['external_user_id']) || !trim((string)$row['recipient'])
+                || $row['external_chat_id']!==$row['recipient'] || $row['prior']!=='waiting_manager'
+                || $row['requester']!=='customer' || strlen($row['payload_json']??'')>4096 || strlen($row['request_payload']??'')>4096
+                || !ManagerHandoffCancellationViewService::project(['id'=>$row['event_id']]+$row)) continue;
+            $wait=ConversationRecordClock::read($row['request_payload']);
+            $resume=ConversationRecordClock::read($row['payload_json']);
+            $event=json_decode($row['request_payload'],true,32);
+            $start=$event['trip_after_message_id']??null;
+            if ($wait===null || $resume===null || $wait>$resume || $resume>$now || $wait<=$now-self::WINDOW
+                || ($event['source']??null)!=='manager_dispatch' || !is_int($start) || $start<1) continue;
+            $rows[]=$row+compact('wait','resume','start');
+        }
+        return $rows;
+    }
+
+    private static function tails(PDO $pdo,array $ids): array
+    {
+        $slots=implode(',',array_fill(0,count($ids),'?'));
+        // Missing the original input in the last 64 messages is inconclusive.
+        $q=$pdo->prepare("SELECT m.conversation_id,m.id,m.direction,m.sender_type,m.sender_id,m.channel,
+                CASE WHEN LENGTH(m.text)<=4096 THEN m.text END AS body,
+                CASE WHEN LENGTH(m.metadata_json)<=8192 THEN m.metadata_json END AS metadata_json
+            FROM (SELECT c.id,(SELECT x.id FROM messages x WHERE x.conversation_id=c.id ORDER BY x.id DESC LIMIT 1 OFFSET 63) AS floor_id
+                FROM conversations c WHERE c.id IN ($slots) AND c.status='ai' AND c.manager_id IS NULL AND c.closed_at IS NULL
+                LIMIT 200) page
+            JOIN messages m ON m.conversation_id=page.id AND m.id>=COALESCE(page.floor_id,0)
+            ORDER BY m.conversation_id,m.id");
+        $q->execute($ids);
+        $out=[];
+        while ($m=$q->fetch(PDO::FETCH_ASSOC)) $out[$m['conversation_id']][]=$m;
+        return $out;
+    }
+
+    private static function continued(array $row,array $tail,int $now): ?int
+    {
+        $bound=$back=false;
+        $previous=$found=null;
+        foreach ($tail as $m) {
+            $mid=(int)$m['id'];
+            if ($mid<$row['start']) continue;
+            $at=ConversationRecordClock::read($m['metadata_json']);
+            $body=$m['body'];
+            if ($at===null || $at>$now || ($previous!==null && $at<$previous) || $m['channel']!==$row['channel']
+                || !is_string($body) || trim($body)==='') return null;
+            $previous=$at;
+            $meta=json_decode($m['metadata_json'],true,32);
+            if (!empty($meta['is_deleted']) || !empty($meta['is_bot']) || !empty($meta['is_hidden'])
+                || !empty($meta['is_spam']) || !empty($meta['attachments']) || isset($meta['edited_at'])
+                || !empty($meta['linked_message']) || !empty($meta['is_forwarded']) || !empty($meta['forwarded'])
+                || !empty($meta['forward_origin']) || ($meta['project_key']??'anytour')!=='anytour') return null;
+            if ($m['sender_type']==='ai' && $m['direction']==='outbound' && trim((string)$m['sender_id'])==='') {
+                if (!$bound) return null;
+                if ($back && $at>=$row['resume']) {
+                    $receipt=NativeReviewEvidence::reply($row['channel'],$body,$meta);
+                    if (($receipt['kind']??null)==='search_results' && $receipt['basis']==='recorded_send') $found=$at;
+                }
+                continue;
+            }
+            if ($m['direction']!=='inbound' || $m['sender_type']!=='customer'
+                || $m['sender_id']!==$row['external_user_id'] || !in_array($meta['type']??null,['callback','message'],true)) return null;
+            $callback=$meta['type']==='callback';
+            if (!$callback && (str_starts_with(trim($body),'/') || Manager3TurnSignals::resolved($body)
+                || in_array(Manager3TurnSignals::classify($body,$meta),['declined','support'],true)
+                || in_array(Manager3IdeaInterest::classify($body,$meta),['pause','decline'],true)
+                || preg_match('~\b(?:передумал\pL*|не ?актуальн\pL*|купил[аи]?|оплатил[аи]?|забронировал[аи]?|оформил[аи]?'
+                    .'|отказ\pL*|отменил\pL*|прекрат\pL*|не (?:хочу|надо|нужн[аоы]?|звоните|пишите|беспокойте|поедем))\b~iu',$body))) return null;
+            if ($mid===$row['start']) {
+                if ($at>$row['wait'] || ($callback && in_array($body,['back_check','tours_checked'],true))) return null;
+                $bound=true;
+            } elseif (!$bound) return null;
+            elseif (!$back && $callback && in_array($body,['back_check','tours_checked'],true)) {
+                if ($at<$row['wait'] || $at>$row['resume']) return null;
+                $back=true;
+            } elseif ($callback) {
+                if (!$back || $at<$row['resume'] || (NativeReviewEvidence::click($body)['action']??null)!=='show_tours') return null;
+                $found=$at;
+            }
+        }
+        return $found;
+    }
+}

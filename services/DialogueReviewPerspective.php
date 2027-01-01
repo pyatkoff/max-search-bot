@@ -123,11 +123,24 @@ trait DialogueReviewPerspective
     {
         $team=$view['lane']==='all';
         $page=$state['p'];$after=$state['a'];
+        $first=$page===1 && $after===0;
         $ranked=Manager3IdeaFeed::livePage($this->pdo,$team?$admin:$view['selected']['id'],
-            $team?'admin':'manager',$page,$clock,$asOf,$meta);
+            $team?'admin':'manager',$page,$clock,$asOf,$meta,$first?'audit':null);
         $offset=($page-1)*100;
         $regular=min(100,max(0,$meta['ideas_total']-$offset));
         $active=$meta['ideas_total']-($meta['backlog_total']??0);
+        if ($first) {
+            foreach (['all','urgent','sale','review','watch'] as $name) {
+                $count=$meta['feeds'][$name]??null;
+                if (!is_int($count) || $count<0) self::fail('source_changed');
+                $view['feed_counts'][$name]=$count;
+            }
+            $watch=$meta['watch_rows']??null;
+            if (($meta['feeds']['selected']??null)!=='audit' || !is_array($watch) || !array_is_list($watch)
+                || count($watch)!==$view['feed_counts']['watch'] || $active+count($watch)!==$view['feed_counts']['all']
+                || ($meta['backlog_total']??0)!==$view['feed_counts']['review']) self::fail('source_changed');
+            $view['watch_rows']=$watch;
+        }
         if ($team) $ranked=array_slice($ranked,0,min(100,max(0,$active-$offset)));
         if ($meta['ideas_page']!==$page || $after>count($ranked)) self::fail('source_changed');
         $cards=array_slice($ranked,$after,$view['limit']);
@@ -164,6 +177,29 @@ trait DialogueReviewPerspective
         return $view;
     }
 
+    /** Only the unused part of the private 50-row budget. Do not copy times,
+     * channel metadata or a reference to a dialogue outside native scope. */
+    private function selfSearchIds(array $watch,int $remaining):array
+    {
+        $prefix=array_slice($watch,0,$remaining);
+        if (!$prefix) return [];
+        $ids=array_column($prefix,'id');
+        if (count($ids)!==count($prefix)) self::fail('source_changed');
+        $native=array_column($this->nativeRows(' AND c.id IN ('.implode(',',array_fill(0,count($ids),'?')).')',
+            $ids,count($ids)),null,'id');
+        $result=[];
+        foreach ($prefix as $item) {
+            $id=$item['id'];
+            $row=$native[$id]??null;
+            if (!$row) continue;
+            if ($row['channel']!==$item['channel'] || $row['status']!=='ai' || $row['manager_id']!==null
+                || isset($this->boundScopes[$id])) self::fail('source_changed');
+            $this->boundScopes[$id]=$this->identity($row);
+            $result[]=(string)$id;
+        }
+        return $result;
+    }
+
     /** Compare only the native sales already in this private manager slice.
      * The administrator projection runs once outside the read transaction. */
     private function salesComparison(array $result,array $cards,int $admin,int $asOf):array
@@ -191,7 +227,8 @@ trait DialogueReviewPerspective
     private function checkView(array $view,array $state,array $cards,int $admin,?int $asOf):bool
     {
         if ($view['lane']==='all') {
-            return Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',gmdate('Y-m-d H:i:s',$asOf));
+            return Manager3IdeaFeed::stillOpen($this->pdo,$cards,$admin,'admin',gmdate('Y-m-d H:i:s',$asOf))
+                && (!isset($view['watch_rows']) || Manager3SelfSearch::rows($this->pdo,$admin,'admin',$asOf)===$view['watch_rows']);
         }
         if ($view['lane']==='audit') {
             return $this->viewScope($admin,$state['a'],$view['limit'],true)===[$cards,$view['boundary']]
@@ -206,6 +243,7 @@ trait DialogueReviewPerspective
             ? $this->viewScope($manager,$state['a'],$view['limit'])===[$cards,$view['boundary']]
                 && (!$cards || Manager3IdeaFeed::explain($this->pdo,$manager,array_column($cards,'id'),$asOf)===$view['reasons'])
             : Manager3IdeaFeed::stillOpen($this->pdo,$cards,$manager,'manager',gmdate('Y-m-d H:i:s',$asOf));
-        return $same && Manager3Perspective::allowed($this->pdo,$admin,$manager);
+        return $same && (!isset($view['watch_rows']) || Manager3SelfSearch::rows($this->pdo,$manager,'manager',$asOf)===$view['watch_rows'])
+            && Manager3Perspective::allowed($this->pdo,$admin,$manager);
     }
 }

@@ -277,14 +277,14 @@ final class Manager3IdeaFeed
 
     /** @param Closure(bool):int $start Recheck the caller on retry and take a new cutoff. */
     public static function livePage(PDO $pdo,int $actor,string $role,int $page,Closure $start,
-        ?int &$now,?array &$pagination): array
+        ?int &$now,?array &$pagination,?string $feed=null): array
     {
         $before=self::profileTick($pdo);
         for ($attempt=0;$attempt<2;++$attempt) {
             $asOf=$start($attempt>0);
             require_once __DIR__.'/Manager3IdeaIndex.php';
             $ids=Manager3IdeaIndex::liveIds($pdo,$actor,$role,$asOf);
-            $cards=self::page($pdo,$actor,$role,gmdate('Y-m-d H:i:s',$asOf),$page,$meta,null,$ids);
+            $cards=self::page($pdo,$actor,$role,gmdate('Y-m-d H:i:s',$asOf),$page,$meta,null,$ids,$feed);
             $after=self::profileTick($pdo);
             if ($after===$before) {
                 $now=$asOf;
@@ -302,11 +302,12 @@ final class Manager3IdeaFeed
     /** The first page keeps bounded candidates. Deeper pages retain sort keys
      * only, then read the selected rows again with the same access checks. */
     public static function page(PDO $pdo, int $actor, string $role, string $cutoff,
-        int $page=1, ?array &$pagination=null, ?Closure $audit=null, ?array $liveIds=null): array
+        int $page=1, ?array &$pagination=null, ?Closure $audit=null, ?array $liveIds=null, ?string $feed=null): array
     {
         if ($audit && (PHP_SAPI!=='cli' || $role!=='admin' || $page!==1)) throw new LogicException('invalid_audit');
         $now = strtotime($cutoff.' UTC');
-        $order = new Manager3IdeaOrder($page);
+        $watch=$feed===null ? [] : Manager3SelfSearch::rows($pdo,$actor,$role,$now);
+        $order = new Manager3IdeaOrder($page,$feed,$watch);
         $cache = [];
         $cursor = 0;
         $calibration = Manager3ForecastCalibration::current($pdo,$now);
@@ -340,9 +341,14 @@ final class Manager3IdeaFeed
             if (!$row) throw new Manager3IdeaChanged();
             if ($page!==1) {
                 $until=$row['deferral']['defer_until'] ?? 0;
-                if (($until ? [$until,$id] : $row['sort'])!==$sort) throw new Manager3IdeaChanged();
+                $key=$feed==='urgent' ? ($row['urgent_sort']??$row['sort']) : $row['sort'];
+                if (($until ? [$until,$id] : $key)!==$sort) throw new Manager3IdeaChanged();
             }
             $selected[]=$row;
+        }
+        if ($feed!==null && $feed!=='audit') {
+            // Held only inside the snapshot, for fresh authorization after the unlocked wait.
+            $pagination['watch_rows']=$watch;
         }
         return self::details($pdo,$selected);
     }
@@ -662,8 +668,9 @@ final class Manager3IdeaFeed
                     $entry['idea_lane']=$key ? ($urgent?'both':'sale') : ($urgent?'urgent':'service');
                     // A standalone service key never participates in the sales comparison.
                     $dueSoon=in_array($entry['sort'][0],[2,4],true);
-                    $entry['sort']=$key ?? ($urgent ? [0,$pending['sort'][0]===0 ? 0 : ($dueSoon ? 1 : 2),
-                        $dueSoon ? $w['due'] : ($w['since']??PHP_INT_MAX),(int)$id] : [1,...$entry['sort']]);
+                    if ($urgent) $entry['urgent_sort']=[0,$pending['sort'][0]===0 ? 0 : ($dueSoon ? 1 : 2),
+                        $dueSoon ? $w['due'] : ($w['since']??PHP_INT_MAX),(int)$id];
+                    $entry['sort']=$key ?? ($entry['urgent_sort'] ?? [1,...$entry['sort']]);
                 }
                 if (!empty($entry['idea']['baseline']) && !empty($forecast['contextual'])) $entry['idea']['contextual']=true;
                 if ($entry['turn']===null && isset($inputs[$id]['idea_preview'])) {

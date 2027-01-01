@@ -36,6 +36,12 @@ final class Manager3ReadHttp
             $action = $body['action'] ?? null;
             $cid = $body['conversation_id'] ?? null;
             $viewManager = null;
+            $feed = null;
+            if ($action === 'ideas' && array_key_exists('feed', $body)) {
+                if (!Manager3ReadV1::validFeed($body['feed'])) self::deny(400);
+                $feed = $body['feed'];
+                unset($body['feed']);
+            }
             if (($action === 'ideas' || $action === 'perspective_reason') && array_key_exists('view_manager_id', $body)) {
                 $viewManager = $body['view_manager_id'];
                 if (!is_int($viewManager) || $viewManager < 1 || $viewManager > 9007199254740991) self::deny(400);
@@ -79,6 +85,7 @@ final class Manager3ReadHttp
                 header('X-Manager3-Ghost-Watch: 1');
                 header('X-Manager3-Ghost-Diagnostics: 1');
                 if (Manager3ReadV1::supportsIdeas($app)) header('X-Manager3-Ideas: 1');
+                if (Manager3ReadV1::supportsFeeds($app)) header('X-Manager3-Feeds: 1');
                 if (Manager3ReadV1::supportsPerspective($app) && $app->canSelectManager()) {
                     header('X-Manager3-Perspective: 1');
                     if (Manager3ReadV1::supportsReason($app)) header('X-Manager3-Perspective-Reason: 1');
@@ -89,7 +96,7 @@ final class Manager3ReadHttp
             if ($action === 'perspectives' || $viewManager !== null) {
                 $data = $action === 'perspective_reason'
                     ? Manager3ReadV1::perspectiveReason($app, $csrf, $binding, $viewManager, $cid)
-                    : Manager3ReadV1::perspective($app, $csrf, $binding, $viewManager, $page, $salesChecks);
+                    : Manager3ReadV1::perspective($app, $csrf, $binding, $viewManager, $page, $salesChecks, $feed);
                 header('X-Manager3-Read: '.Manager3ReadV1::VERSION);
                 $host->respond($data, 200);
             }
@@ -115,7 +122,7 @@ final class Manager3ReadHttp
             }
             [$data, $digest] = Manager3ReadV1::read($app, $csrf, $binding,
                 $action === 'conversation' ? $cid : null, $profile,
-                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner, $action === 'ideas', $page, $salesChecks);
+                $_SERVER['HTTP_X_MANAGER3_TRANSCRIPT'] ?? '', $ghostOwner, $action === 'ideas', $page, $salesChecks, $feed);
             if ($ghostOwner) header('X-Manager3-Ghost-Owner: 1');
             if (isset($profile)) header('X-Manager3-Profile: '.$profile);
             if ($digest !== null) header('X-Manager3-Transcript: '.$digest);

@@ -3380,7 +3380,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(req.url()!==origin+'/manager/manager3-read.php')return route.abort();
     const {action,conversation_id}=req.postDataJSON();
     calls.push([action,conversation_id]);
-    if (action==='ideas' && onIdeas) await onIdeas();
+    if (action==='ideas' && onIdeas) await onIdeas(req.postDataJSON());
     if (action==='attachment' && attachments) {
       const {message_id,attachment,revision}=req.postDataJSON();
       expect([conversation_id,message_id,revision]).toEqual([7,size,attachments[attachment].revision]);
@@ -3408,6 +3408,7 @@ async function openCoreInbox(page,waitForGhost,{size=50,draft='Какие дат
     if(watch && action==='session')headers['X-Manager3-Ghost-Watch']='1';
     if(diagnostics && action==='session')headers['X-Manager3-Ghost-Diagnostics']='1';
     if(smartIdeas && action==='session')headers['X-Manager3-Ideas']='1';
+    if(smartIdeas?.feeds && action==='session')headers['X-Manager3-Feeds']='1';
     if(perspective && action==='session')headers['X-Manager3-Perspective']='1';
     if(viewReason && action==='session')headers['X-Manager3-Perspective-Reason']='1';
     await route.fulfill({headers,json});
@@ -3798,6 +3799,110 @@ function perspectiveRow(id,display_name) {
     idea:{action:'check_booking',reason:'booking',ghost:true,profit:true}};
 }
 
+base('Manager3 five feeds keep both server streams in place across a page boundary',async({page})=>{
+  const batch=(start,n,idea_lane)=>Array.from({length:n},(_,i)=>({
+    ...perspectiveRow(start+i,'Карточка '+(start+i)),idea_lane
+  }));
+  const twoPages=[...batch(100,50,'sale'),...batch(200,50,'urgent'),...batch(150,20,'sale')];
+  const smartIdeas={feeds:{selected:'all',all:120,urgent:50,sale:70,watch:0,review:0},
+    observations:[],ideas_pages:2,ideas_total:120,deferred_total:0,conversations:twoPages.slice(0,100)};
+  const onIdeas=({page=1})=>Object.assign(smartIdeas,{ideas_page:page,has_more:page===1,
+    ideas_revision:(page===1?'a':'b').repeat(64),ideas_previous_revision:page>1?'a'.repeat(64):undefined,
+    conversations:twoPages.slice((page-1)*100,page*100)});
+  const {errors}=await openCoreInbox(page,null,{smartIdeas,onIdeas});
+  const names=page.locator('.m3in-entry .m3in-person strong');
+  await expect(names).toHaveCount(100);
+  await page.locator('.m3in-load-more').scrollIntoViewIfNeeded();
+  await expect(names).toHaveCount(120);
+  expect(await names.allTextContents()).toEqual(twoPages.map(row=>row.display_name));
+  await expect(page.locator('.m3in-lane')).toHaveText(['Продажи','Требуют ответа','Продажи']);
+  expect(errors).toEqual([]);
+});
+
+base('Manager3 five feeds preserve a loaded prefix and remaining work after 43 sales',async({page},testInfo)=>{
+  const sales=Array.from({length:43},(_,i)=>({...perspectiveRow(10+i,i?'Турист '+i:'Вера'),idea_lane:i?'sale':'both'}));
+  const urgent=Array.from({length:57},(_,i)=>({...perspectiveRow(100+i,'Запрос '+(i+1)),idea_lane:'urgent',
+    idea:{action:'reply',reason:'waiting',ghost:false}}));
+  const review={id:300,display_name:'Анна',channel:'max',project_key:'anytour',priority_reason:'recent',
+    next_action:'review',last_preview_text:'Пока думаем.',idea:{action:'review',reason:'review',ghost:false,backlog:true}};
+  const observation={id:400,channel:'max',at:new Date(Date.now()-60000).toISOString().replace(/\.\d{3}Z$/,'Z')};
+  const smartIdeas={feeds:{},conversations:[...sales,...urgent]},requests=[];
+  const onIdeas=({feed,page=1})=>{
+    requests.push([feed,page]);
+    const groups={all:[...sales,...urgent,observation],urgent:[...sales.slice(0,1),...urgent],
+      sale:sales,watch:[observation],review:[review]};
+    const feeds={selected:feed,...Object.fromEntries(Object.entries(groups).map(([key,rows])=>[key,rows.length]))};
+    const total=feeds[feed],rows=groups[feed].slice((page-1)*100,page*100);
+    Object.assign(smartIdeas,{feeds,ideas_page:page,ideas_pages:Math.max(1,Math.ceil(total/100)),
+      ideas_total:total,backlog_total:feed==='review'?total:0,deferred_total:0,has_more:total>page*100,
+      ideas_revision:(page===1?'a':'b').repeat(64),ideas_previous_revision:page>1?'a'.repeat(64):undefined,
+      conversations:rows.filter(row=>row!==observation),observations:rows.filter(row=>row===observation)});
+  };
+  const {calls,errors}=await openCoreInbox(page,null,{smartIdeas,onIdeas});
+  await page.setViewportSize({width:390,height:844});
+  await page.emulateMedia({colorScheme:'light',reducedMotion:'reduce'});
+  const button=key=>page.locator('.m3in-feeds button[data-feed='+key+']');
+  const select=async key=>{
+    await button(key).click();
+    await expect(button(key)).toHaveAttribute('aria-pressed','true');
+  };
+  const entries=page.locator('.m3in-entry'),dual=entries.filter({hasText:'Вера'});
+  const observed=entries.filter({hasText:'Диалог №400'}),reload=page.locator('.m3in-refresh');
+  const checkCounts=async counts=>{
+    for (const [key,label] of Object.entries({all:'Общая',urgent:'Срочно',sale:'Продажи',watch:'Ищут сами',review:'На разбор'})) {
+      await expect(button(key)).toContainText(label);
+      await expect(button(key).locator('b')).toHaveText(String(counts[key]));
+    }
+  };
+  await checkCounts({all:101,urgent:58,sale:43,watch:1,review:1});
+  await expect(button('all')).toHaveAttribute('aria-pressed','true');
+  await expect(entries).toHaveCount(100);
+  await expect(dual).toHaveCount(1);
+  await bounded(page);
+  await page.screenshot({path:testInfo.outputPath('feeds-390.png')});
+  await page.locator('.m3in-load-more').scrollIntoViewIfNeeded();
+  await expect(entries).toHaveCount(101);
+  await expect(observed).toHaveCount(1);
+  await expect(dual).toHaveCount(1);
+  expect(requests.slice(-2)).toEqual([['all',1],['all',2]]);
+  const length=requests.length;
+  await reload.click();
+  await expect.poll(()=>requests.slice(length,length+2)).toEqual([['all',1],['all',2]]);
+  await expect(reload).not.toHaveAttribute('aria-busy','true');
+  await expect(entries).toHaveCount(101);
+  await expect(observed).toHaveCount(1);
+  await select('urgent');
+  await expect(entries).toHaveCount(58);
+  await expect(dual).toHaveCount(1);
+  await select('sale');
+  await expect(entries).toHaveCount(43);
+  await expect(dual).toHaveCount(1);
+  sales.length=0;
+  await reload.click();
+  await checkCounts({all:58,urgent:57,sale:0,watch:1,review:1});
+  await expect(entries).toHaveCount(0);
+  await expect(page.locator('.m3in-notice')).toContainText('Продаж пока нет');
+  await select('watch');
+  await expect(observed).toHaveCount(1);
+  await expect(observed.locator('.m3in-reply,.m3in-review-action,a')).toHaveCount(0);
+  await observed.locator('.m3in-row').click();
+  const preview=page.locator('.m3in-sheet');
+  await expect(preview).toContainText('продолжил поиск с ботом');
+  await expect(preview.locator('button:not(.m3in-close),a')).toHaveCount(0);
+  await preview.locator('.m3in-close').click();
+  await select('review');
+  await expect(entries).toHaveCount(1);
+  await expect(entries).toContainText('Анна');
+  await select('all');
+  await expect(entries).toHaveCount(58);
+  await expect(dual).toHaveCount(0);
+  await expect(observed).toHaveCount(1);
+  await expect(page.locator('.m3in-load-more')).toBeHidden();
+  await bounded(page);
+  expect(calls.every(([action])=>['session','ideas'].includes(action))).toBe(true);
+  expect(errors).toEqual([]);
+});
+
 base('Manager3 Ideas counts sales once and repopulates after the last sale',async({page})=>{
   await page.clock.install();
   const sales=Array.from({length:42},(_,i)=>({...perspectiveRow(10+i,'Турист '+i),idea_lane:i?'sale':'both'}));
@@ -3993,10 +4098,12 @@ base('Manager3 Ideas separates urgent shortcuts from the sales order through sea
   expect(errors).toEqual([]);
 });
 
-async function openPerspective(page,serve,viewReason) {
+async function openPerspective(page,serve,viewReason,feeds=false) {
   await page.clock.install();
   const entry=perspectiveRow(7,'Общая очередь');
-  const state=await openCoreInbox(page,null,{smartIdeas:{conversations:[entry]},perspective:true,viewReason,
+  const smartIdeas=feeds?{feeds:{all:1,sale:1,urgent:0,watch:0,review:0,selected:'all'},
+    observations:[],ideas_page:1,ideas_pages:1,ideas_total:1,deferred_total:0,conversations:[{...entry,idea_lane:'sale'}]}:{conversations:[entry]};
+  const state=await openCoreInbox(page,null,{smartIdeas,perspective:true,viewReason,
     inbox:{conversations:[{...entry,display_name:'Обычный диалог'}]},prepared:true,watch:true});
   const requests=[];
   page.on('request',request=>{
@@ -4036,6 +4143,49 @@ async function openPerspective(page,serve,viewReason) {
   await select.selectOption('8');
   return {...state,select,reads,requests};
 }
+
+base('Manager3 five feeds repopulate on a fresh handoff without crossing manager scopes',async({page},testInfo)=>{
+  const signal={id:53,channel:'telegram',at:'2027-01-01T10:00:00Z'};
+  const request={...perspectiveRow(53,'Новая заявка'),idea_lane:'both'};
+  let incoming=false,broken=false;
+  const {select,calls,errors}=await openPerspective(page,({view_manager_id:id,feed})=>{
+    const sale=Number(id===8 && incoming),watch=Number(id===8 && !incoming);
+    const feeds={all:sale+watch,sale,urgent:sale,watch,review:0,selected:feed};
+    return {feeds,ideas_page:1,ideas_pages:1,ideas_total:broken?2:feeds[feed],deferred_total:0,
+      observations:watch && feeds[feed]?[signal]:[],conversations:sale && feeds[feed]?[request]:[]};
+  },undefined,true);
+  const tab=key=>page.locator('.m3in-feeds [data-feed='+key+']');
+  const rows=page.locator('.m3in-row');
+  await page.setViewportSize({width:390,height:844});
+  await expect(rows).toContainText('Диалог №53');
+  await tab('sale').click();
+  await expect(tab('sale')).toHaveAttribute('aria-pressed','true');
+  await expect(rows).toHaveCount(0);
+  await expect(tab('watch')).toHaveText('Ищут сами1');
+  incoming=true;
+  await page.clock.fastForward(5100);
+  await expect(rows).toContainText('Новая заявка');
+  await expect(tab('urgent')).toHaveText('Срочно1');
+  await expect(tab('watch')).toHaveText('Ищут сами0');
+  await expect(tab('all')).toHaveText('Общая1');
+  await page.screenshot({path:testInfo.outputPath('feeds-view-390.png')});
+  broken=true;
+  await page.locator('.m3in-refresh').click();
+  await expect(page.locator('.m3in-notice')).toContainText('Не удалось обновить');
+  await expect(rows).toContainText('Новая заявка');
+  broken=false;
+  await page.clock.fastForward(5100);
+  await expect(page.locator('.m3in-notice')).toBeEmpty();
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator('.m3in-reply,.m3in-enter,.m3in-ghost,.m3in-decide,textarea')).toHaveCount(0);
+  await select.selectOption('9');
+  await expect(tab('all')).toHaveText('Общая0');
+  await expect(tab('all')).toHaveAttribute('aria-pressed','true');
+  await expect(rows).toHaveCount(0);
+  await expect(page.locator('.m3in')).not.toContainText('Новая заявка');
+  expect(calls.map(x=>x[0])).toEqual(['session','ideas']);
+  expect(errors).toEqual([]);
+});
 
 base('Manager3 perspective requires explicit capability even with Ideas enabled',async({page})=>{
   const {calls,errors}=await openCoreInbox(page,null,{smartIdeas:{conversations:[perspectiveRow(7,'Турист')]}});

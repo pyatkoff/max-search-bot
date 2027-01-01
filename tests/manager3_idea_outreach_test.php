@@ -201,4 +201,113 @@ outreachCheck(!isset($read()[1]),'old stop survives the lookback');
 $db->exec("UPDATE messages SET text='Тур' WHERE id=1; UPDATE messages SET metadata_json="
     .$db->quote($clock($now-1000))." WHERE conversation_id=1 AND id<75");
 outreachCheck(!isset($read()[1]),'incomplete recent history');
+
+// A customer who cancelled the wait and kept shopping is not asking for a reply.
+// Exercise the real read ACL and native button/receipt formats, with no writes.
+require_once __DIR__.'/../services/NativeReviewEvidence.php';
+(new ReflectionProperty(ConversationDb::class,'pdo'))->setValue(null,$db);
+$db->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE,PDO::FETCH_ASSOC);
+$db->exec("ALTER TABLE conversations ADD COLUMN lead_outcome TEXT;
+    ALTER TABLE conversations ADD COLUMN last_message_at TEXT;
+    ALTER TABLE conversations ADD COLUMN started_at TEXT;
+    CREATE TABLE projects(id INTEGER PRIMARY KEY,project_key TEXT,display_name TEXT,is_active INTEGER);
+    CREATE TABLE managers(id INTEGER PRIMARY KEY,login TEXT,display_name TEXT,role TEXT,email TEXT,is_active INTEGER,is_working INTEGER);
+    CREATE TABLE manager_projects(manager_id INTEGER,project_id INTEGER);
+    CREATE TABLE manager_regional_access(manager_id INTEGER,project_id INTEGER,regional_scope_required INTEGER);
+    CREATE TABLE conversation_sources(id INTEGER PRIMARY KEY,primary_group_id INTEGER,fallback_mode TEXT,
+        fallback_group_id INTEGER,fallback_after_minutes INTEGER,is_active INTEGER);
+    CREATE TABLE manager_group_members(manager_id INTEGER,group_id INTEGER);
+    CREATE TABLE conversation_events(id INTEGER PRIMARY KEY,conversation_id INTEGER,event_type TEXT,
+        actor_type TEXT,actor_id TEXT,payload_json TEXT,created_at TEXT);
+    CREATE INDEX idx_conversation_events_type ON conversation_events(event_type,created_at);
+    CREATE INDEX idx_conversation_events_conversation ON conversation_events(conversation_id,id);
+    INSERT INTO managers VALUES(7,'test','Test','manager',NULL,1,0),(8,'owner','Owner','admin',NULL,1,1);
+    INSERT INTO manager_projects VALUES(7,1),(8,1);
+    INSERT INTO conversation_sources VALUES(4,4,'none',NULL,0,1),(5,5,'none',NULL,0,1);
+    INSERT INTO manager_group_members VALUES(7,4)");
+$db->prepare("INSERT INTO projects VALUES(1,'anytour',?,1)")->execute([ProjectConfig::get('brand.name','anytour')]);
+$event=$db->prepare("INSERT INTO conversation_events VALUES(?,?,?,'customer',NULL,?,?)");
+$result=TourResultsService::messageText();
+foreach ([3=>'max',4=>'telegram'] as $id=>$channel) {
+    $start=$id*100;
+    $time=$now-100+$id;
+    $db->exec("INSERT INTO conversations VALUES($id,'anytour','ai',NULL,'$channel',$id,$id,$id+1,'new',NULL,0,'chat$id','open',NULL,NULL);
+        INSERT INTO customer_channels VALUES($id,$id,'anytour','$channel','member$id','chat$id')");
+    foreach (['waiting_manager'=>['source'=>'manager_dispatch','trip_after_message_id'=>$start],
+        'ai_resumed'=>['reason'=>'handoff_cancelled']] as $type=>$fields) {
+        $offset=$type==='ai_resumed'?2:0;
+        $event->execute([$start+$offset,$id,$type,$clock($time+$offset,$fields),gmdate('Y-m-d H:i:s',$time+$offset)]);
+    }
+    $message->execute([$start,$id,'inbound','customer',"member$id",'x',$channel,
+        $id===3?'Подключите менеджера':'g1_0123abcd_manager_request',$clock($time,['type'=>$id===3?'message':'callback'])]);
+    $message->execute([$start+1,$id,'outbound','ai',null,null,$channel,ManagerRequestService::onlineMessageText(),
+        $clock($time+1,['has_buttons'=>true])]);
+    $message->execute([$start+2,$id,'inbound','customer',"member$id",'y',$channel,
+        $id===3?'back_check':'tours_checked',$clock($time+2,['type'=>'callback'])]);
+    if ($id===3) $message->execute([$start+3,$id,'inbound','customer',"member$id",'z',$channel,
+        'g1_0123abcd_show_tours',$clock($time+3,['type'=>'callback'])]);
+    else $message->execute([$start+3,$id,'outbound','ai',null,null,$channel,$result,
+        $clock($time+3,['has_buttons'=>true,'quality_reply'=>['version'=>1,'kind'=>'search_results',
+            'text_sha256'=>hash('sha256',$result),'search_button'=>true]])]);
+}
+$search=static function(int $actor=7,string $role='manager',int $later=0) use ($db,$now): array {
+    $db->exec('PRAGMA query_only=ON');
+    try { return Manager3SelfSearch::rows($db,$actor,$role,$now+$later); }
+    finally { $db->exec('PRAGMA query_only=OFF'); }
+};
+$max=['id'=>3,'channel'=>'max','at'=>gmdate('Y-m-d\TH:i:s\Z',$now-94)];
+$tg=['id'=>4,'channel'=>'telegram','at'=>gmdate('Y-m-d\TH:i:s\Z',$now-93)];
+outreachCheck($search()===[$max] && $search(8,'admin')===[$tg,$max],'returned search is private, scoped and newest first');
+outreachCheck($search(7,'admin')===[] && $search(99)===[] && $search(later:7*86400-98)===[$max]
+    && $search(later:7*86400-97)===[],'role and weekly boundary');
+foreach ([
+    "DELETE FROM messages WHERE id=303",
+    "UPDATE messages SET text='show_tours' WHERE id=302",
+    "UPDATE messages SET sender_id='other' WHERE id=303",
+    "UPDATE messages SET text='restart' WHERE id=303",
+    "UPDATE messages SET text='Не пишите мне' WHERE id=300",
+    "UPDATE messages SET text='Помощь менеджера не нужна' WHERE id=300",
+    "UPDATE messages SET text='Уже всё оформили' WHERE id=300",
+    "UPDATE customer_channels SET external_chat_id='another' WHERE id=3",
+    "UPDATE messages SET metadata_json='{}' WHERE id=303",
+    "UPDATE conversations SET is_test=1 WHERE id=3",
+    "DELETE FROM conversations WHERE id=2; DELETE FROM messages WHERE conversation_id=2;
+        UPDATE conversations SET id=2 WHERE id=3; UPDATE messages SET conversation_id=2 WHERE conversation_id=3;
+        UPDATE conversation_events SET conversation_id=2 WHERE conversation_id=3",
+    "UPDATE conversations SET manager_id=7 WHERE id=3",
+    "UPDATE conversations SET status='waiting_manager' WHERE id=3",
+    "UPDATE conversations SET lead_outcome='won' WHERE id=3",
+    "UPDATE conversation_events SET actor_type='system' WHERE id=302",
+    "UPDATE conversation_events SET payload_json='{}' WHERE id=302",
+    "UPDATE conversation_events SET payload_json=json_set(payload_json,'$.reason','other') WHERE id=302",
+    "INSERT INTO manager_send_attempts(conversation_id,state) VALUES(3,'pending')",
+    "UPDATE conversation_events SET payload_json=json_set(payload_json,'$.trip_after_message_id',400) WHERE id=300",
+    "INSERT INTO conversation_events SELECT 304,3,'bot_started','system',NULL,payload_json,created_at FROM conversation_events WHERE id=302",
+    "INSERT INTO messages SELECT 304,3,'outbound','manager','7','reply','max','Ответ',metadata_json FROM messages WHERE id=303",
+    "INSERT INTO messages SELECT 304,3,'inbound','customer','member3','no','max','Уже купили тур',json_set(metadata_json,'$.type','message') FROM messages WHERE id=303",
+    "DELETE FROM manager_group_members",
+    "UPDATE managers SET is_active=0 WHERE id=7",
+] as $change) {
+    $db->exec("SAVEPOINT change; $change");
+    outreachCheck($search()===[],'uncertain or obsolete search suppressed: '.$change);
+    $db->exec('ROLLBACK TO change; RELEASE change');
+}
+$db->exec("UPDATE messages SET text='Просто текст без подтверждения' WHERE id=403");
+outreachCheck($search(8,'admin')===[$max],'do not trust a copied result marker after a message edit');
+$db->exec('UPDATE messages SET text='.$db->quote($result).' WHERE id=403');
+for ($i=5;$i<=209;++$i) {
+    $start=$i*100;
+    $db->exec("INSERT INTO conversations SELECT $i,project_key,status,manager_id,channel,customer_id,
+            customer_channel_id,source_id,lead_stage_key,closed_at,is_test,external_chat_id,lead_outcome,last_message_at,started_at
+            FROM conversations WHERE id=3;
+        INSERT INTO conversation_events SELECT id-300+$start,$i,event_type,actor_type,actor_id,
+            CASE WHEN id=300 THEN json_set(payload_json,'$.trip_after_message_id',$start) ELSE payload_json END,created_at
+            FROM conversation_events WHERE conversation_id=3;
+        INSERT INTO messages SELECT id-300+$start,$i,direction,sender_type,sender_id,external_message_id,channel,text,metadata_json
+            FROM messages WHERE conversation_id=3");
+}
+$db->reads=0;
+$batch=$search();
+outreachCheck(count($batch)===206 && $batch[0]['id']===209 && $batch[205]===$max && $db->reads<=12,
+    'scope and message reads are batched past 200, with stable tie order');
 echo "PASS Manager3 outreach evidence, opt-outs, ownership, prior contacts and season\n";
