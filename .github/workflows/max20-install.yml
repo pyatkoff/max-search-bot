@@ -1,0 +1,22 @@
+name: MAX20 restricted report installation
+on:
+  push:
+    branches: ['ops/max20-slices-20270102-t001']
+permissions:
+  contents: read
+jobs:
+  setup:
+    if: github.repository == 'pyatkoff/max-search-bot' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check or install MAX20 reader without fetching reports
+        env:
+          SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+          SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          SOURCE_SHA: 802893263f04fae6733f3458fd4631d7908e79478cceb50109f38b95df7459b7
+        run: /usr/bin/python3 -I -B ops/max20/runner.py
