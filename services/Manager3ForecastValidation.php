@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__.'/Manager3ForecastCalibration.php';
 require_once __DIR__.'/Manager3ForecastObservations.php';
+require_once __DIR__.'/Manager3ObservationQuality.php';
 
 /** Snapshot only. Never capture, train, apply adjustments or export money here. */
 final class Manager3ForecastValidation
@@ -34,8 +35,8 @@ final class Manager3ForecastValidation
     }
 
     /**
-     * Independent, read-only audit of frozen V3 values on CRM results. It measures the saved
-     * source, not a reconstruction of today's ranking or net profit. All outcomes in scope
+     * Read-only audit of frozen V3 and Manager3 values on CRM results. Each cohort measures
+     * its saved estimates independently. All outcomes in scope
      * are counted. The latest hundred are checked for a single verified trip and result.
      */
     public static function crm(PDO $pdo,int $now): array
@@ -45,7 +46,9 @@ final class Manager3ForecastValidation
         $out=['crm_total'=>0,'crm_total_sales'=>0,'crm_closed'=>0,'crm_sales'=>0,'crm_priced_sales'=>0,
             'crm_bound'=>0,'crm_bound_sales'=>0,'crm_forecasted'=>0,'crm_matched'=>0,'crm_matched_sales'=>0,
             'crm_amount_pairs'=>0,'crm_quality_ready'=>0,'crm_brier_ppm'=>0,'crm_proxy_ready'=>0,'crm_proxy_error_bps'=>0,'crm_limited'=>0];
-        $squared=$forecast=$commission=$pricedWins=0;
+        $out+=['crm_trip_pending'=>0,'crm_trip_pending_sales'=>0,'crm_trip_matched'=>0,'crm_trip_sales'=>0,'crm_trip_priced'=>0];
+        $quality=new Manager3ObservationQuality();
+        $trips=new Manager3ObservationQuality();
         foreach (self::crmRows($pdo) as $row) {
             if (microtime(true)-$start>2 || $out['crm_closed']>=100) throw new RuntimeException('validation_limit');
             $out['crm_total']=(int)$row['total'];
@@ -59,6 +62,19 @@ final class Manager3ForecastValidation
             if (!$row['input_id'] || !self::bound($pdo,$row)) continue;
             ++$out['crm_bound'];
             $out['crm_bound_sales']+=$sold;
+            // The first recorded Manager3 estimate and the archive V3 estimate
+            // are separate cohorts. Neither supplies missing evidence to the other.
+            if (self::tripPair($row,$now)) {
+                if ($row['horizon_unix']>$now) {
+                    ++$out['crm_trip_pending'];
+                    $out['crm_trip_pending_sales']+=$sold;
+                } else {
+                    ++$out['crm_trip_matched'];
+                    $out['crm_trip_sales']+=$sold;
+                    $out['crm_trip_priced']+=(int)$priced;
+                    $trips->add((int)$row['probability_ppm']/1000000,(int)$row['value_rub'],(bool)$sold,$amount);
+                }
+            }
             try {
                 $prediction=self::firstValue($row);
             } catch (JsonException) {
@@ -77,33 +93,34 @@ final class Manager3ForecastValidation
                     || !preg_match('/\A[a-z0-9_-]{1,64}\z/D',(string)$row['lead_close_reason']))) continue;
             ++$out['crm_matched'];
             $out['crm_matched_sales']+=$sold;
-            $squared+=($prediction['estimated_probability']-$sold)**2;
-            if ($sold && !$priced) continue;
-            ++$out['crm_amount_pairs'];
-            $forecast+=$prediction['value_rub'];
-            if ($sold) {
-                ++$pricedWins;
-                $commission+=min(ModeledConversionDealValue::CAP,round((float)$amount*ModeledConversionDealValue::COMMISSION_RATE));
-            }
+            $quality->add($prediction['estimated_probability'],$prediction['value_rub'],(bool)$sold,$amount);
+            if (!$sold || $priced) ++$out['crm_amount_pairs'];
         }
         if (microtime(true)-$start>2 || $out['crm_closed']!==min(100,$out['crm_total'])) throw new RuntimeException('validation_limit');
         $out['crm_limited']=(int)($out['crm_total']>100);
-        // Keep both classes large enough. A missing sale amount never becomes a zero-ruble sale.
-        $losses=$out['crm_matched']-$out['crm_matched_sales'];
-        if ($losses>=10 && $out['crm_matched_sales']>=10) {
-            $out['crm_quality_ready']=1;
-            $out['crm_brier_ppm']=(int)round(1000000*$squared/$out['crm_matched']);
-        }
-        if ($losses>=10 && $pricedWins>=10) {
-            $out['crm_proxy_ready']=1;
-            $out['crm_proxy_error_bps']=(int)round(10000*abs($forecast-$commission)/max(1,$forecast,$commission));
-        }
-        return $out;
+        return array_replace($out,$quality->scores('crm'))+$trips->scores('crm_trip');
+    }
+
+    /** A pre-outcome immutable trip pin and one current, contemporaneous
+     * business assertion are mandatory even when a CRM note mentions payment. */
+    private static function tripPair(array $r,int $now): bool
+    {
+        if (!$r['observed_unix'] || !$r['boundary'] || !$r['event_id']
+            || !hash_equals(Manager3ForecastObservations::scopeHash($r),$r['scope_sha256'])) return false;
+        $profile=strtotime($r['trip_created'].' UTC');
+        $at=strtotime($r['result_time'].' UTC');
+        if (!$profile || $profile>$r['observed_unix'] || gmdate('Y-m-d H:i:s',$profile)!==$r['trip_created']
+            || !$at || $at<=$r['observed_unix'] || gmdate('Y-m-d H:i:s',$at)!==$r['result_time']
+            || !self::confirmedResult($r,$at,$now)) return false;
+        // Both anti-joins in crmRows reject any second event or binding.
+        $window=self::resultWindow($r+['repeated_event'=>false,'repeated_binding'=>false],$now);
+        $receipt=ConversationRecordClock::read($r['receipt']);
+        return $window && $receipt && Manager3ObservationQuality::valid($r,$window,$receipt,$r['lead_sale_amount']);
     }
 
     /**
      * Dialogue-only trial. No inferred trip identity, training, amounts or small-group scores.
-     * Each dated result enters two independent checks: frozen V3 and today's opening-turn rule.
+     * Reconcile every dated result with recording coverage, V3 and today's opening-turn rule.
      */
     public static function dialogue(PDO $pdo,int $now): array
     {
@@ -112,7 +129,8 @@ final class Manager3ForecastValidation
         $out=[];
         foreach (['closed','dated','v3','v3_strong','replay','replay_strong',
             'v3_missing','v3_invalid','v3_late','v3_expired',
-            'replay_no_input','replay_clock','replay_late','replay_unverified'] as $name) {
+            'replay_no_input','replay_clock','replay_late','replay_unverified',
+            'before_records','no_prior','prior_unverified','prior_confirmed'] as $name) {
             $out['dialogue_'.$name]=0;
             $out['dialogue_'.$name.'_sales']=0;
         }
@@ -133,8 +151,10 @@ final class Manager3ForecastValidation
             foreach (['anchor_id','first_id','second_id','third_id'] as $key) if ($r[$key]) $ids[(int)$r[$key]]=true;
         }
         if (microtime(true)-$start>1.5 || count($rows)>100) throw new RuntimeException('validation_limit');
+        $coverage=Manager3ObservationQuality::coverage($pdo,$dated,$now);
         $messages=$ids ? self::openingMessages($pdo,$sample,array_keys($ids)) : [];
         foreach ($dated as [$r,$sold,[$before,$through]]) {
+            $count($coverage[$r['id']],$sold);
             $turns=$messages[$r['id']] ?? [];
             foreach ($turns as $id=>$m) {
                 if ($m['latest']!==$r['latest'] || $m['channel']!==$r['channel'] || $m['customer_id']!==$r['customer_id']
@@ -195,7 +215,8 @@ final class Manager3ForecastValidation
         $q=$pdo->prepare("SELECT /*+ MAX_EXECUTION_TIME(1000) */ a.latest,c.id,c.customer_id,c.customer_channel_id,
                 c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
                 c.lead_close_reason,c.lead_outcome_note,c.lead_outcome_updated_at,c.lead_outcome_manager_id,
-                e.id event_id,CASE WHEN LENGTH(e.payload_json)<=4096 AND e.actor_type='manager'
+                e.id event_id,CASE WHEN LENGTH(e.payload_json)<=4096 AND HEX(e.actor_type)=HEX('manager')
+                    AND HEX(e.event_type)=HEX('sales_pipeline_outcome_observed')
                     AND HEX(e.actor_id)=HEX(CAST(c.lead_outcome_manager_id AS CHAR)) THEN e.payload_json END receipt,
                 EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id
                     AND t.event_type=e.event_type AND t.id<>e.id) repeated_event,
@@ -376,7 +397,10 @@ final class Manager3ForecastValidation
                 c.customer_channel_id,c.project_key,c.channel,c.external_chat_id,c.lead_outcome,c.lead_sale_date,c.lead_sale_amount,
                 c.lead_close_reason,c.lead_outcome_note,c.lead_outcome_updated_at,c.lead_outcome_manager_id,
                 b.id result_id,b.created_at result_time,b.trip_id,b.profile_version,p.boundary_message_id input_id,
-                CASE WHEN LENGTH(e.payload_json)<=4096 THEN e.payload_json END receipt,
+                e.id event_id,CASE WHEN LENGTH(e.payload_json)<=4096 THEN e.payload_json END receipt,
+                b.id binding_id,b.outcome_sha256,CASE WHEN LENGTH(b.scope_json)<=2048 THEN b.scope_json END scope_json,
+                boundary_row.id boundary,p.created_at trip_created,o.observed_unix,o.horizon_unix,o.scope_sha256,o.source,
+                o.probability_ppm,o.base_rub,o.value_rub,
                 $hash input_hash,SUBSTR(s.metadata_json,1,16385) input_meta,
                 j.id journal_id,j.observed_at_unix journal_at,CASE WHEN LENGTH(j.snapshot_json)<=16384 THEN j.snapshot_json END snapshot,
                 f.journal_cursor,f.observed_at_unix,
@@ -389,8 +413,14 @@ final class Manager3ForecastValidation
                 AND NOT EXISTS (SELECT 1 FROM lead_outcome_trip_bindings t WHERE t.conversation_id=c.id AND t.id<>b.id)
             LEFT JOIN manager_request_profiles p ON p.conversation_id=b.conversation_id AND p.version=b.profile_version AND p.trip_id=b.trip_id
                 AND NOT EXISTS (SELECT 1 FROM manager_request_profiles t WHERE t.conversation_id=c.id AND t.trip_id<>b.trip_id)
+            LEFT JOIN manager3_forecast_observations o ON o.conversation_id=p.conversation_id AND o.trip_id=p.trip_id
+                AND o.profile_version=p.version AND o.profile_sha256=p.profile_sha256
+                AND HEX(o.channel)=HEX(c.channel) AND o.customer_id=c.customer_id AND o.customer_channel_id=c.customer_channel_id
+            LEFT JOIN messages boundary_row ON boundary_row.id=p.boundary_message_id AND boundary_row.conversation_id=c.id
+                AND boundary_row.channel=c.channel AND boundary_row.sender_type IN ('customer','manager')
             LEFT JOIN conversation_events e ON e.conversation_id=p.conversation_id AND e.event_type='sales_pipeline_outcome_observed'
-                AND e.actor_type='manager' AND HEX(e.actor_id)=HEX(CAST(b.manager_id AS CHAR))
+                AND HEX(e.event_type)=HEX('sales_pipeline_outcome_observed')
+                AND HEX(e.actor_type)=HEX('manager') AND HEX(e.actor_id)=HEX(CAST(b.manager_id AS CHAR))
                 AND NOT EXISTS (SELECT 1 FROM conversation_events t WHERE t.conversation_id=c.id AND t.event_type=e.event_type AND t.id<>e.id)
             LEFT JOIN messages s ON s.id=p.boundary_message_id AND s.conversation_id=c.id AND s.channel=c.channel
                 AND s.direction='inbound' AND s.sender_type='customer'

@@ -6,6 +6,7 @@ require_once __DIR__.'/Manager3TripFit.php';
 require_once __DIR__.'/Manager3OfferGap.php';
 require_once __DIR__.'/Manager3TurnSignals.php';
 require_once __DIR__.'/ModeledConversionStream.php';
+require_once __DIR__.'/ManagerRequestService.php';
 
 /** Project adjacent questions and answers for an already admitted live conversation.
  *  No transcript, customer identity or answer references leave this read. */
@@ -79,8 +80,9 @@ final class Manager3TripAnswers
         $hash=ModeledConversionStream::payloadHashSql($mysql,'message');
         $parts=$params=$sourceOnly=[];
         foreach ($permitted as $id=>$item) {
-            $handoff=isset($item['handoff_sources']);
-            if ($handoff || isset($item['reply_sources'])) $sourceOnly[]=(int)$id;
+            $handoff=isset($item['handoff_sources']) || (isset($item['handoff_observed_at'])
+                && (isset($item['pending_form']) || isset($item['form_dispatch'])));
+            if (isset($item['handoff_sources']) || isset($item['reply_sources'])) $sourceOnly[]=(int)$id;
             $limit=$handoff ? 17 : 16;
             $parts[]="SELECT * FROM (SELECT id FROM messages WHERE conversation_id=? AND id<=? ORDER BY id DESC LIMIT $limit) recent";
             array_push($params,$id,$handoff ? $item['latest_message_id'] : $item['input_id']);
@@ -115,7 +117,7 @@ final class Manager3TripAnswers
                 if (!isset($permitted[$id])) continue;
                 $item=$permitted[$id];
                 $at=ConversationRecordClock::read($r['meta']);
-                $ack=isset($item['handoff_sources']) && (int)$r['id']===(int)$item['latest_message_id'];
+                $ack=isset($item['handoff_at']) && (int)$r['id']===(int)$item['latest_message_id'];
                 $valid=$at!==null && ($ack ? $at===$item['handoff_at'] : $at<=$item['input_at']) && $at>=($from ?? $item['input_at']-7200)
                     && $r['journal_id']<=$item['cursor'] && $r['observed_at_unix']>=$at
                     && $r['observed_at_unix']<=$item['cutoff'] && $r['source_status']==='present'
@@ -171,17 +173,20 @@ final class Manager3TripAnswers
         $rows=self::rows($pdo,$permitted);
         $out=[];
         foreach ($rows as $id=>$list) {
-            if (isset($permitted[$id]['handoff_sources'])) {
-                $item=$permitted[$id];
+            $item=$permitted[$id];
+            $complete=false;
+            if (isset($item['handoff_sources']) || (isset($item['handoff_observed_at'])
+                && (isset($item['pending_form']) || isset($item['form_dispatch'])))) {
                 $ack=array_shift($list);
                 if (!$ack || (int)$ack['id']!==(int)$item['latest_message_id'] || $ack['sender_type']!=='ai'
                     || $ack['direction']!=='outbound' || (int)$ack['journal_id']!==(int)$item['package_journal']
                     || (int)($list[0]['id'] ?? 0)!==(int)$item['input_id'] || $list[0]['at']!==(int)$item['input_at']) continue;
-                // Every usable pair and the handoff above were independently
-                // verified. Only the departure interval can leave this path.
-                $dates=self::pairs($list,null,true);
-                if ($dates) $out[$id]=$dates;
-                continue;
+                $complete=self::completion($ack['body']);
+                if (isset($item['handoff_sources'])) {
+                    $dates=self::pairs($list,null,true,$complete);
+                    if ($dates) $out[$id]=$dates;
+                    continue;
+                }
             }
             if ((int)($list[0]['id'] ?? 0)!==(int)$permitted[$id]['input_id']) continue;
             // A short answer such as "7" may still represent a substantial
@@ -204,12 +209,13 @@ final class Manager3TripAnswers
             }
             if ($count) $turns[$id]=$count;
             $answers=self::pairs($list,$permitted[$id]['refs']);
-            $item=$permitted[$id];
-            if (isset($item['family_handoff']) && (isset($item['pending_form']) || isset($item['form_dispatch']))
+            if (isset($item['pending_form']) && $item['activity']['role']==='customer' && self::followUp($list,$item['refs'])) {
+                $answers=['handoff_dates'=>['request_only'=>true]];
+            } elseif ((isset($item['family_handoff']) || $complete) && (isset($item['pending_form']) || isset($item['form_dispatch']))
                 && !self::confirmedDates($answers)) {
                 // Keep all customer-message evidence checks on the second pass.
                 // A proven date never completes a missing destination or prices an offer.
-                $dates=self::pairs($list,$item['refs'],true);
+                $dates=self::pairs($list,$item['refs'],true,$complete);
                 if ($dates) $answers=['handoff_dates'=>$dates];
             }
             if ($answers) $out[$id]=$answers;
@@ -227,7 +233,7 @@ final class Manager3TripAnswers
 
     /** Only for an admitted, explicitly acknowledged turn with no profile or
      * journal at all. Never skip a broken pair to recover earlier dates. */
-    public static function nativeDates(array $list,int $inputAt): array
+    public static function nativeDates(array $list,int $inputAt,?string $ack=null): array
     {
         $rows=[];
         foreach ($list as $message) {
@@ -237,7 +243,41 @@ final class Manager3TripAnswers
                 || !is_string($message['body'])) break;
             $rows[]=$message+['at'=>$at];
         }
-        return self::pairs($rows,null,true);
+        return self::pairs($rows,null,true,self::completion($ack));
+    }
+
+    private static function completion(?string $text): bool
+    {
+        return $text===ManagerRequestService::onlineMessageText(true) || $text===ManagerRequestService::outsideHoursMessageText(true);
+    }
+
+    private static function usable(array $message,?array $refs): bool
+    {
+        $meta=json_decode($message['meta'],true,32);
+        $customer=$message['sender_type']==='customer';
+        return is_array($meta) && empty($meta['is_deleted']) && empty($meta['is_spam'])
+            && empty($meta['is_hidden']) && !isset($meta['edited_at'])
+            && (!$customer || (empty($meta['is_bot']) && ($meta['type'] ?? 'message')==='message'
+                && ($refs===null || isset($refs['message:journal:'.$message['journal_id']]))))
+            && empty($meta['linked_message']) && empty($meta['forwarded']) && empty($meta['is_forwarded'])
+            && empty($meta['forward_origin']) && empty($meta['attachments'])
+            && ($meta['project_key'] ?? 'anytour')==='anytour';
+    }
+
+    /** A price question after a fresh ad belongs to the new visit. The
+     * previous trip, timing, quoted amount and estimate never cross it. */
+    private static function followUp(array $list,array $refs): bool
+    {
+        $answer=$list[0]??null;
+        $prior=$list[1]??null;
+        if (!$answer || !$prior || $answer['sender_type']!=='customer' || $answer['direction']!=='inbound'
+            || $prior['direction']!=='outbound' || $prior['at']>$answer['at'] || !self::usable($answer,$refs)
+            || !self::usable($prior,null)) return false;
+        $ad=$prior['sender_type']==='system' && $prior['body']==='Ваше обращение уже у нас. Напишите здесь, что хотите уточнить у менеджера по этому предложению.';
+        $form=$prior['sender_type']==='ai' && self::completion($prior['body']);
+        $text=trim($answer['body']);
+        return (($ad || $form) && preg_match('~\A(?:какая )?(?:цена|стоимость)(?: тура)?[?!.]?\z~iuD',$text))
+            || ($form && preg_match('~\Aномер (?:премиум|делюкс|люкс|стандарт|семейный)[?!.]?\z~iuD',$text));
     }
 
     /** Only owned question templates can disambiguate a short answer.
@@ -305,7 +345,7 @@ final class Manager3TripAnswers
         return ['from'=>$dates['from'],'until'=>$dates['until']];
     }
 
-    private static function pairs(array $rows,?array $refs,bool $handoff=false): array
+    private static function pairs(array $rows,?array $refs,bool $handoff=false,bool $complete=false): array
     {
         $out=[];
         $last=PHP_INT_MAX;
@@ -318,30 +358,49 @@ final class Manager3TripAnswers
             $q=$rows[$i+1];
             if (!$a || !$q || $a['sender_type']!=='customer' || $a['direction']!=='inbound'
                 || $q['sender_type']!=='ai' || $q['direction']!=='outbound' || $q['at']>$a['at'] || $a['at']>$last
-                || ($refs!==null && !isset($refs['message:journal:'.$a['journal_id']]))) break;
+                || !self::usable($q,null) || !self::usable($a,$refs)) break;
             $last=$q['at'];
-            foreach ([$q,$a] as $message) {
-                $meta=json_decode($message['meta'],true,32);
-                if (!is_array($meta) || !empty($meta['is_deleted']) || !empty($meta['is_spam'])
-                    || !empty($meta['is_hidden']) || isset($meta['edited_at'])
-                    || ($message['sender_type']==='customer' && (!empty($meta['is_bot']) || ($meta['type'] ?? 'message')!=='message'))
-                    || !empty($meta['linked_message']) || !empty($meta['forwarded']) || !empty($meta['is_forwarded'])
-                    || !empty($meta['forward_origin']) || !empty($meta['attachments'])
-                    || ($meta['project_key'] ?? 'anytour')!=='anytour') break 2;
+            if ($complete && $i===0 && preg_match('~\A(?:Направление — [\pL -]{2,45}\. )?Вылет в [а-яё]{3,10}\. Когда определитесь с днём, напишите число для поиска на сайте\.\z~iuD',trim($q['body']))
+                && preg_match('~\A([1-9]|[12]\d|3[01])\s*[-–—]\s*([1-9]|[12]\d|3[01])\z~uD',trim($a['body']),$window)
+                && (int)$window[1]<(int)$window[2]) {
+                $flexible=true;
+                continue;
             }
             if ($handoff && $i===0 && trim($q['body'])==='Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».') {
+                if ($complete && preg_match('~\A([1-9]|1\d|2[0-8])\z~D',trim($a['body']),$n)) {
+                    $clarified=(int)$n[1];
+                    continue;
+                }
                 if (!preg_match('~\A([1-9]\d?) ноч(?:ь|и|ей)[.]?\z~iuD',trim($a['body']),$n) || (int)$n[1]>28) return [];
                 $hotelNights=(int)$n[1];
                 continue;
             }
             if ($hotelNights!==null) return self::clarifiedTrip($q['body'],$a['body'],$a['at'],$hotelNights);
             $field=self::prompt($q['body']);
+            if (isset($clarified)) {
+                // This states an active request only. Days in transit are
+                // not hotel nights and generated prose is not a departure.
+                if ($i===2 && $field==='nights' && preg_match('~\A([1-9]|[12]\d|3[01]) (?:день|дня|дней)\z~iuD',trim($a['body']),$d)
+                    && (int)$d[1]>=$clarified && (int)$d[1]<=$clarified+3) continue;
+                if ($i===4 && preg_match('~\bиз какого города (?:вам удобно вылететь|планируете вылет)\?\z~iuD',trim($q['body']))
+                    && Manager3OfferGap::cityKey(trim($a['body']," .\n\r"))!==null) return ['request_only'=>true];
+                return [];
+            }
+            if ($complete && preg_match('~\A(?:Место отдыха — [\pL, -]{2,45}\. )?Сколько взрослых поедет\?\z~uD',trim($q['body']))) $field='adults';
             // With a pending form only, bind a period choice to the adjacent
             // original answer. Prompt dates alone are not customer evidence.
             if ($period!==null && $field!=='date') return [];
             if ($handoff && preg_match(self::PERIOD,trim($q['body']),$bounds)) {
                 if (isset($seen['date'])) return [];
                 $choice=mb_strtolower(trim($a['body']),'UTF-8');
+                $literal='(\d{1,2}\.\d\d(?:\.\d{4})?)';
+                if ($complete && !isset($out['min_nights'])
+                    && preg_match('~\A([а-яё]{3,15}) '.$literal.' и вернуться '.$literal.'[.]?\z~uD',$choice,$reply)
+                    && !preg_match('~\A(?:отмен|отказ|стоп|передум|нельз|позже|вместо|если|против|невозможно)~u',$reply[1])) {
+                    $explicit=in_array($reply[1],['вылет','вылететь','вылетаем','вылетать','туда','летим','улететь','улетаем'],true);
+                    $return=Manager3TripFit::request($reply[2].'-'.$reply[3],$a['at']);
+                    $choice='даты поездки';
+                }
                 if (!in_array($choice,['даты поездки','любой вылет'],true)) return [];
                 $period=[$choice,$bounds[1],$bounds[2]];
                 continue;
@@ -351,6 +410,10 @@ final class Manager3TripAnswers
             if ($field==='ages') {
                 $age='(?:1[0-7]|[0-9])';
                 $answer=trim($a['body']);
+                if ($handoff && $ageCount===null && preg_match('~\A(?:'.$age.'\s*(?:лет|год(?:а)?)\s+)?(?:1[01]|[1-9])\s*месяц(?:а|ев)?[.]?\z~iuD',$answer)) {
+                    $ageCount=1;
+                    continue;
+                }
                 $labeled=$age.'\s*(?:лет|год(?:а)?)';
                 if ($ageCount!==null || (!preg_match('~\A'.$age.'(?:\s*(?:,|и)\s*'.$age.'){0,2}(?:\s+лет)?[.]?\z~iu',$answer)
                     && !($handoff && preg_match('~\A'.$labeled.'(?:(?:\s+и\s+|\s+|\s*,\s*)'.$labeled.'){0,2}[.]?\z~iu',$answer)))) break;
@@ -358,6 +421,15 @@ final class Manager3TripAnswers
                 continue;
             }
             if ($ageCount!==null) {
+                if ($handoff && $field==='adults' && !isset($seen['children']) && !isset($seen['adults'])
+                    && preg_match('~\A([1-6]) взросл(?:ый|ых|ого) и ([1-3]) (?:реб[её]н(?:ок|ка)|детей)[.]?\z~iuD',trim($a['body']),$party)
+                    && (int)$party[2]===$ageCount) {
+                    $out['adults']=(int)$party[1];
+                    $out['children']=$ageCount;
+                    $seen['children']=$seen['adults']=true;
+                    $ageCount=null;
+                    continue;
+                }
                 if ($field!=='children' || (int)trim($a['body'])!==$ageCount) break;
                 $familyCount=$ageCount;
                 $ageCount=null;
@@ -366,7 +438,26 @@ final class Manager3TripAnswers
             if ($handoff) {
                 // Normalize only the answer to its own prompt. A prior "yes"
                 // is usable once, immediately before the exact child count.
-                if ($field==='date') $text=preg_replace('~\A([0-9]{1,2})(?=[а-я])~iu','$1 ',$text);
+                if ($field==='date') {
+                    $text=preg_replace('~\A([0-9]{1,2})(?=[а-я])~iu','$1 ',$text);
+                    $text=preg_replace('~\b(\d{1,2}\.\d\d\.) +(?=\d{2,4}\b)~u','$1',$text);
+                }
+                if (isset($flexible,$out['min_nights'],$out['adults'],$out['children'],$seen['country'])
+                    && (isset($out['destination']) || isset($intakeDestination) || isset($resort['destination']))
+                    && $field==='city' && Manager3OfferGap::cityKey($text)!==null) return ['request_only'=>true];
+                // A mistyped date in the destination step must agree with the
+                // actual date answer. It is never a departure by itself.
+                if ($complete && $field==='country' && isset($seen['country']) && !isset($repeatedDate)
+                    && trim($q['body'])==='Куда хотите поехать?' && ($rows[$i-1]['body']??'')==='В какую страну хотите поехать?'
+                    && ModeledConversionQuestionnaireContext::accepts('date',$text,$a['at'])) {
+                    $repeatedDate=Manager3TripFit::request($text,$a['at']);
+                    continue;
+                }
+                if ($complete && $field==='country' && !isset($seen['country'])
+                    && self::intakeDestination($text)) {
+                    $intakeDestination=$seen['country']=true;
+                    continue;
+                }
                 if ($field==='children' && $familyCount!==null) {
                     if (!$repeated && array_keys($seen)===['date','nights','children'] && preg_match('~\Aда[.!]?\z~iu',$text)) {
                         $repeated=true;
@@ -394,6 +485,11 @@ final class Manager3TripAnswers
                         if ($day->format(strlen($period[$part])===5?'d.m':'d.m.Y')!==$period[$part]) return [];
                     }
                     if ($period[0]==='даты поездки') {
+                        if (isset($return) && $return===$dates && isset($city,$out['destination'],$out['adults'],$out['children'])) {
+                            // Repeating both dates with a return but no clear
+                            // departure verb establishes no exact departure.
+                            return $explicit ? ['from'=>$dates['from'],'until'=>$dates['from']] : ['request_only'=>true];
+                        }
                         if (!isset($out['min_nights']) || $out['min_nights']*86400>$dates['until']-$dates['from']) return [];
                         $dates['until']=$dates['from'];
                     }
@@ -415,11 +511,41 @@ final class Manager3TripAnswers
             }
         }
         if ($period!==null) return [];
+        if (isset($repeatedDate) && (!isset($out['from'],$out['until']) || $repeatedDate!==['from'=>$out['from'],'until'=>$out['until']])) return [];
+        // The form proves a request. Do not select one of several countries
+        // or infer the country, value or fit of a named hotel.
+        if (isset($intakeDestination,$city,$out['adults'],$out['children'],$out['min_nights'],$out['from'],$out['until'])) {
+            return ['from'=>$out['from'],'until'=>$out['until']];
+        }
         // A resort in the destination answer can confirm a complete pending
         // request. Never treat another resort in that country as a quote match.
         if (isset($resort['destination'],$city)) return self::confirmedDates($out+$resort);
-        if ($handoff) return $refs===null || isset($seen['period'],$city) ? self::confirmedDates($out) : [];
+        if ($handoff) return $refs===null || (($complete || isset($seen['period'])) && isset($city)) ? self::confirmedDates($out) : [];
         if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
+    }
+
+    private static function intakeDestination(string $text): bool
+    {
+        if (strlen($text)>128 || Manager3TurnSignals::classify($text,[])!=='reply') return false;
+        if (preg_match('~\A[A-Z][A-Za-z& -]{3,76} [1-5]\s*[*★]\z~uD',$text)
+            && preg_match('~\b(?:hotel|resort|inn|villas?|club|spa|suites?|beach|hilton|rixos|marriott|sheraton)\b~iu',$text)) return true;
+        $options=preg_split('~\s*(?:,|\bили\b)\s*~iu',$text);
+        if (count($options)===1) {
+            // A proper name outside the destination catalogue is evidence
+            // only in an explicitly completed intake with independently
+            // established origin, dates, party and nights. Never map it.
+            return preg_match('~\A[А-ЯЁ][а-яё]{3,23}(?:[- ][А-ЯЁ][а-яё]{2,20})?\z~uD',$text)
+                && !preg_match('~\b(?:спам|акци|привет|реклам|казино|тест|ссылк|выигрыш|работ|кредит|заработ|предлага|отказ|стоп|отмен|передум|потом|никак|позже|отлож|пока|дальше|друг|против|нет|отдых|смотр|не)~iu',$text)
+                && ModeledConversionQuestionnaireContext::accepts('country',$text)
+                && !Manager3TripFit::destination($text) && !Manager3TripFit::islandOrResort($text)
+                && Manager3OfferGap::cityKey($text)===null;
+        }
+        if (count($options)>3) return false;
+        foreach ($options as $option) {
+            if (!preg_match('~\A[\pL-]{2,30}(?: [\pL-]{2,30})?\z~uD',$option)
+                || !Manager3TripFit::destination($option) && !Manager3TripFit::islandOrResort($option)) return false;
+        }
+        return true;
     }
 }

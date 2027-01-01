@@ -176,7 +176,7 @@ final class Manager3DialogueObservations
         }
     }
 
-    /** No training or amounts on this read path. Count verified early outcomes
+    /** No training or amount export on this read path. Count verified early outcomes
      * separately until their horizon closes. Never include them in quality pairs. */
     public static function report(PDO $pdo,int $now): array
     {
@@ -251,6 +251,7 @@ final class Manager3DialogueObservations
             'observations_compared_matched'=>0,'observations_compared_sales'=>0,
             'observations_closed'=>0,'observations_closed_sales'=>0,'observations_pending'=>0,'observations_pending_sales'=>0];
         $last=$matched=$pending=$count=0;
+        $quality=new Manager3ObservationQuality();
         foreach ($rows as $r) {
             if (++$count>30000 || hrtime(true)>$deadline) throw new RuntimeException('validation_limit');
             if (!hash_equals($r['scope_sha256'],Manager3ForecastObservations::scopeHash($r))
@@ -275,18 +276,11 @@ final class Manager3DialogueObservations
             // Count at most one pair. Prefer the first individual forecast when
             // eligible, retaining an earlier general forecast if that one is late.
             if (($matched===$id && !$post) || !$r['event_id'] || !$closed) continue;
-            $from=(int)$r['observed_unix'];
             $end=(int)$r['horizon_unix'];
             $at=ConversationRecordClock::read($r['receipt']);
-            $base=(int)$r['base_rub'];
-            $p=(int)$r['probability_ppm']/1000000;
-            if ($end<=$from || $end>$from+ModeledConversionSemanticPrediction::HORIZON_SECONDS
-                || !$at || $at<=$from || $at>$end || $p<0 || $p>1 || $base<1 || $base>ModeledConversionDealValue::CAP
-                || abs((int)$r['value_rub']-round($p*$base))>1) continue;
             $window=Manager3ForecastValidation::resultWindow($r,$now);
-            if (!$window || $from>=$window[0] || $end<$window[1]) continue;
             $amount=$r['lead_sale_amount'];
-            if ($amount!==null && (!preg_match('/\A(?:0|[1-9][0-9]{0,9})\.[0-9]{2}\z/D',(string)$amount) || (float)$amount<=0)) continue;
+            if (!$at || !$window || !Manager3ObservationQuality::valid($r,$window,$at,$amount)) continue;
             if ($end>$now) {
                 if ($matched!==$id && $pending!==$id) {
                     $pending=$id;
@@ -309,7 +303,8 @@ final class Manager3DialogueObservations
             ++$out['observations_matched'];
             $out['observations_sales']+=$sold;
             $out['observations_priced']+=(int)($sold && $amount!==null);
+            $quality->add((int)$r['probability_ppm']/1000000,(int)$r['value_rub'],(bool)$sold,$amount);
         }
-        return $out;
+        return $out+$quality->scores('observations');
     }
 }

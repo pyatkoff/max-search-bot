@@ -155,12 +155,16 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);
     $following=$page(1,$midnight);
     $global=$page(2,$midnight);
-    preparedReplyCheck('Both roles keep the internal check for exactly the next Moscow day while the private reply hold stays intact',
+    $later=$page(1,$midnight+86400);
+    $laterGlobal=$page(2,$midnight+86400);
+    preparedReplyCheck('Both roles demote the unresolved internal check after the next Moscow day while the private hold stays intact',
         ($following['idea']['sales_check']??null)==='checkout' && $following['idea_lane']==='sale'
         && $following['idea']===$global['idea'] && $following['sort']===$global['sort']
         && $following['idea_next']==='review' && $following['turn']===null && !$following['idea']['ghost']
         && !isset($following['deferral']) && ($page(1,$midnight+86399)['idea']['sales_check']??null)==='checkout'
-        && !isset($page(1,$midnight+86400)['idea']['sales_check']) && !isset($page(2,$midnight+86400)['idea']['sales_check'])
+        && ($later['idea']??null)===$following['idea'] && $laterGlobal['idea']===$later['idea']
+        && $later['idea_lane']==='sale' && $later['sort'][0]===7 && $later['sort']===$laterGlobal['sort']
+        && $later['idea_next']==='review' && $later['turn']===null && !isset($later['deferral'])
         && (Manager3IdeaSignals::read($pdo,1,$rows)[101]['next_action']??null)==='no_contact'
         && !$pdo->sourceWriteAttempts && $pdo->cacheWrites===$writes);
     $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=4");
@@ -170,7 +174,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $pdo->mutate("UPDATE messages SET external_message_id='quote' WHERE id=4;
         UPDATE messages SET text='Больше не пишите' WHERE id=5");
     preparedReplyCheck('An explicit refusal after the same price still blocks both projections',
-        $page(1)===null && $page(2)===null && $page(1,$midnight)===null && $page(2,$midnight)===null);
+        $page(1)===null && $page(2)===null && $page(1,$midnight)===null && $page(2,$midnight)===null
+        && $page(1,$midnight+86400)===null && $page(2,$midnight+86400)===null);
 })();
 
 (static function():void {

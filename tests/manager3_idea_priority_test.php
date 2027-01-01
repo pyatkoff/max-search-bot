@@ -92,4 +92,41 @@ priorityCheck($rank(null,90,['courtesy'=>true],600)['idea_next']==='task','recen
 $dormant=$rank(79000,90,[],30*86400,false,false);
 priorityCheck($dormant['idea_next']==='review' && $dormant['idea']['backlog'] && $dormant['task_id']===7,
     'ordinary month-old work stays in the review list with the original task binding');
+require_once __DIR__.'/../services/Manager3IdeaValue.php';
+(static function():void {
+    $adjust=new ReflectionMethod(Manager3IdeaValue::class,'adjust');
+    $now=strtotime('2026-12-31 23:59:59 Europe/Moscow');
+    $day=strtotime('2027-01-01 00:00:00 Europe/Moscow');
+    $estimate=static function(int $departure,array $option=[],array $extra=[])use($adjust,$now):array {
+        $trip=$extra+['from'=>$departure,'until'=>$departure];
+        $item=['context'=>['age'=>300,'interest'=>'request','trip'=>$trip],'fresh'=>true,'review'=>$option];
+        return $adjust->invoke(null,Manager3IdeaValue::general(),$item,$now);
+    };
+    $tomorrow=$estimate($day);
+    $six=$estimate($day+5*86400);
+    priorityCheck($tomorrow['value_rub']>$six['value_rub'] && $tomorrow['deadline_days']===1,
+        'tomorrow and day six must not be a single flat urgency interval');
+    $fit=['amount'=>240000,'departure'=>$day,'fit'=>'match'];
+    $quoted=$estimate($day,$fit);
+    $week=['from'=>$day,'until'=>$day,'min_nights'=>7,'max_nights'=>7];
+    $tooLong=Manager3TripFit::compare($week,[['amount'=>2000000,'departure'=>$day,'nights'=>21]],$now);
+    $weeks=$estimate($day,$tooLong,$week);
+    priorityCheck($tooLong['fit']==='partial' && empty($weeks['priced']) && !empty($weeks['offer_window_conflict'])
+        && $weeks['value_rub']<$quoted['value_rub'],
+        'a three-week quote cannot price a one-week request on the same flight');
+    $incompatible=['amount'=>2000000,'fit'=>'mismatch','departure'=>$day];
+    $conflict=$estimate($day,$incompatible);
+    priorityCheck($quoted['base_rub']===16800 && $quoted['value_rub']>$conflict['value_rub']
+        && $conflict['value_rub']<$tomorrow['value_rub'] && empty($conflict['priced']),
+        'an expensive incompatible package cannot outbid the actual trip');
+    $changed=$estimate($day,['departure'=>$day+86400,'fit'=>'partial']+$fit);
+    priorityCheck(!empty($changed['offer_window_conflict']) && $changed['value_rub']<$tomorrow['value_rub']
+        && empty($changed['priced']), 'a different departure does not price the new request');
+    $budget=$estimate($day,['amount'=>700000,'fit'=>'partial']+$fit,['budget'=>180000]);
+    priorityCheck($budget['base_rub']===12600 && $budget['value_rub']<$quoted['value_rub']
+        && !empty($budget['offer_window_conflict']), 'no boost for breaching the verified total ceiling');
+    $flex=$estimate($day,[],['until'=>$day+10*86400]);
+    priorityCheck($flex['value_rub']<$tomorrow['value_rub'] && !isset($flex['deadline_days']),
+        'the start of a flexible window cannot be treated as the last feasible flight');
+})();
 echo "PASS Manager3 expected value order, deadline cutoffs and urgent support\n";

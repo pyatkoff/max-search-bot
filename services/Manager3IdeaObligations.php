@@ -42,7 +42,7 @@ final class Manager3IdeaObligations
         return [$tail,"CASE WHEN $covered THEN 0 WHEN $needed THEN 1 ELSE 0 END"];
     }
 
-    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string,activity_day?:string,new_handoff?:true}> */
+    /** @return array<int,array{needed:bool,since:?int,restricted:bool,due:?string,promise:bool,task_id:?int,series_reason?:string,activity_day?:string,new_handoff?:true,may_have_decision?:true}> */
     public static function read(PDO $pdo, int $actor, string $role, array $rows, ?int $now=null): array
     {
         if ($actor < 1 || !in_array($role, ['manager','admin'], true)) throw new InvalidArgumentException('invalid_actor');
@@ -142,6 +142,13 @@ final class Manager3IdeaObligations
             }
             if (($actor===null || $now!==null) && !$restricted && ($evidence=Manager3IdeaInterest::evidence($row))!==null) {
                 $out[(int)$row['id']]['evidence']=$evidence;
+                // Cheap prefilter for older rows. Only the bounded sales
+                // reader can establish a date, an adjacent photo or a receipt.
+                if ($now!==null && ($evidence['interest']==='courtesy'
+                    || in_array(trim((string)$row['input_text']),['','📎 Фото'],true)
+                    || mb_stripos((string)$row['input_text'],'заброни',0,'UTF-8')!==false)) {
+                    $out[(int)$row['id']]['may_have_decision']=true;
+                }
             }
             if ($reply && $now!==null) self::legacyActivity($out[(int)$row['id']],$row,$now);
         }

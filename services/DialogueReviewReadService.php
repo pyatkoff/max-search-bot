@@ -152,7 +152,8 @@ final class DialogueReviewReadService
                     $result['coverage']['order']='manager3_scope';
                 }elseif($view['lane']==='audit'){
                     $result['coverage']['population']='current_authorized_anytour_max_telegram_manager_or_waiting_manager';
-                    $result['coverage']+=['order'=>'manager3_audit','forecast_audit'=>$view['audit']];
+                    $result['coverage']+=['order'=>'manager3_audit','forecast_audit'=>$view['categories']['audit'],
+                        'sales_attention'=>$view['categories']['attention']];
                 }else{
                     $result['coverage']+=['order'=>$view['lane']==='all'?'manager3_all':'manager3_view',
                         'positions'=>$positions,'sections'=>$sections,'sales_checks'=>$checks,'idea_lanes'=>$lanes];

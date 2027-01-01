@@ -7,6 +7,7 @@ require_once __DIR__.'/Manager3IdeaSignals.php';
 require_once __DIR__.'/Manager3IdeaReminders.php';
 require_once __DIR__.'/Manager3IdeaOrder.php';
 require_once __DIR__.'/Manager3SalesChecks.php';
+require_once __DIR__.'/Manager3SalesCoverage.php';
 require_once __DIR__.'/Manager3ForecastCalibration.php';
 
 /** A concurrent edit is transient. It must not revoke the current chat's session. */
@@ -521,9 +522,12 @@ final class Manager3IdeaFeed
         $at=$proof['at']??$input['input_at']??0;
         if ($sale) {
             $decision=$kind==='decision';
+            $unresolved=$kind==='checkout' && !empty($check['unresolved']);
+            if ($unresolved) $at=$check['at'];
             $imminent=isset($sale['idea']['offer_at']) && self::shortOfferWindow($forecast,$package,$now);
             $priority=match(true) {
                 $decision=>1,
+                $unresolved=>!empty($check['recent_decision']) ? 7 : 8,
                 !empty($check['follow_up']) && $kind==='checkout'=>2,
                 // A verified choice followed by deposit terms is stronger
                 // than a generic purchase question. A price floor without a
@@ -724,7 +728,7 @@ final class Manager3IdeaFeed
     /** Re-evaluate the exact native scope supplied by the private reader.
      * Before and after use the same cutoff and inputs. No offer, amount,
      * evidence, profile identity or sort key may cross this boundary. */
-    public static function forecastAudit(PDO $pdo,int $admin,array $ids,int $now): array
+    public static function forecastAudit(PDO $pdo,int $admin,array $ids,int $now,?array &$attention=null): array
     {
         if (!$ids || !array_is_list($ids) || count($ids)>50 || $now<1
             || $pdo!==ConversationDb::connection() || $pdo->inTransaction()
@@ -735,7 +739,8 @@ final class Manager3IdeaFeed
         if (count($rows)!==count($ids) || ManagerConversationAccessPolicy::visibleRows($admin,$rows)!==$rows
             || array_diff(array_column($rows,'channel'),['max','telegram'])) throw new Manager3IdeaChanged();
         $out=[];
-        $collect=static function($batch,$work,$inputs,$values,$settled,$entries,$gaps,$unsupported) use (&$out): void {
+        $flags=[];
+        $collect=static function($batch,$work,$inputs,$values,$settled,$entries,$gaps,$unsupported) use (&$out,&$flags,$now): void {
             $cards=array_column($entries,null,'id');
             foreach ($batch as $row) {
                 $id=(int)$row['id'];
@@ -748,6 +753,7 @@ final class Manager3IdeaFeed
                 $value=$values[$id]??null;
                 if (!$value) throw new Manager3IdeaChanged();
                 $card=$cards[$id]??null;
+                $flags[$id]=Manager3SalesCoverage::attention($work[$id],$inputs[$id]??[],$value,$card??[],$now);
                 $individual=$value['source']!=='baseline' || !empty($value['contextual']);
                 $before=$gaps[$id]??($individual?'individual':'other');
                 $after=match($value['refinement']??null) {
@@ -765,7 +771,7 @@ final class Manager3IdeaFeed
                     !in_array($card['idea_lane']??null,['sale','both'],true)=>
                         ($card['idea_lane']??null)==='urgent'?'urgent':'service',
                     default=>match($card['sort'][0]) {
-                        1=>'decision',2,3,4=>'checkout',5=>'request',8=>'review',default=>'sale',
+                        1=>'decision',2,3,4=>'checkout',5=>'request',7,8=>'review',default=>'sale',
                     },
                 };
                 $out[$id]=compact('before','after','priority');
@@ -774,6 +780,7 @@ final class Manager3IdeaFeed
         self::ranked($pdo,$admin,'admin',$rows,$now,Manager3ForecastCalibration::current($pdo,$now),$collect);
         if (count($out)!==count($ids) || Manager3ReadAccess::role($admin)!=='admin'
             || self::candidates($pdo,$admin,'admin',0,$ids)!==$rows) throw new Manager3IdeaChanged();
+        $attention=array_map(static fn($id)=>$flags[$id]??'',$ids);
         return $out;
     }
 

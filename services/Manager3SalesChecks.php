@@ -37,15 +37,13 @@ final class Manager3SalesChecks
         $allowed=$pendingDays=[];
         foreach ($rows as $row) {
             $w=$work[$row['id']];
-            // A named weekday may be six days ahead. Allow the same verified
-            // exchange through that day and the following Moscow day at most.
-            $ack=($w['evidence']['interest']??null)==='courtesy' && ($w['evidence']['at']??0)>$now-8*self::DAY;
+            $ack=($w['evidence']['interest']??null)==='courtesy';
             if ($w['needed'] && !$ack) {
                 // A genuine unanswered turn keeps its own service clock.
-                // Re-read only an exact, dated input on the day after it was due.
+                // Re-read only the original dated input after its day has ended.
                 $input=$inputs[$row['id']]??[];
                 $day=$input['booking_day']??null;
-                if ($day===null || $now<$day+self::DAY || $now>=$day+2*self::DAY
+                if ($day===null || $now<$day+self::DAY
                     || ($input['input_id']??null)!==$row['latest_message_id']
                     || ($input['input_id']??null)!==($w['evidence']['id']??0)
                     || ($input['input_at']??null)!==($w['evidence']['at']??0)
@@ -58,7 +56,8 @@ final class Manager3SalesChecks
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
                 || in_array($row['lead_stage_key'],['booking','won','lost'],true)
-                || (!isset($reminders[$row['id']]['idea']['offer_at']) && ($w['evidence']['at']??0)<=$now-30*self::DAY)
+                || (empty($w['may_have_decision']) && !isset($reminders[$row['id']]['idea']['offer_at'])
+                    && ($w['evidence']['at']??0)<=$now-30*self::DAY)
                 || ($w['evidence']['at']??0)>$now
                 || in_array($w['evidence']['interest'],['decline','pause'],true)) continue;
             $allowed[$row['id']]=$row;
@@ -117,7 +116,7 @@ final class Manager3SalesChecks
                     $out[$id]=['kind'=>'changes','at'=>$delivery[0],'priority'=>0];
                 }
                 $evidence=$work[$id]['evidence']??null;
-                if (!$evidence || $evidence['at']<=$now-30*self::DAY) continue;
+                if (!$evidence || !empty($work[$id]['new_handoff'])) continue;
                 if (($evidence['interest']??null)==='courtesy' && ($kept=self::acknowledgedDecision($row,$list,$evidence,$now))) {
                     $out[$id]=$kept+['acknowledged'=>true];
                     continue;
@@ -133,6 +132,31 @@ final class Manager3SalesChecks
                 $signal=self::review($row,$list,$evidence,$manual,$now,$reason);
                 if ($signal!==null) $out[$id]=$signal;
                 if ($reasons!==null && $reason!==null) $reasons[$id]=$reason;
+            }
+        }
+        // A restart or reopening may not append a message. Recheck the
+        // latest session boundary only for the retained decisions. A legacy
+        // wall date is enough only when it clearly predates the request.
+        $retained=array_filter($out,static fn(array $v)=>!empty($v['unresolved']));
+        if ($retained) {
+            $marks=implode(',',array_fill(0,count($retained),'?'));
+            $clock=ConversationRecordClock::sql('payload_json',$pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql');
+            $q=$pdo->prepare("SELECT conversation_id,created_at,$clock AS boundary_unix
+                FROM conversation_events WHERE id IN (SELECT MAX(id) FROM conversation_events
+                    WHERE conversation_id IN ($marks) AND event_type IN
+                    ('bot_started','ai_resumed','conversation_closed','conversation_reopened') GROUP BY conversation_id)");
+            $q->execute(array_keys($retained));
+            $zone=new DateTimeZone('Europe/Moscow');
+            while ($r=$q->fetch(PDO::FETCH_ASSOC)) {
+                $id=(int)$r['conversation_id'];
+                $at=$retained[$id]['at'];
+                if ($r['boundary_unix']!==null) {
+                    if ((int)$r['boundary_unix']<$at) continue;
+                } else {
+                    $day=Manager3IdeaObligations::calendarDay($r['created_at']);
+                    if ($day && $day<(new DateTimeImmutable('@'.$at))->setTimezone($zone)->modify('-1 day')->format('Y-m-d')) continue;
+                }
+                unset($out[$id]);
             }
         }
         return $out;
@@ -267,13 +291,25 @@ final class Manager3SalesChecks
         if ($intent['support']) return null;
         $day=$intent['booking_day']??null;
         if ($pendingDay!==null && $day!==$pendingDay) return null;
-        if ($day!==null && $now<$day+2*self::DAY && $pos<=1) {
-            // The original customer text fixes both boundaries. Only the
-            // internal check survives midnight, never a new booking date.
-            if ($now>=$day+self::DAY) return ['kind'=>'decision','at'=>$stamp,'priority'=>2,'follow_up'=>true];
+        if ($day!==null && ($pos===0 || ($sent && $pos===1))) {
+            // The booking day is not a departure or an outcome. Only the
+            // original turn can establish the end of the requested window.
+            $trip=Manager3TripFit::request($text,$stamp);
+            if (isset($trip['until']) && empty($trip['unresolved']) && $now>=$trip['until']+self::DAY) return null;
+            if ($now>=$day+self::DAY) {
+                // One high-priority day, then a lower review. The date,
+                // never a refresh or a courtesy, determines its age.
+                $result=['kind'=>'decision','at'=>$stamp,'priority'=>2,'follow_up'=>true];
+                if ($now>=$day+2*self::DAY) {
+                    $result+=['unresolved'=>true,'recent_decision'=>$now<$day+8*self::DAY];
+                }
+                return $result;
+            }
             return ['kind'=>'decision','at'=>$stamp,'priority'=>$now>=$day?0:1];
         }
-        if ($photo) return null;
+        // The narrow exception for dated decisions cannot revive other
+        // classes of old work (including an unacknowledged questionnaire).
+        if ($photo || $at<=$now-30*self::DAY) return null;
         if (($sent && $pos===1 || !$sent && $pos===0) && ($terms=self::terms($list,$now,(int)$row['manager_id']))) return $terms;
         if (!$sent && $row['first_reply']) {
             if (!$last['handoff'] || !$pos || $now-$at<self::DAY) return null;

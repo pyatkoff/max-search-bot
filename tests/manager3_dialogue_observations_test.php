@@ -52,6 +52,7 @@ $empty=['observations_total'=>0,'observations_individual'=>0,'observations_match
     'observations_sales'=>0,'observations_priced'=>0,
     'observations_compared'=>0,'observations_compared_matched'=>0,'observations_compared_sales'=>0,
     'observations_closed'=>0,'observations_closed_sales'=>0,'observations_pending'=>0,'observations_pending_sales'=>0];
+$empty+=['observations_quality_ready'=>0,'observations_brier_ppm'=>0,'observations_proxy_ready'=>0,'observations_proxy_error_bps'=>0];
 dialogueObservationCheck($report()===$empty && $capture()===1,'unconfirmed dialogue must get a first estimate');
 $general=$all();
 dialogueObservationCheck(count($general)===1 && !$general[0]['individual'] && $general[0]['source']==='baseline'

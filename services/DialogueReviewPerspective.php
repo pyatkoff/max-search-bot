@@ -34,10 +34,11 @@ trait DialogueReviewPerspective
      * private inputs may be copied to the inventory, even on a future change. */
     private function forecastCategories(int $admin,array $cards,int $asOf):array
     {
-        if (!$cards) return [];
+        if (!$cards) return ['audit'=>[],'attention'=>[]];
         $ids=array_map('intval',array_column($cards,'id'));
-        $audit=Manager3IdeaFeed::forecastAudit($this->pdo,$admin,$ids,$asOf);
-        if (count($audit)!==count($ids)) self::fail('source_changed');
+        $audit=Manager3IdeaFeed::forecastAudit($this->pdo,$admin,$ids,$asOf,$attention);
+        if (count($audit)!==count($ids) || count($attention)!==count($ids)
+            || array_diff($attention,Manager3SalesCoverage::SIGNALS)) self::fail('source_changed');
         $allowed=[
             'before'=>['individual','excluded','no_input','clock','blocked','receipt','profile','other'],
             'after'=>['individual','excluded','general','exchange','customer','outbound','activity','history','request','stage','handoff','contact','assigned','inquiry','entry','attempt','recency',
@@ -56,7 +57,7 @@ trait DialogueReviewPerspective
             }
             $result[]=$safe;
         }
-        return $result;
+        return ['audit'=>$result,'attention'=>$attention];
     }
 
     /** Positions count the original UI slots before intersecting native scope.
@@ -73,7 +74,7 @@ trait DialogueReviewPerspective
             [$cards,$next]=$this->viewScope($admin,$after,$limit,true);
             $asOf=$clock(false);
             $view['markers']=$this->activityMarkers($cards);
-            $view['audit']=$this->forecastCategories($admin,$cards,$asOf);
+            $view['categories']=$this->forecastCategories($admin,$cards,$asOf);
             if ($next) $view['next']=$this->viewCursor($admin,$connection,$key,'audit','',$next);
             return $view+['boundary'=>$next];
         }
@@ -194,7 +195,7 @@ trait DialogueReviewPerspective
         }
         if ($view['lane']==='audit') {
             return $this->viewScope($admin,$state['a'],$view['limit'],true)===[$cards,$view['boundary']]
-                && $this->forecastCategories($admin,$cards,$asOf)===$view['audit']
+                && $this->forecastCategories($admin,$cards,$asOf)===$view['categories']
                 && $this->activityMarkers($cards)===$view['markers'];
         }
         $current=Manager3Perspective::managers($this->pdo,$admin);

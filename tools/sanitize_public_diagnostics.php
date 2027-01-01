@@ -55,21 +55,38 @@ function publicManager3OutcomeGroups(array $input=[]): array
     // require all four counters from the same observation probe.
     $ledger=['observations_closed','observations_closed_sales','observations_pending','observations_pending_sales'];
     if (!array_intersect_key($input,array_flip($ledger))) $ledger=[];
+    $scores=static fn(string $p)=>[$p.'_quality_ready',$p.'_brier_ppm',$p.'_proxy_ready',$p.'_proxy_error_bps'];
+    $measured=$scores('observations');
+    $trip=['crm_trip_pending','crm_trip_pending_sales','crm_trip_matched','crm_trip_sales','crm_trip_priced',...$scores('crm_trip')];
+    if (!array_intersect_key($input,array_flip($trip))) $trip=[];
+    if (!array_intersect_key($input,array_flip($measured))) $measured=[];
     return [
         'collect'=>['validation_recorded','validation_observations','validation_matched','validation_sales'],
         'retrospective'=>['retro_closed','retro_matched','retro_sales','retro_signals','retro_signal_sales'],
         'crm'=>['crm_total','crm_total_sales','crm_closed','crm_sales','crm_priced_sales',
             'crm_bound','crm_bound_sales','crm_forecasted','crm_matched','crm_matched_sales',
-            'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps'],
-        'dialogue'=>publicManager3DialogueCounters(),
+            'crm_amount_pairs','crm_limited','crm_quality_ready','crm_brier_ppm','crm_proxy_ready','crm_proxy_error_bps',...$trip],
+        'dialogue'=>publicManager3DialogueCounters($input),
         'observations'=>['observations_total','observations_individual','observations_matched',
             'observations_sales','observations_priced','observations_compared',
-            'observations_compared_matched','observations_compared_sales',...$ledger],
+            'observations_compared_matched','observations_compared_sales',...$ledger,...$measured],
     ];
+}
+
+function publicManager3ScoresValid(array $a,string $p): bool
+{
+    $losses=$a[$p.'_matched']-$a[$p.'_sales'];
+    $quality=$losses>=10 && $a[$p.'_sales']>=10;
+    $money=$losses>=10 && $a[$p.'_priced']>=10;
+    return $losses>=0 && $a[$p.'_priced']<=$a[$p.'_sales']
+        && $a[$p.'_quality_ready']===(int)$quality && $a[$p.'_brier_ppm']<=($quality ? 1000000 : 0)
+        && $a[$p.'_proxy_ready']===(int)$money && $a[$p.'_proxy_error_bps']<=($money ? 10000 : 0);
 }
 
 function publicManager3ObservationsValid(array $a): bool
 {
+    if (isset($a['observations_quality_ready'])
+        && (!isset($a['observations_closed']) || !publicManager3ScoresValid($a,'observations'))) return false;
     if (isset($a['observations_closed'])) {
         $pending=$a['observations_pending'];
         $wins=$a['observations_pending_sales'];
@@ -116,6 +133,8 @@ function publicManager3Inventory(array $value): array
         ['priced_reviews','top_priced_offers','top_requests'],
         ['departure_estimates','fit_matches','fit_partial','fit_mismatches','top_departures','top_fit_checked','top_individual'],
         ['delivery_checks'],
+        ['sales_total','sales_top50','sales_after50','sales_above_floor','sales_unlisted','sales_unlisted_handoff',
+            'sales_outside_booking','sales_outside_soon','sales_order_errors'],
         $groups['collect'],$groups['retrospective'],
         ['recent14_open','recent14_eligible','recent14_forecasted','recent14_individual',
             'recent14_behavioural','recent14_general','recent14_missing','recent14_valued',
@@ -140,6 +159,16 @@ function publicManager3Inventory(array $value): array
             if (!is_int($count) || $count<0) return ['ok'=>false];
             $summary[$key]=$count;
         }
+    }
+    if (isset($summary['sales_total'])) {
+        $total=$summary['sales_total'];
+        if ($total>$summary['active'] || $summary['sales_top50']>50
+            || $total!==$summary['sales_top50']+$summary['sales_after50']
+            || $summary['sales_above_floor']>$summary['sales_after50']
+            || $summary['sales_unlisted_handoff']>$summary['sales_unlisted']
+            || $summary['sales_unlisted']+$total>$summary['open']
+            || $summary['sales_outside_booking']+$summary['sales_outside_soon']>$summary['sales_unlisted']+$summary['sales_after50']
+            || ($summary['ok'] && ($summary['sales_order_errors'] || $summary['sales_top50']!==min(50,$total)))) return ['ok'=>false];
     }
     if (isset($summary['all_individual'])) {
         $reasons=0;
@@ -175,7 +204,7 @@ function publicManager3Inventory(array $value): array
 }
 
 /** Separate from the trip audit. A dialogue may contain more than one trip. */
-function publicManager3DialogueCounters(): array
+function publicManager3DialogueCounters(array $input=[]): array
 {
     $keys=[];
     foreach (['closed','dated','v3','v3_strong','replay','replay_strong',
@@ -184,7 +213,12 @@ function publicManager3DialogueCounters(): array
         $keys[]='dialogue_'.$name;
         $keys[]='dialogue_'.$name.'_sales';
     }
-    return $keys;
+    $reasons=[];
+    foreach (['before_records','no_prior','prior_unverified','prior_confirmed'] as $name) {
+        $reasons[]='dialogue_'.$name;
+        $reasons[]='dialogue_'.$name.'_sales';
+    }
+    return array_intersect_key($input,array_flip($reasons)) ? [...$keys,...$reasons] : $keys;
 }
 
 function publicManager3DialogueValid(array $a): bool
@@ -192,7 +226,7 @@ function publicManager3DialogueValid(array $a): bool
     // Both independent checks must account for each eligible result exactly
     // once, including unknowns. A missing prediction cannot count as a loss.
     $wins=$losses=[];
-    foreach (publicManager3DialogueCounters() as $key) {
+    foreach (publicManager3DialogueCounters($a) as $key) {
         if (str_ends_with($key,'_sales')) continue;
         $n=$a[$key];
         $sold=$a[$key.'_sales'];
@@ -202,6 +236,8 @@ function publicManager3DialogueValid(array $a): bool
         $losses[$name]=$n-$sold;
     }
     foreach ([$wins,$losses] as $set) {
+        if (isset($set['before_records']) && $set['dated']!==$set['before_records']+$set['no_prior']
+            +$set['prior_unverified']+$set['prior_confirmed']) return false;
         if ($set['dated']>$set['closed'] || $set['v3_strong']>$set['v3']
             || $set['replay_strong']>$set['replay']
             || $set['dated']!==$set['v3']+$set['v3_missing']+$set['v3_invalid']+$set['v3_late']+$set['v3_expired']
@@ -214,6 +250,13 @@ function publicManager3DialogueValid(array $a): bool
 /** Anonymous counts only. No small-sample scores, transaction amounts or private keys. */
 function publicManager3ComparisonValid(array $a): bool
 {
+    if (isset($a['crm_trip_matched'])) {
+        $wins=$a['crm_trip_sales']+$a['crm_trip_pending_sales'];
+        $losses=$a['crm_trip_matched']+$a['crm_trip_pending']-$wins;
+        if (!publicManager3ScoresValid($a,'crm_trip') || $a['crm_trip_pending_sales']>$a['crm_trip_pending']
+            || $wins>$a['crm_bound_sales'] || $losses>$a['crm_bound']-$a['crm_bound_sales']
+            || $a['crm_trip_priced']>$a['crm_priced_sales']) return false;
+    }
     $losses=$a['crm_matched']-$a['crm_matched_sales'];
     $priced=$a['crm_amount_pairs']-$losses;
     $quality=$losses>=10 && $a['crm_matched_sales']>=10;
