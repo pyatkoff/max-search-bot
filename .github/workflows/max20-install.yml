@@ -18,5 +18,5 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          SOURCE_SHA: 42bb613f37164f7cf04fa99b37a873a9bf93040e0349a610e9e5befcfdbc1e50
+          SOURCE_SHA: e96bd7bdb3fcda847b738f9e5ea50b02bca0854af4630182eca68df76a4501a6
         run: /usr/bin/python3 -I -B ops/max20/runner.py
