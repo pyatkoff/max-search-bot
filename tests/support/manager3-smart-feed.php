@@ -1158,10 +1158,17 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $seed(412,'working',1,$ask,null,$soon);
     $fit=$read();
     $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
-    preparedReplyCheck('Same-price reviews prefer the matching nearby trip, and a costly different country stays last',
-        array_keys($fit)===[412,411,410,409] && $fit===$read()
-        && array_column($audit['dialogues'],'dialogue_id')===['412','411','410','409']
+    preparedReplyCheck('Both matching weeks precede the wrong duration, nearer match first and wrong country last',
+        array_keys($fit)===[412,410,411,409] && $fit===$read()
+        && array_column($audit['dialogues'],'dialogue_id')===['412','410','411','409']
         && array_keys($fit[412])===['action','reason','ghost','offer_at']);
+    $wrongDuration=str_replace('7 ночей','5 ночей',$soon);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote(str_replace('230','900',$wrongDuration))." WHERE id=41101");
+    preparedReplyCheck('Even an expensive short alternative cannot lift a seven-night request above a matching week',
+        str_contains($wrongDuration,'230') && $read()===$fit
+        && array_column($reader->inventory(2,$family,['cursor'=>$cursor])['dialogues'],'dialogue_id')
+            ===['412','410','411','409']);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($wrongDuration)." WHERE id=41101");
     $offers=$reader->inventory(2,$family)['manager3_offers']['start_cursor'];
     $pageCursor=$offers;$reviews=[];$passes=0;
     do{
