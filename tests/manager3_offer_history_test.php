@@ -82,6 +82,37 @@ $db->exec("UPDATE messages SET text=REPLACE(text,'из Казани','из Мо�
 $away=$project($question);
 $check(($away['fit'] ?? null)==='mismatch' && $away['value_rub']<$missed['value_rub'],
     'a conflicting departure city reduces the same forecast before pagination');
+// A verified origin conflict must survive uncertainty about a child's tariff.
+(static function() use ($db,$now,$message,$current,$stamp,$check):void {
+    require_once __DIR__.'/../services/Manager3IdeaFeed.php';
+    require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
+    $db->exec('SAVEPOINT family_price; DELETE FROM messages WHERE conversation_id=10');
+    $sent=$now-3*86400;
+    $at=$sent-1000;
+    $i=80;
+    foreach (['date'=>'25.12.2026','city'=>'Н.новгород','country'=>'Дубай','adults'=>'2 взрослых 2 ребенка 11лет7 лет','nights'=>'6_7'] as $field=>$answer) {
+        $message->execute([++$i,10,'outbound','ai',ModeledConversionQuestionnaireContext::QUESTIONS[$field],$stamp(++$at),null,null]);
+        $message->execute([++$i,10,'inbound','customer',$answer,$stamp(++$at),'user10','got'.$i]);
+    }
+    $foreign="✈️ из Москвы → ОАЭ, Дубай\n📅 25.12 на 🌙 6 ночей\n🌴 Palm Beach 4*\n🛌 Standard, 2 взрослых 2 ребенка (возраст 11, 7)\n🍽 AI\n🔥 940 000 RUB";
+    $message->execute([100,10,'outbound','manager',$foreign,$stamp($sent,['_manager_reply_boundary'=>[
+        'version'=>1,'customer_message_id'=>$i,'request_event_id'=>0]]),'7','sent100']);
+    $options=(new ReflectionMethod(Manager3IdeaOutreach::class,'options'))->invoke(null,$foreign,$sent,$now);
+    $r=$current[10]+['project_key'=>'anytour','lead_outcome'=>'open'];
+    $signal=['evidence'=>['id'=>$i,'at'=>$at,'interest'=>null]];
+    $contact=['last_touch'=>$sent,'package_rub'=>940000,'selection_sent'=>true,'options'=>$options];
+    $packages=[];
+    $delivery=(new ReflectionMethod(Manager3IdeaReminders::class,'delivery'))->invokeArgs(null,[$r,$contact,$now,&$packages]);
+    $bad=Manager3IdeaValue::forecasts($db,[$r],[10=>$signal],$now,$done,$packages,$holes,true)[10];
+    $key=(new ReflectionMethod(Manager3IdeaFeed::class,'salesKey'))->invoke(null,10,null,$delivery,$signal,$bad,
+        $bad['value_rub'],$packages[10],$now,null);
+    $check($bad['fit']==='mismatch' && $bad['historical_fit'] && $bad['offer_window_conflict']
+        && $bad['base_rub']===10000 && !isset($bad['priced']) && !isset($bad['days']) && !isset($bad['deadline_days'])
+        && $bad['value_rub']>0 && $bad['value_rub']<700 && $key[0]===-$bad['value_rub'] && $key[1]===8
+        && $delivery['turn']===null && !$delivery['idea']['ghost'] && $delivery['idea_next']==='review',
+        'incomplete child tariff cannot restore the price or urgency of an incompatible route');
+    $db->exec('ROLLBACK TO family_price; RELEASE family_price');
+})();
 $check(!$project(['restricted'=>true]) && !$project(['support'=>true])
     && !isset($project([])['fit']),'no carry-over across restrictions or new handoff');
 $db->exec("UPDATE messages SET text=REPLACE(REPLACE(text,'27.01','12.01'),'из Москвы','из Казани') WHERE id=99");

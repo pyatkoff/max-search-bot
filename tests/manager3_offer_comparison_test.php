@@ -139,6 +139,58 @@ foreach (['11.01.26','31.02.27','11.01.27?','11.01.27 или 14.01.27','11.01.27
     $run([...array_replace($corrected,[3=>['customer',$unclear]]),$later],'unverified');
 }
 $run([...array_replace($corrected,[2=>['ai',$prompt('12.01','18.01')]]),$later],'unverified');
+// A verified direct quote is compared before historical messages. Both
+// readers must respect the same period, even when only later answers fit.
+(static function()use($qa,$now,$run,$prompt,$later,$earlier):void {
+    $pairs=new ReflectionMethod(Manager3TripAnswers::class,'pairs');
+    $direct=static function(array $form,array $offer,string $expected,?int $missing=null)use($pairs,$now) {
+        $rows=$refs=[];
+        foreach ($form as $i=>[$role,$text]) {
+            $refs['message:journal:'.($i+1)]=true;
+            $rows[]=$i===$missing ? null : ['journal_id'=>$i+1,'sender_type'=>$role,'body'=>$text,
+                'at'=>$now-1000+10*$i,'meta'=>'{}','direction'=>$role==='customer'?'inbound':'outbound'];
+        }
+        $request=$pairs->invoke(null,array_reverse($rows),$refs,false,false,true);
+        $options=Manager3IdeaOutreach::comparisonOptions($offer[1],$now-300);
+        $actual=Manager3TripFit::compare($request,$options,$now)['fit']??'unknown';
+        if ($actual!==$expected) throw new RuntimeException("direct questionnaire $actual, expected $expected");
+    };
+    $hotel=['ai',"Помогу подобрать тур в Hotel Spa.\n\nКогда планируете отдых? Можно указать примерные даты."];
+    $form=[$hotel,['customer','12.01.27-17.01.27'],['ai',$prompt('12.01.2027','17.01.2027')],['customer','11.01.27'],
+        ['ai',$qa['city']],['customer','Казань'],['ai',$qa['adults']],['customer','2'],
+        ['ai',$qa['children']],['customer','1'],['ai','Сколько лет детям?'],['customer','4'],
+        ['ai',$qa['nights']],['customer','6']];
+    $old='Вам нужно вылететь 12.01.2027 и вернуться 17.01.2027 или можно вылететь в любой день с 12.01.2027 по 17.01.2027?';
+    foreach ([$form[2][1],$old] as $q) {
+        $form[2][1]=$q;
+        foreach ([[$later,'partial'],[$earlier,'match']] as [$offer,$fit]) {
+            $offer[1]=str_replace('2 взрослых','2 взрослых 1 ребенок (возраст 4)',$offer[1]);
+            $direct($form,$offer,$fit);
+            $run([...$form,['ai','Запрос передан'],$offer],'compared',$fit,true);
+            foreach ([0,1,2,3] as $missing) $direct($form,$offer,'unknown',$missing);
+        }
+    }
+    $window=[['ai',"Здравствуйте! 👋\nКогда планируете отдых? Можно указать примерные даты."],
+        ['customer','12.01 по 17.01'],['ai',$prompt('12.01.2027','17.01.2027')],['customer','Любой вылет'],
+        ['ai',$qa['city']],['customer','Казань'],['ai',$qa['country']],['customer','Египет'],
+        ['ai',$qa['adults']],['customer','2'],['ai',$qa['children']],['customer','Нет'],
+        ['ai',$qa['nights']],['customer','4-7']];
+    $inside=['manager',str_replace('12.01','14.01',$later[1])];
+    $trip=array_replace($window,[3=>['customer','Даты поездки']]);
+    $short=['manager',str_replace('6+1','4+1',$later[1])];
+    foreach ([[$window,$inside,'match'],[$window,$earlier,'partial'],[$trip,$short,'match'],
+        [$trip,$later,'partial'],[$trip,$inside,'partial']] as [$data,$offer,$expected]) {
+        $direct($data,$offer,$expected);
+        $run([...$data,$offer],'compared',$expected,true);
+    }
+    foreach (['Краби','Китай,Турция'] as $name) {
+        $ambiguous=array_replace($window,[7=>['customer',$name],13=>['customer','5']]);
+        $direct($ambiguous,$inside,'partial');
+        $run([...$ambiguous,$inside],'compared','partial');
+        $direct(array_replace($ambiguous,[13=>['customer','6']]),$inside,'unknown');
+        $direct($ambiguous,$inside,'unknown',2);
+    }
+})();
 $period[3]=['customer','Любой вылет'];
 $run([...$period,$cheaper],'compared','match',true);
 $period[2]=['ai',$prompt('12.01','23.01')];

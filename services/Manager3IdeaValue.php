@@ -309,9 +309,26 @@ final class Manager3IdeaValue
             }
             $fit=$record['fit'];
             $out[$id]['fit']=$fit;
+            $item=$check[$id];
+            // An uncertain child tariff can withhold a positive comparison
+            // even when a different origin is certain. The latest verified
+            // reply still documents demand, but its incompatible package
+            // cannot supply either a price or a countdown. Recompute from
+            // the customer's own facts without reviving an earlier quote.
+            if ($fit==='mismatch' && $record['offer_id']===$record['latest_id']
+                && !empty($out[$id]['priced']) && $out[$id]['source']==='baseline'
+                && isset($item['review'],$item['reply_at'],$item['context'])
+                && $item['reply_at']>=$now-self::ACTIVITY_WINDOW && $item['reply_at']<=$now) {
+                // Keep the observed request for a review, erase the quote.
+                $item['review']=[];
+                $request=self::answered($item,$now);
+                $p=min($out[$id]['probability'],$request['probability']);
+                unset($out[$id]['priced'],$out[$id]['days'],$out[$id]['deadline_days']);
+                $out[$id]=self::estimate($p,'baseline',$request['base_rub'])
+                    + ['offer_window_conflict'=>true]+$request+$out[$id];
+            }
             if ($record['fresh'] && in_array($fit,['partial','mismatch'],true)) $out[$id]=self::withoutQuote($out[$id]);
             if (!$record['fresh']) $out[$id]['historical_fit']=true;
-            $item=$check[$id];
             // A fresh answer may amend suitability, but a change of topic,
             // a refusal or a pause cannot revive the sales opportunity.
             if (!$record['fresh'] || !empty($item['new_handoff']) || isset($inputs[$id]['idea_preview'])
@@ -516,6 +533,12 @@ final class Manager3IdeaValue
             if ($outside || in_array($option['fit']??null,['partial','mismatch'],true)) {
                 unset($extra['priced']);
                 $extra['offer_window_conflict']=true;
+                // A short final answer (e.g. number of nights) need not
+                // repeat a complete, verified request. This flag is private
+                // to the internal review and never opens a customer turn.
+                if ($current && isset($item['reply_at'],$trip['from'],$trip['until'],$trip['min_nights'],$trip['adults'])
+                    && $trip['from']>$now && $trip['until']>=$trip['from'] && empty($trip['unresolved'])
+                    && $trip['adults']>0 && $trip['min_nights']>0) $extra['review_request']=true;
                 $base=ModeledConversionDealValue::UNKNOWN_BASE;
                 if ($current && $provisional && isset($trip['budget']) && $trip['budget']>=10000
                     && $trip['budget']<=10000000) {

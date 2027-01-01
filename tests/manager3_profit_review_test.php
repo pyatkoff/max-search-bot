@@ -37,6 +37,27 @@ $assert($read(['fit'=>'unknown'],['estimate_only'=>true,'inspection'=>true])===$
 $assert(!$read([],['at'=>$now-14*$day-1]),'old receipt');
 $assert(!$read([],['at'=>$now-5*3600]),'customer has time to reply');
 $assert(!$read([],['options'=>[['departure'=>$now-1]+$option]]),'expired trip');
+$conflict=['fit'=>'partial','priced'=>false,'offer_window_conflict'=>true];
+$receipt=['inspection'=>true];
+$assert($read($conflict,$receipt)===$review && $read(['fit'=>'mismatch']+$conflict,$receipt)===$review,
+    'a documented discrepancy needs a private review after discarding its total');
+$short=['evidence'=>['interest'=>null]+$work['evidence']];
+$adjust=new ReflectionMethod(Manager3IdeaValue::class,'adjust');
+$form=['fresh'=>false,'reply_at'=>$last,'review'=>['fit'=>'partial','departure'=>$date+$day]+$option,
+    'context'=>['age'=>10*$day,'interest'=>'request','trip'=>['from'=>$date,'until'=>$date,'adults'=>2,'min_nights'=>7]]];
+$quote=$adjust->invoke(null,Manager3IdeaValue::general(),$form,$now);
+$assert(!empty($quote['review_request']) && empty($quote['priced']) && $read($quote+['priced'=>false],$receipt,$short)===$review,
+    'confirmed form survives a different departure even if the last answer was just the night count');
+$form['context']['trip']['unresolved']=true;
+$assert(empty($adjust->invoke(null,Manager3IdeaValue::general(),$form,$now)['review_request']),
+    'uncertain dates cannot grant a review');
+$assert(!$read($conflict) && !$read(['priced'=>true]+$conflict,$receipt)
+    && !$read(['historical_fit'=>true]+$conflict,$receipt)
+    && !$read($conflict,['options'=>[['departure'=>$now-1]+$option]]+$receipt)
+    && !$read($conflict,['at'=>$now-10*3600]+$receipt)
+    && !$read($conflict,$receipt,['evidence'=>['interest'=>null]+$work['evidence']])
+    && !$read($conflict,$receipt,['evidence'=>['interest'=>'pause']+$work['evidence']]),
+    'a conflict alone cannot recover a dormant, expired, unverified or superseded request');
 foreach ([['fit'=>'mismatch'],['offer_window_conflict'=>true],['historical_fit'=>true],
     ['offer_date_changed'=>true],['history_only'=>true],['aged'=>true],['sales_check'=>'party'],
     ['priced'=>false],['value_rub'=>0],['days'=>0]] as $v) $assert(!$read($v),'unusable estimate');

@@ -166,8 +166,8 @@ final class Manager3IdeaReminders
             || !in_array($input['interest'] ?? null,[null,'request','offer','booking'],true)
             || !empty($input['trip']['unresolved']) || ($input['end'] ?? PHP_INT_MAX)<=$now) return null;
 
-        if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['priced']) || empty($forecast['contextual'])
-            || ($forecast['days'] ?? 0)<1 || ($forecast['value_rub'] ?? 0)<1 || !empty($forecast['offer_window_conflict'])
+        if (($forecast['source'] ?? null)!=='baseline' || empty($forecast['contextual'])
+            || ($forecast['days'] ?? 0)<1 || ($forecast['value_rub'] ?? 0)<1
             || !empty($forecast['historical_fit']) || !empty($forecast['offer_date_changed']) || isset($forecast['sales_check'])
             || !empty($forecast['aged']) || !empty($forecast['behavioural']) || !empty($forecast['history_only'])) return null;
 
@@ -177,6 +177,21 @@ final class Manager3IdeaReminders
         $quiet=$now-$last;
         if ($quiet<6*3600 || $quiet>Manager3IdeaValue::ACTIVITY_WINDOW) return null;
         $fit=$forecast['fit']??'unknown';
+        // A genuine request can still need a corrected selection. Only a
+        // verified recent delivery with the conflicting price already removed
+        // can produce this internal review. Never copy a deadline or an amount.
+        if (!empty($forecast['offer_window_conflict']) || empty($forecast['priced'])) {
+            if ($quiet<self::DAY || empty($estimate['inspection']) || empty($forecast['offer_window_conflict'])
+                || !empty($forecast['priced']) || !in_array($fit,['partial','mismatch'],true)
+                || (!in_array($input['interest']??null,['request','offer','booking'],true)
+                    && empty($forecast['review_request']))) return null;
+            foreach ($estimate['options'] as $option) {
+                if (is_int($option['departure']??null) && $option['departure']>$now
+                    && is_int($option['amount']??null) && $option['amount']>=10000)
+                    return self::review($row,['last_touch'=>$last]);
+            }
+            return null;
+        }
         if ($quiet<self::DAY && ($forecast['days']>7 || $fit!=='match' || !empty($estimate['estimate_only'])
             || $forecast['value_rub']<=Manager3IdeaValue::general()['value_rub'])) return null;
         // Without confirmed fit, only inspect the manager's own delivery
