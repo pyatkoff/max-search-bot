@@ -672,6 +672,17 @@ final class Manager3IdeaFeed
                 $entry['urgent_signal'] = isset($work[$id]['series_reason'])
                     ? in_array($work[$id]['series_reason'],['support','booking'],true)
                     : Manager3IdeaSignals::blocksDeferral($inputs[$id]['sol'] ?? null);
+                // Only a quiet review of our own delivered selection can be checked.
+                // Never silence an unanswered turn, first contact, checkout or short departure.
+                if ($role==='manager' && (int)$row['manager_id']===$actor && ($entry['idea_lane']??null)==='sale'
+                    && $entry['idea']['action']==='check_offer' && !$w['needed'] && !$w['restricted']
+                    && !$entry['urgent_signal'] && $w['task_id']===null && empty($w['new_handoff'])
+                    && min($forecast['deadline_days']??PHP_INT_MAX,$forecast['days']??PHP_INT_MAX)>3
+                    && (isset($entry['idea']['offer_at']) || in_array($entry['idea']['sales_check']??null,
+                        ['changes','opportunity','date','origin','party'],true))) {
+                    $entry['review_key']=[$entry['idea']['sales_check']??'offer',$entry['idea']['offer_at']??null,
+                        $forecast['fit']??null,$w['evidence']['id']??null];
+                }
                 $ranked[] = $row + $entry;
             }
         }

@@ -73,6 +73,8 @@ final class Manager3ReadV1
         [$data] = self::project('ideas', $snapshot, $binding, '', $salesChecks);
         foreach ($data['conversations'] as &$row) {
             unset($row['fresh_question'], $row['fresh_deadline']);
+            if (!empty($row['review']['until'])) $row['review']['version']=str_repeat('0',64);
+            else unset($row['review']);
             if (!empty($row['defer_until'])) {
                 // Preserve the v1 timer shape without exposing the owner's write revision.
                 $row['defer_version'] = str_repeat('0',64);
@@ -342,6 +344,17 @@ final class Manager3ReadV1
                     if ($idea['reason'] === 'urgent' || isset($idea['at'])
                         || in_array($idea['action'], ['promise','task','assign','review'], true)) {
                         unset($entry['defer_version'], $entry['defer_now'], $entry['defer_until']);
+                    }
+                    // This is a private review of an existing offer, never a reply turn.
+                    $review=$row['review']??null;
+                    if (is_array($review) && $entry['next_action']==='review' && $entry['priority_reason']==='recent'
+                        && !isset($entry['delivery_check']) && !isset($idea['unanswered'])
+                        && is_string($review['version']??null) && preg_match('/\A[0-9a-f]{64}\z/',$review['version'])
+                        && is_int($review['now']??null) && $review['now']>0 && is_int($review['deadline']??null)
+                        && $review['deadline']>$review['now'] && $review['deadline']<=$review['now']+86400
+                        && (($review['until']??null)===0 && ($entry['idea_lane']??null)==='sale' && $idea['action']==='check_offer'
+                            || ($review['until']??null)===$review['deadline'] && isset($idea['backlog']))) {
+                        $entry['review']=self::fields($review,['version','until','now','deadline']);
                     }
                     $entry['idea'] = $idea;
                 }

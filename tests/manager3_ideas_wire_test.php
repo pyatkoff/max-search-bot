@@ -197,6 +197,20 @@ $app->page=['ideas_total'=>3,'backlog_total'=>1,'conversations'=>[
 ]]+$app->page;
 if ($read($app,true)[0]!=$app->page) throw new LogicException('review page projection');
 $original=$app->page;
+$receipt=['now'=>123,'deadline'=>28800,'until'=>0,'version'=>str_repeat('c',64)];
+foreach ([1,2] as $slot) {
+    $item=&$app->page['conversations'][$slot];
+    if ($slot===1) $item['idea_lane']='sale';
+    $item['review']=$receipt;
+    if ($slot===2) $item['review']['until']=$receipt['deadline'];
+    $extension->page=$app->page+['view_manager_id'=>8];
+    if ($read($app,true)[0]['conversations'][$slot]!=$item ||
+        isset($read($app,false)[0]['conversations'][$slot]['review']) ||
+        ($perspective($extension,8)['conversations'][$slot]['review']??null)!=
+            ($slot===2 ? ['version'=>str_repeat('0',64)]+$item['review'] : null)) throw new LogicException('personal offer check');
+    unset($item);
+}
+$app->page=$original;
 $app->page['lane_offsets']=['active'=>40,'urgent'=>20,'service'=>40];
 foreach (['sale','urgent','both','service'] as $lane) {
     $app->page['conversations'][0]+=['value_rub'=>90000,'priority_score'=>23];

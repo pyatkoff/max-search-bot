@@ -16,11 +16,28 @@ final class Manager3IdeaDeferral
         $inbox = (new Manager3ReadHost($start))->connect()->inbox($csrf, $binding, $id);
         $actor = $inbox['viewer_id'];
         $entry = array_column($inbox['conversations'], null, 'id')[$id] ?? null;
-        if (!$entry || $entry['priority_reason'] !== 'recent' || $entry['next_action'] !== 'reply'
-            || !isset($entry['latest_message_id'])) self::deny(409);
-        if (($entry['queue_reason'] ?? null)==='support') self::deny(409);
-        if (!isset($entry['defer_version'])) self::deny(503);
-        if (!hash_equals($entry['defer_version'], $version)) self::deny(409);
+        $reviewKey=null;
+        if (in_array($action,['check','reopen'],true)) {
+            // Recompute the exact owner's offer, including its delivery and deadlines.
+            // The classifier runs before taking any locks. The transaction below
+            // independently rechecks the identity, tail, event, task and revision.
+            if (!$entry || Manager3ReadAccess::role($actor)!=='manager') self::deny(409);
+            require_once __DIR__.'/Manager3IdeaFeed.php';
+            try {
+                $cards=Manager3IdeaFeed::page(ConversationDb::connection(),$actor,'manager',gmdate('Y-m-d H:i:s'),liveIds:[$id]);
+            } catch (Manager3IdeaChanged $changed) {
+                self::deny(409);
+            }
+            if (!isset($cards[0]['review']) || (int)$cards[0]['id']!==$id
+                || !hash_equals($cards[0]['review']['version'],$version)) self::deny(409);
+            $reviewKey=$cards[0]['review_key'];
+        } else {
+            if (!$entry || $entry['priority_reason'] !== 'recent' || $entry['next_action'] !== 'reply'
+                || !isset($entry['latest_message_id'])) self::deny(409);
+            if (($entry['queue_reason'] ?? null)==='support') self::deny(409);
+            if (!isset($entry['defer_version'])) self::deny(503);
+            if (!hash_equals($entry['defer_version'], $version)) self::deny(409);
+        }
 
         // The inbox releases the PHP session. Reacquire it before opening the
         // transaction and hold it through commit so logout serializes with this write.
@@ -32,7 +49,7 @@ final class Manager3IdeaDeferral
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !$pdo->beginTransaction()) self::deny(503);
             try {
-                $fields = self::save($pdo, $actor, $id, $binding, $action, $version);
+                $fields = self::save($pdo, $actor, $id, $binding, $action, $version, $reviewKey);
                 if (!$pdo->commit()) self::deny(503);
                 return ['ok'=>true, 'viewer_id'=>$actor] + $fields;
             } finally {
@@ -43,10 +60,12 @@ final class Manager3IdeaDeferral
         }
     }
 
-    private static function save(PDO $pdo, int $actor, int $id, string $binding, string $action, string $version): array
+    private static function save(PDO $pdo, int $actor, int $id, string $binding, string $action, string $version,
+        ?array $reviewKey=null): array
     {
         $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
-        $q = $pdo->prepare("SELECT c.id,c.project_key,c.source_id,c.channel,c.manager_id,c.customer_id,
+        $extra=$reviewKey===null ? '' : 'c.lead_stage_key,c.lead_outcome,';
+        $q = $pdo->prepare("SELECT $extra c.id,c.project_key,c.source_id,c.channel,c.manager_id,c.customer_id,
                 c.customer_channel_id,c.status,c.started_at,c.last_message_at
             FROM conversations c JOIN customers cu ON cu.id=c.customer_id
             WHERE c.id=? AND ".Manager3ReadAccess::openPredicate($pdo).$lock);
@@ -69,6 +88,13 @@ final class Manager3IdeaDeferral
             || Manager3IdeaSignals::intent($message['text'],$meta)['support']
             || self::urgentSignal($pdo, $id, $message, $lock)) self::deny(409);
         $row += $message;
+        if ($reviewKey!==null) {
+            if ($role!=='manager' || $message['sender_type']!=='manager' || $message['direction']!=='outbound') self::deny(409);
+            $q=$pdo->prepare("SELECT id FROM conversation_events WHERE conversation_id=? ORDER BY id DESC LIMIT 1$lock");
+            $q->execute([$id]);
+            $row['review_event']=$q->fetchColumn() ?: null;
+            $row['review_key']=$reviewKey;
+        }
         // A task without a date can also represent a promise. Pin the task
         // range and reject the decision even if it appeared after admission.
         $owner = $role === 'manager' ? ' AND assigned_manager_id=?' : '';
@@ -83,11 +109,17 @@ final class Manager3IdeaDeferral
         $previous = $q->fetch(PDO::FETCH_ASSOC) ?: null;
         $now = time();
         [$question, $current] = Manager3InboxSnapshot::deferral($actor, $role, $row, $previous, $now);
-        $active = $current['defer_until'] !== 0;
-        if (!hash_equals($current['defer_version'], $version)
-            || $action !== ($active ? 'restore' : 'defer')) self::deny(409);
-
-        $until = $active ? 0 : $now + Manager3InboxSnapshot::DEFERRAL_SECONDS;
+        if ($reviewKey!==null) {
+            $active=$current['review']['until']!==0;
+            if (!hash_equals($current['review']['version'],$version)
+                || $action!==($active?'reopen':'check')) self::deny(409);
+            $until=$active ? 0 : $current['review']['deadline'];
+        } else {
+            $active = $current['defer_until'] !== 0;
+            if (!hash_equals($current['defer_version'], $version)
+                || $action !== ($active ? 'restore' : 'defer')) self::deny(409);
+            $until = $active ? 0 : $now + Manager3InboxSnapshot::DEFERRAL_SECONDS;
+        }
         $revision = (int)($previous['revision'] ?? 0) + 1;
         if ($previous) {
             $q = $pdo->prepare('UPDATE manager3_idea_deferrals SET question_hash=?,revision=?,until_utc=?

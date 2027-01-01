@@ -35,6 +35,29 @@ declare(strict_types=1);
     };
     preparedReplyCheck('Only a private review follows a single receipted greeting without a substantive answer',
         $private($now) && $check($now)['departure_days']===177 && !$check($touch+$day-1) && !$check($touch+14*$day+1));
+    $reviewAt=$touch+$day;
+    foreach (['Сейчас подберу варианты.', 'Сейчас проверю подходящие варианты и вернусь с предложениями.',
+        'Здравствуйте! Я подключился к вашему запросу и сейчас помогу с подбором.',
+        'Здравствуйте! Я подключилась к вашему запросу и сейчас помогу с подбором.',
+        'Добрый день! Менеджер подключилась. Сейчас подберу варианты.'] as $i=>$holding) {
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($holding)." WHERE id=92102");
+        preparedReplyCheck("A first holding reply restores a private review only after one quiet day $i",
+            !$check($reviewAt-1) && $private($reviewAt) && $check($touch+7*$day-1) && !$check($touch+7*$day));
+    }
+    $pdo->mutate("INSERT INTO messages VALUES(92103,921,'outbound','manager','Отправила подборку.',
+        '".$utc($touch+60)."','telegram',".$pdo->quote($stamp($touch+60)).",'1','done')");
+    preparedReplyCheck('A later answer ends the first holding review',!$check($reviewAt+$day));
+    $pdo->mutate("DELETE FROM messages WHERE id=92103;
+        UPDATE messages SET external_message_id='' WHERE id=92102");
+    preparedReplyCheck('A holding reply needs a delivery receipt',!$check($reviewAt));
+    foreach (['Подскажите, пожалуйста, какой бюджет ориентировочно планируете на поездку?',
+        'Сейчас подберу варианты. На какие даты нужен расчёт?', 'Сейчас подберу варианты, если решите поехать.',
+        'Сейчас подберу варианты. Ссылка на подборку https://example.invalid/tours',
+        'Уже подобрала варианты.', 'Сейчас подберу варианты?'] as $i=>$answer) {
+        $pdo->mutate("UPDATE messages SET text=".$pdo->quote($answer).",external_message_id='ok' WHERE id=92102");
+        preparedReplyCheck("A question, condition or actual answer is not a holding reply $i",
+            ($check($reviewAt)['kind']??null)!=='first_check');
+    }
     $pdo->mutate("UPDATE messages SET text='Добрый день! Уже отправил подборку' WHERE id=92102");
     preparedReplyCheck('A substantive response cannot be interpreted as a greeting',!$check($now));
     $pdo->mutate("UPDATE messages SET text=".$pdo->quote($greeting).",external_message_id='' WHERE id=92102");
@@ -74,6 +97,11 @@ declare(strict_types=1);
         && $check($now)['departure_days']===1 && !$check($at+3*$day-1));
     $expected=static fn()=>Manager3IdeaFeed::indexBatch($pdo,2,[921],$now)[921][1];
     $waiting=$expected();
+    $pdo->mutate("UPDATE conversations SET status='waiting_manager',manager_id=NULL WHERE id=921");
+    preparedReplyCheck('An imminent unanswered form remains a private review before assignment in both views',
+        $check($now) && $private($now) && $check($today)['departure_days']===1
+        && !$check($at+3*$day-1) && !$check($midnight+$day));
+    $pdo->mutate("UPDATE conversations SET status='manager',manager_id=1 WHERE id=921");
     $done=$stamp($at+30,['current'=>['through_request_event_id'=>4921,'through_message_id'=>92112]]);
     $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,actor_id,payload_json)
         VALUES(4922,921,'manager_reply_queue','manager',1,".$pdo->quote($done).")");

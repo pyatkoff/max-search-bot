@@ -60,8 +60,12 @@ final class Manager3SalesChecks
                     $waitingForms[$row['id']]=true;
                 } else continue;
             }
-            if ($w['restricted'] || !$row['manager_id']
-                || !$row['customer_channel_id'] || $row['status']!=='manager'
+            // A handoff can still be awaiting assignment at the three-day
+            // boundary. Admit only the imminent form check below, never a reply.
+            $unassignedForm=isset($waitingForms[$row['id']]) && $row['status']==='waiting_manager'
+                && $row['manager_id']===null;
+            if ($w['restricted'] || !$row['customer_channel_id']
+                || (!$unassignedForm && (!$row['manager_id'] || $row['status']!=='manager'))
                 || !in_array($row['channel'],['max','telegram'],true)
                 || !in_array($row['lead_outcome'],[null,'open'],true)
                 || in_array($row['lead_stage_key'],['booking','won','lost'],true)
@@ -277,6 +281,17 @@ final class Manager3SalesChecks
         return ['kind'=>'terms','at'=>$q[0],'priority'=>2]+($selected?['selected'=>true]:[]);
     }
 
+    /** A holding reply confirms receipt only. Never match a prefix of a
+     * selection, a clarification or a conditional offer. No task is inferred. */
+    private static function holdingReply(string $answer): bool
+    {
+        return preg_match('~\A(?:(?:здравствуйте|добрый (?:день|вечер)|доброе утро)[ .,!–—-]+'
+            .'(?:менеджер подключил(?:ся|ась)[ .,!–—-]+)?)?'
+            .'(?:я подключил(?:ся|ась) к вашему запросу и сейчас помогу с подбором'
+            .'|сейчас (?:подберу (?:подходящие )?варианты|проверю (?:подходящие )?варианты и вернусь с предложениями))'
+            .'[.!…]*\z~iuD',$answer)===1;
+    }
+
     /** A greeting is a receipt, never a selection. The first actual send
      * and session boundary are checked for all retained rows in one query.
      * Only a single unambiguous customer date can affect the private estimate. */
@@ -446,7 +461,8 @@ final class Manager3SalesChecks
         if (($sent && $pos===1 || !$sent && $pos===0) && ($terms=self::terms($list,$now,(int)$row['manager_id']))) return $terms;
         if (!$sent && $row['first_reply']) return self::firstCheck($list,$evidence,$now,true);
         if ($sent && $age>=self::DAY && $age<=14*self::DAY && !$manual
-            && preg_match('~\A(?:здравствуйте|добрый (?:день|вечер)|доброе утро)[ .,!–—-]*(?:менеджер подключил(?:ся|ась)[.!]*)?\z~iu',$reply[2])) {
+            && (preg_match('~\A(?:здравствуйте|добрый (?:день|вечер)|доброе утро)[ .,!–—-]*(?:менеджер подключил(?:ся|ась)[.!]*)?\z~iu',$reply[2])
+                || ($age<Manager3IdeaObligations::PROMISE_AGE && self::holdingReply($reply[2])))) {
             return self::firstCheck($list,$evidence,$now,false,$reply);
         }
         if (!$sent) {

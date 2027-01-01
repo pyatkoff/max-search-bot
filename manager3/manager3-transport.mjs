@@ -1,4 +1,4 @@
-import {manager3DecisionLabel, manager3PerspectiveLabel, latestQuestion, parseIdeaDeferral} from './manager3-reader.mjs';
+import {manager3DecisionLabel, manager3PerspectiveLabel, latestQuestion, parseIdeaDeferral, parseOfferReview} from './manager3-reader.mjs';
 
 // The watch and ordinary read adapter share receipts only inside one admitted
 // connection. Never look up a transcript by conversation ID alone.
@@ -420,7 +420,7 @@ function manager3Deferrals({currentSession,fetchImpl,onDenied,signal:lifetime}) 
     try {
       requireFields(input,['action','conversation_id','version']);
       const {action,conversation_id,version}=input;
-      if (!['defer','restore'].includes(action) || !Number.isSafeInteger(conversation_id) || conversation_id<1 ||
+      if (!['defer','restore','check','reopen'].includes(action) || !Number.isSafeInteger(conversation_id) || conversation_id<1 ||
           typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version)) unavailable();
       const session=currentSession();
       const {actorId,csrf,binding}=admission(session);
@@ -450,6 +450,12 @@ function manager3Deferrals({currentSession,fetchImpl,onDenied,signal:lifetime}) 
       if (result?.ok===true && result.viewer_id!==actorId) {
         onDenied?.();
         unavailable();
+      }
+      if (action==='check' || action==='reopen') {
+        requireFields(result,['ok','viewer_id','review']);
+        const state=parseOfferReview(result.review);
+        if (result.ok!==true || !state || state.version===version || (action==='check')!==!!state.until) unavailable();
+        return state;
       }
       requireFields(result,['ok','viewer_id','defer_version','defer_until','defer_now']);
       const state=parseIdeaDeferral(result);
