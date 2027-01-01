@@ -151,22 +151,29 @@ echo "PASS Manager3 private forecast observations\n";
 // Frozen V3 forecasts are a separate cohort from today's ranking and a replay of message rules.
 require_once __DIR__.'/../services/Manager3ForecastValidation.php';
 require_once __DIR__.'/../services/ArchiveResearchSemanticExtractor.php';
-$db=observationFixture($at);
-$db->exec($shadow.";
-    ALTER TABLE modeled_conversion_profile_versions ADD COLUMN journal_cursor INTEGER;
-    ALTER TABLE modeled_conversion_profile_versions ADD COLUMN observed_at_unix INTEGER;
-    ALTER TABLE modeled_conversion_profile_versions ADD COLUMN assessment_kind TEXT DEFAULT 'live';
-    CREATE TABLE modeled_conversion_stream_versions(id INTEGER PRIMARY KEY,project_key TEXT,source_kind TEXT,
-        source_id INTEGER,version_no INTEGER,observed_at_unix INTEGER,snapshot_json TEXT);
-    ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
-    ALTER TABLE conversations ADD COLUMN lead_close_reason TEXT;
-    ALTER TABLE conversations ADD COLUMN lead_outcome_note TEXT;
-    ALTER TABLE conversations ADD COLUMN lead_outcome_updated_at TEXT;
-    ALTER TABLE conversations ADD COLUMN lead_outcome_manager_id INTEGER;
-    DROP TABLE lead_outcome_trip_bindings;
-    CREATE TABLE lead_outcome_trip_bindings(id INTEGER PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,
-        operation_id TEXT,request_sha256 TEXT,trip_id TEXT,profile_version INTEGER,profile_sha256 TEXT,outcome_json TEXT,
-        outcome_sha256 TEXT,scope_json TEXT,created_at TEXT)");
+$crmFixture=static function()use($at,$shadow):PDO{
+    $db=observationFixture($at);
+    $ddl=file_get_contents(__DIR__.'/../migrations/129_manager3_dialogue_observations.sql');
+    $db->exec(preg_replace(['/ CHARACTER SET ascii COLLATE ascii_bin/','/ ENGINE=InnoDB[^;]+;/','/INSERT IGNORE/'],
+        ['',';','INSERT OR IGNORE'],$ddl));
+    $db->exec($shadow.";
+        ALTER TABLE modeled_conversion_profile_versions ADD COLUMN journal_cursor INTEGER;
+        ALTER TABLE modeled_conversion_profile_versions ADD COLUMN observed_at_unix INTEGER;
+        ALTER TABLE modeled_conversion_profile_versions ADD COLUMN assessment_kind TEXT DEFAULT 'live';
+        CREATE TABLE modeled_conversion_stream_versions(id INTEGER PRIMARY KEY,project_key TEXT,source_kind TEXT,
+            source_id INTEGER,version_no INTEGER,observed_at_unix INTEGER,snapshot_json TEXT);
+        ALTER TABLE conversation_events ADD COLUMN actor_id TEXT;
+        ALTER TABLE conversations ADD COLUMN lead_close_reason TEXT;
+        ALTER TABLE conversations ADD COLUMN lead_outcome_note TEXT;
+        ALTER TABLE conversations ADD COLUMN lead_outcome_updated_at TEXT;
+        ALTER TABLE conversations ADD COLUMN lead_outcome_manager_id INTEGER;
+        DROP TABLE lead_outcome_trip_bindings;
+        CREATE TABLE lead_outcome_trip_bindings(id INTEGER PRIMARY KEY,conversation_id INTEGER,manager_id INTEGER,
+            operation_id TEXT,request_sha256 TEXT,trip_id TEXT,profile_version INTEGER,profile_sha256 TEXT,outcome_json TEXT,
+            outcome_sha256 TEXT,scope_json TEXT,created_at TEXT)");
+    return $db;
+};
+$db=$crmFixture();
 $freeze=strtotime('2026-10-19 21:30:00 UTC'); // October 20 in Moscow.
 $review=static function(int $days=40)use($db,$freeze):array{
     $db->exec('PRAGMA query_only=ON');
@@ -176,6 +183,9 @@ $review=static function(int $days=40)use($db,$freeze):array{
 $empty=['crm_total'=>0,'crm_total_sales'=>0,'crm_closed'=>0,'crm_sales'=>0,'crm_priced_sales'=>0,
     'crm_bound'=>0,'crm_bound_sales'=>0,'crm_forecasted'=>0,'crm_matched'=>0,'crm_matched_sales'=>0,
     'crm_amount_pairs'=>0,'crm_quality_ready'=>0,'crm_brier_ppm'=>0,'crm_proxy_ready'=>0,'crm_proxy_error_bps'=>0,'crm_limited'=>0];
+$empty+=['crm_trip_pending'=>0,'crm_trip_pending_sales'=>0,'crm_trip_matched'=>0,'crm_trip_sales'=>0,
+    'crm_trip_priced'=>0,'crm_trip_quality_ready'=>0,'crm_trip_brier_ppm'=>0,
+    'crm_trip_proxy_ready'=>0,'crm_trip_proxy_error_bps'=>0];
 observationCheck($review()===$empty,'open cases are not a zero conversion cohort');
 $addClosed=static function(int $id,bool $sold,?string $price='142857.14',int $delay=5)use($db,$freeze):void{
     $when=$freeze+$delay*86400+60;
@@ -290,10 +300,25 @@ $trial=static function()use($db,$freeze):array{
 $db->exec("SAVEPOINT without_trip; DELETE FROM lead_outcome_trip_bindings; DELETE FROM manager_request_profiles;
     UPDATE messages SET sender_id='synthetic',external_message_id='synthetic-'||id WHERE id IN (30,420)");
 $two=$trial();
-observationCheck(count($two)===28 && count(array_filter($two,'is_int'))===28 && $two['dialogue_closed']===2
+observationCheck(count($two)===36 && count(array_filter($two,'is_int'))===36 && $two['dialogue_closed']===2
+    && $two['dialogue_no_prior']===2 && $two['dialogue_no_prior_sales']===1
     && $two['dialogue_dated_sales']===1 && $two['dialogue_v3']===2 && $two['dialogue_v3_sales']===1
     && !$two['dialogue_v3_strong'] && $two['dialogue_replay']===2 && $two['dialogue_replay_strong_sales']===1,
     'frozen scores and synthetic pre-reply message evidence are independent, no trip, no prices');
+$db->exec('SAVEPOINT records');
+$scope=Manager3ForecastObservations::scopeHash($db->query('SELECT * FROM conversations WHERE id=42')->fetch());
+$db->prepare("INSERT INTO manager3_dialogue_observations VALUES (42,1,0,?,420,'baseline',0,NULL,300000,10000,3000,?,?)")
+    ->execute([$scope,$freeze+10*86400,$freeze+40*86400]);
+observationCheck($trial()['dialogue_before_records']===2,'the earliest retained recording is later than either outcome');
+$db->exec("UPDATE manager3_dialogue_observations SET observed_unix=$freeze,horizon_unix=$freeze+30*86400");
+$seen=$trial();
+observationCheck($seen['dialogue_no_prior']===1 && $seen['dialogue_prior_confirmed_sales']===1,
+    'early Manager3 forecast can be confirmed at dialogue level without claiming a trip');
+$db->exec("UPDATE manager3_dialogue_observations SET horizon_unix=$freeze+86400");
+observationCheck($trial()['dialogue_prior_unverified_sales']===1,'a prior estimate outside its horizon is not a match');
+$db->exec("UPDATE manager3_dialogue_observations SET scope_sha256='another'");
+observationCheck($trial()['dialogue_no_prior_sales']===1,'an estimate for another customer cannot be attributed');
+$db->exec('ROLLBACK TO records; RELEASE records');
 $stamp=static fn(int $at)=>json_encode(ConversationRecordClock::stamp([],$at));
 $reply=$stamp($freeze+30);
 $later=$stamp($freeze+40);
@@ -353,6 +378,39 @@ $addClosed(6,true,'140000.00',31);
 observationCheck($review()['crm_forecasted']===4 && $review()['crm_matched']===3 && $review()['crm_amount_pairs']===2,
     'same day and after horizon stay unknown. A missing amount does not become zero commission');
 foreach (range(51,68) as $id) $addClosed($id,$id%2===1);
+$db->exec('SAVEPOINT pinned');
+foreach ([3,42,...range(51,68)] as $id) {
+    $scope=Manager3ForecastObservations::scopeHash($db->query("SELECT * FROM conversations WHERE id=$id")->fetch());
+    $db->prepare("INSERT INTO manager3_forecast_observations
+        SELECT conversation_id,trip_id,?,?, 'max',?,version,profile_sha256,'baseline',300000,10000,3000,?,?
+        FROM manager_request_profiles WHERE conversation_id=?")->execute([$id,$id,$scope,$freeze,$freeze+30*86400,$id]);
+}
+$immature=$review(29);
+observationCheck($immature['crm_trip_pending']===20 && $immature['crm_trip_pending_sales']===10
+    && !$immature['crm_trip_matched'] && !$immature['crm_trip_quality_ready'],'early verified trips stay out of scoring');
+$measured=$review();
+observationCheck($measured['crm_trip_matched']===20 && $measured['crm_trip_sales']===10 && $measured['crm_trip_priced']===10
+    && $measured['crm_trip_quality_ready'] && $measured['crm_trip_brier_ppm']===290000
+    && $measured['crm_trip_proxy_ready'] && $measured['crm_trip_proxy_error_bps']===4000,
+    'trip scores use the frozen Manager3 probability and price, independent from V3');
+foreach ([
+    "UPDATE manager3_forecast_observations SET profile_sha256='another' WHERE conversation_id=42",
+    "UPDATE manager3_forecast_observations SET trip_id='another' WHERE conversation_id=42",
+    "UPDATE manager3_forecast_observations SET observed_unix=$freeze+5*86400 WHERE conversation_id=42",
+    "UPDATE manager3_forecast_observations SET scope_sha256='another' WHERE conversation_id=42",
+    "UPDATE manager3_forecast_observations SET value_rub=123 WHERE conversation_id=42",
+    "UPDATE manager_request_profiles SET created_at='2099-12-01 10:00:00' WHERE conversation_id=42",
+    "UPDATE conversations SET lead_outcome_manager_id=9 WHERE id=42",
+    "INSERT INTO lead_outcome_trip_bindings (conversation_id) VALUES(42)",
+    "DELETE FROM conversation_events WHERE conversation_id=42",
+] as $mutation) {
+    $db->exec('SAVEPOINT reject;'.$mutation);
+    $rejected=$review();
+    observationCheck($rejected['crm_trip_matched']===19 && !$rejected['crm_trip_quality_ready']
+        && !$rejected['crm_trip_brier_ppm'] && !$rejected['crm_trip_proxy_error_bps'],'ambiguous trip or small sample: '.$mutation);
+    $db->exec('ROLLBACK TO reject; RELEASE reject');
+}
+$db->exec('ROLLBACK TO pinned; RELEASE pinned');
 $scored=$review();
 observationCheck($scored['crm_quality_ready']===1 && $scored['crm_proxy_ready']===1
     && $scored['crm_brier_ppm']===(int)round((11*(1-0.083333)**2+10*0.083333**2)/21*1000000)
@@ -368,3 +426,44 @@ observationCheck($review()===array_replace($empty,['crm_total'=>123,'crm_total_s
 echo "PASS Manager3 read-only CRM validation\n";
 observationCheck($trial()['dialogue_closed']===100 && !$trial()['dialogue_dated'],'cap and invalid outcomes');
 echo "PASS Manager3 independent dialogue-level trial\n";
+
+// Exercise the real two capture paths on the same living case. Neither the
+// outcome nor a V3 prediction exists during collection. Resolve it in the
+// fixture on a later Moscow date and remove it from the open queue.
+require_once __DIR__.'/../services/Manager3DialogueObservations.php';
+require_once __DIR__.'/../services/ModeledConversionOutcomeReceipt.php';
+$db=$crmFixture();
+confirmObservationTrip();
+$t=time();
+observationCheck(Manager3DialogueObservations::capture($db,$t)===1
+    && Manager3ForecastObservations::captureNext($db,$t)===1,'regular scheduled capture of a confirmed trip and dialogue');
+$trip=$db->query('SELECT * FROM manager3_forecast_observations')->fetch(PDO::FETCH_ASSOC);
+$frozen=$db->query('SELECT * FROM manager3_dialogue_observations')->fetch(PDO::FETCH_ASSOC);
+observationCheck($trip['probability_ppm']===$frozen['probability_ppm'] && $trip['value_rub']===$frozen['value_rub']
+    && $trip['observed_unix']===$t && $frozen['observed_unix']===$t,'same frozen source before closure');
+$when=$t+2*86400;
+$day=gmdate('Y-m-d',$when+10800);
+$wall=gmdate('Y-m-d H:i:s',$when);
+$db->prepare("UPDATE conversations SET lead_outcome='won',lead_sale_amount='150000.00',lead_sale_date=?,
+    lead_outcome_updated_at=?,lead_outcome_manager_id=1,status='closed',closed_at=? WHERE id=1")->execute([$day,$wall,$wall]);
+$c=$db->query('SELECT * FROM conversations WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+$db->beginTransaction();
+SalesOutcomeTripBinding::append($db,$c,1,str_repeat('1',32),str_repeat('a',64),
+    SalesOutcomeTripBinding::profile($db,1,$trip['trip_id'],$trip['profile_version']));
+$db->prepare('UPDATE lead_outcome_trip_bindings SET created_at=?')->execute([$wall]);
+$db->commit();
+observationCheck(ModeledConversionOutcomeReceipt::observe($db,1,'won',null,1,'150000.00',$day),'CRM receipt recorded');
+$db->exec("UPDATE conversation_events SET payload_json=json_set(payload_json,'$._recorded_clock.unix',$when)
+    WHERE event_type='sales_pipeline_outcome_observed'");
+observationCheck(Manager3DialogueObservations::capture($db,$when)===0 && Manager3ForecastObservations::captureNext($db,$when)===0,
+    'outcomes never produce a second forecast');
+$db->exec('PRAGMA query_only=ON');
+$exact=Manager3ForecastValidation::crm($db,$when);
+$mature=Manager3ForecastValidation::crm($db,$when+30*86400);
+observationCheck(!$exact['crm_matched'] && $exact['crm_trip_pending_sales']===1 && !$exact['crm_trip_sales']
+    && $mature['crm_trip_sales']===1 && !$mature['crm_trip_pending'] && !$mature['crm_trip_quality_ready']
+    && Manager3DialogueObservations::report($db,$when)['observations_pending_sales']===1
+    && Manager3DialogueObservations::report($db,$when+30*86400)['observations_sales']===1
+    && Manager3ForecastValidation::dialogue($db,$when)['dialogue_prior_confirmed_sales']===1,
+    'after leaving the open queue a verified sale is first provisional, then a single measured result per cohort');
+echo "PASS Manager3 live capture through a synthetic CRM closure\n";

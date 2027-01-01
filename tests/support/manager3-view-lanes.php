@@ -54,6 +54,11 @@ if (PHP_SAPI!=='cli' || !function_exists('preparedReplyFixture')) exit;
         $part=$adapter->call('list_current_dialogues',['cursor'=>$cursor,'limit'=>50],2,$connection);
         $sizes[]=$part['returned'];
         $items=$part['coverage']['forecast_audit'];
+        $signals=$part['coverage']['sales_attention']??null;
+        preparedReplyCheck('Only the private audit carries one bounded sales signal per admitted dialogue',
+            is_array($signals) && array_is_list($signals) && count($signals)===count($items)
+            && !array_diff($signals,['','booking','soon','request','offer','handoff','quote'])
+            && !isset($top['coverage']['sales_attention']) && !isset($start['coverage']['sales_attention']));
         $valid=$part['coverage']['order']==='manager3_audit' && array_is_list($items)
             && $part['coverage']['population']==='current_authorized_anytour_max_telegram_manager_or_waiting_manager'
             && count($items)===$part['returned'] && !$part['coverage']['transcripts_returned']

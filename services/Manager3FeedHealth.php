@@ -97,16 +97,17 @@ final class Manager3FeedHealth
         $offerGaps=array_fill_keys(['history_window','scope','receipt','clock','delivery','cards',
             'request_context','reply_context','form','other'],0);
         $offerFailures=$topOffers=$dateChanges=0;
-        $priorFits=[];
+        $priorFits=$salesKeys=$attention=[];
         $priced=$requests=$legacyWaits=$individual=$departures=$compared=[];
         $observe=static function(array $rows,array $work,array $signals,array $values,array $settled,array $entries,array $gaps)
             use ($now,$start,$pending,&$eligible,&$excluded,&$seen,&$forecasts,&$baseline,&$expected,&$duplicates,&$batches,
                 &$focus,&$gapReasons,&$behavioural,&$historyOnly,&$valued,&$priced,&$requests,&$legacyWaits,&$individual,&$departures,&$compared,
-                &$offers,&$offerGaps,&$offerFailures,&$priorFits,&$dateChanges): void {
+                &$offers,&$offerGaps,&$offerFailures,&$priorFits,&$dateChanges,&$salesKeys,&$attention): void {
             if (microtime(true)-$start>self::SECONDS || count($seen)+count($rows)>self::LIMIT) {
                 throw new RuntimeException('audit_limit');
             }
             $gapReasons+=$gaps;
+            $cards=array_column($entries,null,'id');
             foreach ($rows as $row) {
                 $id=(int)$row['id'];
                 if (isset($seen[$id])) ++$duplicates;
@@ -118,6 +119,8 @@ final class Manager3FeedHealth
                     unset($eligible[$id]);
                 }
                 if (isset($eligible[$id],$values[$id])) {
+                    $flag=Manager3SalesCoverage::attention($w,$signal,$values[$id],$cards[$id]??[],$now);
+                    if ($flag!=='') $attention[$id]=$flag;
                     $forecasts[$id]=true;
                     if ($values[$id]['source']==='baseline') ++$baseline;
                     if (!empty($values[$id]['contextual'])) ++$focus['contextual'];
@@ -163,6 +166,9 @@ final class Manager3FeedHealth
                 $id=(int)$entry['id'];
                 if (isset($expected[$id])) ++$duplicates;
                 $expected[$id]=true;
+                if (empty($entry['deferral']['defer_until']) && in_array($entry['idea_lane']??null,['sale','both'],true)) {
+                    $salesKeys[$id]=$entry['sort'];
+                }
                 if (!empty($entry['idea']['backlog'])) {
                     ++$focus['backlog'];
                     if (!empty($entry['delivery_check'])) ++$focus['delivery_checks'];
@@ -205,6 +211,8 @@ final class Manager3FeedHealth
         $focus['departure_estimates']=count($departures);
         $selling=array_filter($first,static fn($r)=>empty($r['deferral']['defer_until'])
             && in_array($r['idea_lane']??null,['sale','both'],true));
+        $focus+=Manager3SalesCoverage::summary($salesKeys,$attention,array_map('intval',array_column(array_slice($selling,0,50),'id')));
+        if ($focus['sales_order_errors']) $consistent=false;
         foreach (array_slice($selling,0,10) as $card) {
             $idea=$card['idea'];
             if (isset($idea['backlog']) || !empty($card['deferral']['defer_until'])) $consistent=false;

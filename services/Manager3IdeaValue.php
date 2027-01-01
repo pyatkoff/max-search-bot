@@ -146,7 +146,7 @@ final class Manager3IdeaValue
                     $item['context']['trip']=$dates;
                     $base=self::fallback($inputs[$id]) ?? self::baseline('new',false,$item['context']);
                     $out[$id]=self::adjust($base,$item,$now,false);
-                    if (($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
+                    if (!empty($dates['request_only']) || ($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
                 }
                 if ($profiles) {
                     $saved=self::saved($pdo, $profiles, $inputs, $now, $cover,$documentChecks);
@@ -449,11 +449,18 @@ final class Manager3IdeaValue
             // Use the original interval before clamping a past start to today.
             if ($current && $context['interest']==='request' && isset($trip['from'],$trip['until'])
                 && empty($trip['unresolved']) && $trip['from']>=$today && $trip['until']>=$trip['from']
-                && $trip['until']-$trip['from']<=14*86400 && $left<=7) {
-                $extra['deadline_days']=$left;
+                && $trip['until']<=$today+7*86400) {
+                // A flexible window closes on the last feasible departure.
+                // Fixed travel periods are reduced to a single departure by the form reader.
+                $extra['deadline_days']=intdiv($trip['until']-$today,86400);
             }
+            $deadline=$extra['deadline_days']??null;
+            // Bounded ranking priors, not conversion rates measured from CRM.
             $timeFactor=match (true) {
-                $left<0=>0.1, $left<=7=>1.60, $left<=14=>1.35, $left<=30=>1.15,
+                $left<0=>0.1,
+                $deadline!==null && $deadline<=1=>2.20,
+                $deadline!==null && $deadline<=3=>1.85,
+                $left<=7=>1.60, $left<=14=>1.35, $left<=30=>1.15,
                 $left<=60=>1.0, $left<=90=>0.90, default=>0.65,
             };
             $outside=isset($option['departure'],$trip['from'])
@@ -464,14 +471,28 @@ final class Manager3IdeaValue
                 || (isset($option['amount'],$trip['budget']) && $option['amount']>$trip['budget'])) {
                 $extra['offer_window_conflict']=true;
             }
-            $odds*=($outside || !empty($trip['unresolved'])) ? min(1.0,$timeFactor) : $timeFactor;
+            // A quote that cannot serve this request is not its price. Keep
+            // a confirmed total budget if present, never the incompatible amount.
+            // TripFit reports a partial match only for a known conflict
+            // (including the number of nights). Missing evidence is unknown.
+            if ($outside || in_array($option['fit']??null,['partial','mismatch'],true)) {
+                unset($extra['priced']);
+                $extra['offer_window_conflict']=true;
+                $base=ModeledConversionDealValue::UNKNOWN_BASE;
+                if ($current && $provisional && isset($trip['budget']) && $trip['budget']>=10000
+                    && $trip['budget']<=10000000) {
+                    $base=min(ModeledConversionDealValue::CAP,(int)round($trip['budget']*ModeledConversionDealValue::COMMISSION_RATE));
+                    $extra['budgeted']=true;
+                }
+            }
+            $odds*=!empty($extra['offer_window_conflict']) ? min(1.0,$timeFactor) : $timeFactor;
         }
         if (!empty($option['wrong_destination']) || !empty($option['wrong_party']) || !empty($option['wrong_origin'])) {
             // A high price for another route or party is not this customer's budget.
             $base=min($base,ModeledConversionDealValue::UNKNOWN_BASE);
             $odds=min($odds,0.25);
             if (!empty($option['wrong_party']) || !empty($option['wrong_origin'])) {
-                unset($extra['priced']);
+                unset($extra['priced'],$extra['budgeted']);
                 $base=ModeledConversionDealValue::UNKNOWN_BASE;
             }
         }
@@ -593,7 +614,7 @@ final class Manager3IdeaValue
                 || $ack['sender_id']!==null || $ack['direction']!=='outbound'
                 || self::handoffAt($item,$ack['meta'],$now)!==$item['handoff_at']
                 || (int)($list[0]['id'] ?? 0)!==(int)$item['input_id']) continue;
-            $dates=Manager3TripAnswers::nativeDates($list,(int)$item['input_at']);
+            $dates=Manager3TripAnswers::nativeDates($list,(int)$item['input_at'],$ack['body']);
             if ($dates) $out[$id]=$dates;
         }
         return $out;
@@ -1217,7 +1238,7 @@ final class Manager3IdeaValue
                 $item['context']['interest']='request';
                 $item['context']['trip']=$dates;
                 $out[$id]=self::adjust(self::baseline('new',false,$item['context']),$item,$now,false);
-                if (($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
+                if (!empty($dates['request_only']) || ($out[$id]['days'] ?? -1)>=0) $out[$id]['confirmed_request']=true;
                 continue;
             }
             if (isset($item['reply_at'])) {

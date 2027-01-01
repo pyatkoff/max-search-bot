@@ -38,6 +38,8 @@ $feed+=['contextual'=>22,'aged'=>10,'backlog'=>12,'pending_backlog'=>11,'offer_r
     'top_old_waits'=>0,'top_under_day'=>8,'priced_reviews'=>2,'top_priced_offers'=>1,'top_requests'=>5,
     'departure_estimates'=>4,'fit_matches'=>1,'fit_partial'=>1,'fit_mismatches'=>0,
     'top_departures'=>3,'top_fit_checked'=>1,'top_individual'=>7,'delivery_checks'=>2,
+    'sales_total'=>51,'sales_top50'=>50,'sales_after50'=>1,'sales_above_floor'=>1,
+    'sales_unlisted'=>4,'sales_unlisted_handoff'=>2,'sales_outside_booking'=>1,'sales_outside_soon'=>2,'sales_order_errors'=>0,
     'validation_recorded'=>0,'validation_observations'=>0,
     'validation_matched'=>0,'validation_sales'=>0,'retro_closed'=>42,'retro_matched'=>4,'retro_sales'=>1,
     'retro_signals'=>2,'retro_signal_sales'=>1,
@@ -169,10 +171,34 @@ $noObservations=$oldChecks;
 $noObservations['checks']['observations']=['invalid',$valid['checks']['observations'][1]??0];
 $ledger=['observations_closed'=>12,'observations_closed_sales'=>5,
     'observations_pending'=>2,'observations_pending_sales'=>1];
+$metrics=['observations_quality_ready'=>0,'observations_brier_ppm'=>0,'observations_proxy_ready'=>0,'observations_proxy_error_bps'=>0];
+$trips=['crm_trip_pending'=>3,'crm_trip_pending_sales'=>1,'crm_trip_matched'=>25,'crm_trip_sales'=>12,
+    'crm_trip_priced'=>10,'crm_trip_quality_ready'=>1,'crm_trip_brier_ppm'=>140000,'crm_trip_proxy_ready'=>1,
+    'crm_trip_proxy_error_bps'=>2100];
+$reasons=['dialogue_before_records'=>11,'dialogue_before_records_sales'=>3,'dialogue_no_prior'=>3,
+    'dialogue_no_prior_sales'=>1,'dialogue_prior_unverified'=>2,'dialogue_prior_unverified_sales'=>0,
+    'dialogue_prior_confirmed'=>1,'dialogue_prior_confirmed_sales'=>1];
+$withMetrics=$fresh+$trips+$reasons+$ledger+$metrics;
+$newGroups=publicManager3OutcomeGroups($withMetrics);
+$measured=$coverage+['checks'=>$fresh['checks']];
+foreach ($newGroups as $group) $measured+=array_intersect_key($withMetrics,array_flip($group));
+$noDialogue=array_diff_key($valid,array_flip($groups['dialogue']));
+$noDialogue['checks']['dialogue'][0]='invalid';
 $gaps=['offers_gap_history_window'=>0,'offers_gap_scope'=>0,'offers_gap_receipt'=>0,
     'offers_gap_clock'=>1,'offers_gap_delivery'=>1,'offers_gap_cards'=>0,'offers_gap_request_context'=>0,
     'offers_gap_reply_context'=>0,'offers_gap_form'=>1,'offers_gap_other'=>0];
 $cases=[
+    ['new direct CRM pairing and scoring survives both projections',$withMetrics+$extra,$measured],
+    ['dialogue scores require enough outcomes',['observations_brier_ppm'=>1]+$fresh+$ledger+$metrics,$noObservations],
+    ['a partial score set is unknown',$fresh+$ledger+['observations_proxy_ready'=>0],$noObservations],
+    ['only confirmed trips can be counted',['crm_trip_pending'=>19,'crm_trip_pending_sales'=>9]+$fresh+$trips,$noCrm],
+    ['no trip score with missing prices',['crm_trip_priced'=>9]+$fresh+$trips,$noCrm],
+    ['incomplete trip audit fails closed',$fresh+['crm_trip_brier_ppm'=>0],$noCrm],
+    ['prior coverage reconciles both wins and losses',['dialogue_no_prior_sales'=>2]+$fresh+$reasons,$noDialogue],
+    ['incomplete prior coverage is unavailable',$fresh+['dialogue_prior_unverified'=>0],$noDialogue],
+    ['the fifty must reconcile with the whole sales lane',['sales_after50'=>0]+$feed,$failedFeed],
+    ['an incomplete ranking check is not a zero',array_diff_key($feed,['sales_outside_soon'=>1]),$failedFeed],
+    ['no private amounts or labels in the aggregate',['sales_above_floor'=>'PRIVATE FEED']+$feed,$failedFeed],
     ['new independent offer and CRM counts',$fresh+$ledger+$gaps+$extra,
         $coverage+$gaps+['checks'=>$fresh['checks']]+$outcomes+$ledger],
     ['legacy snapshot plus offer counts',$feed+$gaps,$feed+$gaps],

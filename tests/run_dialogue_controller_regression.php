@@ -2370,7 +2370,9 @@ PHP
                 // Two native messages can overlap after the first inserts a value
                 // row and before its collector restores the free-text boundary.
                 MaxSearchApi::$exposeInsertedNeedStatus=true;
-                $date='07.03.'.((int)date('Y')+1);
+                // The first message names no year. March 7 itself still counts.
+                $today=new DateTimeImmutable('today');
+                $date='07.03.'.((int)$today->format('Y')+(int)($today->format('md')>'0307'));
                 MaxSearchApi::$needs[$chat]=$seedNeeds;
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusDate;
                 MaxSearchApi::$lastValues[$chat][MaxSearchApi::$statusDate]='';

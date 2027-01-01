@@ -10,6 +10,39 @@ function fairCheck(bool $ok, string $test): void
 }
 
 $now=1800000000;
+(static function(int $now):void {
+    $keys=$attention=[];
+    foreach (range(1,51) as $id) {
+        $keys[$id]=[5,-(200-$id),-$now,$id];
+        $attention[$id]='request';
+    }
+    $keys[52]=[8,-300,-$now,52];
+    $attention[52]='booking';
+    $attention[53]='soon';
+    $attention[54]='handoff';
+    $prefix=array_slice(array_keys($keys),0,50);
+    $summary=Manager3SalesCoverage::summary(array_reverse($keys,true),$attention,$prefix);
+    fairCheck($summary===['sales_total'=>52,'sales_top50'=>50,'sales_after50'=>2,
+        'sales_above_floor'=>1,'sales_unlisted'=>2,'sales_unlisted_handoff'=>1,
+        'sales_outside_booking'=>1,'sales_outside_soon'=>1,'sales_order_errors'=>0],
+        'sales audit separates better-value reviews, unanswered enquiries and overflow');
+    $prefix[49]=51;
+    fairCheck(Manager3SalesCoverage::summary($keys,$attention,$prefix)['sales_order_errors']===1,
+        'the independent order check detects a missing fiftieth sale');
+    $probe=static fn(array $f,array $signal=[],array $card=[])=>Manager3SalesCoverage::attention(
+        ['needed'=>true,'since'=>$now-120],$signal,$f,$card,$now);
+    fairCheck($probe(['deadline_days'=>1])==='soon' && $probe(['confirmed_request'=>true])==='request'
+        && $probe([],['form_dispatch'=>['id'=>45]])==='handoff'
+        && $probe(['priced'=>true,'fit'=>'match','days'=>3])==='soon'
+        && $probe(['priced'=>true,'fit'=>'unknown','days'=>1],['evidence'=>['at'=>$now-60]])==='quote'
+        && $probe(['priced'=>true,'fit'=>'mismatch','days'=>1],['evidence'=>['at'=>$now-60]])===''
+        && $probe([],['next_action'=>'no_contact'],['idea'=>['sales_check'=>'checkout']])==='booking'
+        && $probe(['priced'=>true,'fit'=>'match','days'=>3,'historical_fit'=>true])===''
+        && $probe(['deadline_days'=>1],['next_action'=>'no_contact'])===''
+        && $probe(['deadline_days'=>1],['evidence'=>['interest'=>'decline']])===''
+        && $probe(['deadline_days'=>1],[],['deferral'=>['defer_until'=>$now+10]])==='',
+        'only admissible signals require review and a handoff alone is never a sale');
+})($now);
 $make=static function(int $id,?int $age,?int $rub,array $signal=[]) use ($now): array {
     $row=['id'=>$id,'manager_id'=>1,'first_reply'=>true];
     $since=$age===null?null:$now-$age;

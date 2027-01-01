@@ -1265,4 +1265,5 @@ valueCheck($quoteIntent['interest']==='request' && !isset($quoteIntent['trip']['
 foreach (['Цена','180тыс','Цена уже изменилась','Если цена 180тыс на двоих','Цена 180тыс на двоих, не надо','Не подходит цена 180 тыс на двоих'] as $weak) {
     valueCheck(Manager3IdeaInterest::classify($weak,[])!=='request','weak fragments and objections never become new quote requests');
 }
+require __DIR__.'/support/manager3-trip-intake.php';
 echo "PASS Manager3 private idea value\n";

@@ -419,24 +419,43 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $midnight=strtotime('2026-12-20 21:00:00 UTC');
     $nextDay=$testCards($midnight);
     $lastSecond=$testCards($midnight+$day-1);
-    $expired=$testCards($midnight+$day);
-    $checkOnly=static fn(?array $card,string $lane='sale'):bool=>($card['idea']??null)===['action'=>'check_booking','reason'=>'review',
+    $unresolved=$testCards($midnight+$day);
+    $checkOnly=static fn(?array $card,string $lane='sale',int $band=2):bool=>($card['idea']??null)===['action'=>'check_booking','reason'=>'review',
         'ghost'=>false,'sales_check'=>'checkout'] && $card['idea_next']==='review' && $card['idea_lane']===$lane
         && $card['turn']===null && $card['task_id']===null && $card['due']===null && !isset($card['deferral'])
-        && $card['sort'][0]===2;
+        && $card['sort'][0]===$band;
     preparedReplyCheck('Decision survives a verified quote or a cleared question as a private review until Moscow midnight',
         ($today[601]['idea']['sales_check']??null)==='decision' && ($today[605]['idea']['sales_check']??null)==='decision'
         && $today[605]['turn']===null && $today[605]['idea_next']==='review' && !$today[605]['idea']['ghost']
         && !isset($today[605]['deferral']) && ($testCards($midnight-1)[605]['idea']['sales_check']??null)==='decision');
-    preparedReplyCheck('Cleared and quoted decisions get one Moscow day for an internal booking check without reopening a reply',
-        $checkOnly($nextDay[605]??null) && $checkOnly($lastSecond[605]??null) && !isset($expired[605])
-        && $checkOnly($nextDay[601]??null) && $checkOnly($lastSecond[601]??null) && !isset($expired[601]['idea']['sales_check'])
+    preparedReplyCheck('Cleared and quoted decisions keep a lower internal review after the second Moscow midnight',
+        $checkOnly($nextDay[605]??null) && $checkOnly($lastSecond[605]??null) && $checkOnly($unresolved[605]??null,'sale',7)
+        && $checkOnly($nextDay[601]??null) && $checkOnly($lastSecond[601]??null) && $checkOnly($unresolved[601]??null,'sale',7)
         && $nextDay[605]['sort']===array_column(Manager3IdeaFeed::page($pdo,2,'admin',$utc($midnight)),null,'id')[605]['sort']);
+    preparedReplyCheck('Only the first seven days after the decision receive additional priority',
+        $checkOnly($testCards($midnight+7*$day-1)[605]??null,'sale',7)
+        && $checkOnly($testCards($midnight+7*$day)[605]??null,'sale',8));
+    $later=$midnight+35*$day;
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(4698,605,'bot_started','system',".$pdo->quote($stamp($now-2*$day)).",'".$utc($now-2*$day)."')");
+    preparedReplyCheck('An earlier session start does not end an unresolved internal check',
+        $checkOnly($testCards($later)[605]??null,'sale',8));
+    $pdo->mutate("INSERT INTO conversation_events(id,conversation_id,event_type,actor_type,payload_json,created_at)
+        VALUES(4699,605,'conversation_reopened','manager',".$pdo->quote($stamp($midnight)).",'".$utc($midnight)."')");
+    preparedReplyCheck('A new session without a new message cannot inherit an old booking review',
+        !isset($testCards($later)[605]['idea']['sales_check']));
+    $pdo->mutate("DELETE FROM conversation_events WHERE id IN (4698,4699)");
     $excluded=static fn(array $cards):bool=>
         !array_intersect([602,603,604,609,610,611],array_keys(array_filter($cards,static fn($r)=>isset($r['idea']['sales_check']))))
         && $cards[611]['idea_next']==='task';
     preparedReplyCheck('No new decision check after conditional language, sale, delivery failure or task',
-        $excluded($today) && $excluded($nextDay));
+        $excluded($today) && $excluded($nextDay) && $excluded($unresolved));
+    $pdo->mutate("UPDATE messages SET text='Завтра забронирую. Вылет 5 января 2027.' WHERE id=60502");
+    $departureEnd=strtotime('2027-01-06 00:00:00 Europe/Moscow');
+    preparedReplyCheck('The original trip window survives New Year but cannot promote a departed request',
+        $checkOnly($testCards($departureEnd-1)[605]??null,'sale',8)
+        && !isset($testCards($departureEnd)[605]['idea']['sales_check']));
+    $pdo->mutate("UPDATE messages SET text='Завтра хочу забронировать тур' WHERE id=60502");
     preparedReplyCheck('New dates, budget and essential flight requirements after an offer survive manual disposition without reopening a reply',
         ($today[606]['idea']['sales_check']??null)==='changes' && ($today[612]['idea']['sales_check']??null)==='changes'
         && ($today[613]['idea']['sales_check']??null)==='changes' && !isset($today[614]));
@@ -464,17 +483,21 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         $after=$cards($midnight);
         $last=$cards($midnight+$day-1);
         $later=$cards($midnight+$day);
+        $week=$cards($now+6*$day);
+        $archive=$cards($midnight+35*$day);
         foreach ([643,644,645] as $cid) {
             $lane=$cid===645?'sale':'both';
-            preparedReplyCheck("Pending decision $cid keeps a bounded internal check for $role without granting a reply",
+            preparedReplyCheck("Pending decision $cid keeps an internal check for $role without granting a reply",
                 ($before[$cid]['idea']['reason']??null)==='booking'
                 && $checkOnly($after[$cid]??null,$lane) && $checkOnly($last[$cid]??null,$lane)
-                && !isset($later[$cid]['idea']['sales_check']) && ($later[$cid]['idea']['reason']??null)!=='booking'
-                && ($cid===645?!empty($later[$cid]['idea']['backlog']):($later[$cid]['idea_next']??null)==='reply'));
+                && $checkOnly($later[$cid]??null,$lane,7)
+                && $checkOnly($week[$cid]??null,'sale',7) && $checkOnly($archive[$cid]??null,'sale',8));
         }
         preparedReplyCheck("A reversal, a booking record or an uncertain send blocks pending follow-up for $role",
             !isset($after[646]['idea']['sales_check']) && !isset($after[647]['idea']['sales_check'])
-            && !isset($after[648]['idea']['sales_check']));
+            && !isset($after[648]['idea']['sales_check'])
+            && !isset($archive[646]['idea']['sales_check']) && !isset($archive[647]['idea']['sales_check'])
+            && !isset($archive[648]['idea']['sales_check']));
         if ($actor===1) $ownerChecks=$after;
         else foreach ([643,644,645] as $cid) preparedReplyCheck("Pending check $cid uses one sales key for both roles",
             $after[$cid]['sort']===$ownerChecks[$cid]['sort']);
@@ -545,9 +568,9 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         ($again[619]['idea']['sales_check']??null)==='terms' && ($again[620]['idea']['sales_check']??null)==='terms'
         && $again[619]['idea_next']==='review' && $again[619]['sort'][0]>$again[615]['sort'][0]
         && !array_intersect([621,622,623],array_keys(array_filter($again,static fn($r)=>($r['idea']['sales_check']??null)==='terms'))));
-    preparedReplyCheck('A booking decision survives the attached photo and confirmed price until the named day ends',
+    preparedReplyCheck('A booking decision survives the attached photo and confirmed price after two midnights',
         ($again[615]['idea']['sales_check']??null)==='decision' && $checkOnly($testCards($midnight)[615]??null)
-        && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
+        && $checkOnly($testCards($midnight+$day)[615]??null,'sale',7));
     $ackStamp=$pdo->quote($stamp($answerAt+60));
     $pdo->mutate("INSERT INTO messages VALUES(61504,615,'inbound','customer','Спасибо!','".$utc($answerAt+60)."',
         'telegram',$ackStamp,'guest615','thanks')");
@@ -557,16 +580,19 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         ($decision['idea']['sales_check']??null)==='decision' && $decision['idea_lane']==='sale'
         && $decision['idea_next']==='review' && $decision['turn']===null && !$decision['idea']['ghost']
         && $decision['sort']===$other['sort'] && $checkOnly($testCards($midnight)[615]??null)
-        && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
+        && $checkOnly($testCards($midnight+$day)[615]??null,'sale',7)
+        && $checkOnly($testCards($midnight+35*$day)[615]??null,'sale',8));
     preparedReplyCheck('The last second of follow-up is still measured from the named weekday, even after an acknowledgement',
         $checkOnly($testCards($midnight+$day-1)[615]??null));
     $pdo->mutate("UPDATE messages SET metadata_json=".$pdo->quote($stamp($midnight+$day))." WHERE id=61504");
-    preparedReplyCheck('A late acknowledgement cannot revive the expired booking day',
-        !isset($testCards($midnight+$day+60)[615]['idea']['sales_check']));
+    $late=$testCards($midnight+$day+60)[615]??null;
+    preparedReplyCheck('A late acknowledgement cannot refresh a past booking day or the original priority timestamp',
+        $checkOnly($late,'sale',7) && $late['sort'][2]===-$inputAt
+        && $checkOnly($testCards($midnight+7*$day)[615]??null,'sale',8));
     $pdo->mutate("UPDATE messages SET metadata_json=$ackStamp WHERE id=61504;
         INSERT INTO manager_send_attempts(conversation_id,state) VALUES(615,'pending')");
     preparedReplyCheck('An uncertain delivery blocks a next-day booking check despite the previous receipt',
-        !isset($testCards($midnight)[615]['idea']['sales_check']));
+        !isset($testCards($midnight)[615]['idea']['sales_check']) && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
     $pdo->mutate("DELETE FROM manager_send_attempts WHERE conversation_id=615");
     $pdo->mutate("UPDATE messages SET external_message_id='' WHERE id=61503");
     preparedReplyCheck('No booking check through a missing receipt',!isset($testCards($now)[615]['idea']['sales_check'])
@@ -575,7 +601,7 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         UPDATE messages SET text='Спасибо, подумаем' WHERE id=61504");
     preparedReplyCheck('A pause after a dated quote cannot inherit the earlier decision',
         !isset($testCards($now)[615]['idea']['sales_check'])
-        && !isset($testCards($midnight)[615]['idea']['sales_check']));
+        && !isset($testCards($midnight)[615]['idea']['sales_check']) && !isset($testCards($midnight+$day)[615]['idea']['sales_check']));
     $pdo->mutate("DELETE FROM messages WHERE id=61504");
     preparedReplyCheck('A completed handoff with detailed dates but no native response gets a first-answer review only',
         ($again[616]['idea']['sales_check']??null)==='first_check' && $again[616]['idea_next']==='review');
@@ -1132,10 +1158,17 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
     $seed(412,'working',1,$ask,null,$soon);
     $fit=$read();
     $audit=$reader->inventory(2,$family,['cursor'=>$cursor]);
-    preparedReplyCheck('Same-price reviews prefer the matching nearby trip, and a costly different country stays last',
-        array_keys($fit)===[412,411,410,409] && $fit===$read()
-        && array_column($audit['dialogues'],'dialogue_id')===['412','411','410','409']
+    preparedReplyCheck('Both matching weeks precede the wrong duration, nearer match first and wrong country last',
+        array_keys($fit)===[412,410,411,409] && $fit===$read()
+        && array_column($audit['dialogues'],'dialogue_id')===['412','410','411','409']
         && array_keys($fit[412])===['action','reason','ghost','offer_at']);
+    $wrongDuration=str_replace('7 ночей','5 ночей',$soon);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote(str_replace('230','900',$wrongDuration))." WHERE id=41101");
+    preparedReplyCheck('Even an expensive short alternative cannot lift a seven-night request above a matching week',
+        str_contains($wrongDuration,'230') && $read()===$fit
+        && array_column($reader->inventory(2,$family,['cursor'=>$cursor])['dialogues'],'dialogue_id')
+            ===['412','410','411','409']);
+    $pdo->mutate("UPDATE messages SET text=".$pdo->quote($wrongDuration)." WHERE id=41101");
     $offers=$reader->inventory(2,$family)['manager3_offers']['start_cursor'];
     $pageCursor=$offers;$reviews=[];$passes=0;
     do{
@@ -1269,6 +1302,8 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
             'priced_reviews'=>0,'top_priced_offers'=>0,'top_requests'=>10,
             'departure_estimates'=>0,'fit_matches'=>0,'fit_partial'=>0,'fit_mismatches'=>0,
             'top_departures'=>0,'top_fit_checked'=>0,'top_individual'=>10,'delivery_checks'=>0,
+            'sales_total'=>101,'sales_top50'=>50,'sales_after50'=>51,'sales_above_floor'=>0,
+            'sales_unlisted'=>0,'sales_unlisted_handoff'=>0,'sales_outside_booking'=>0,'sales_outside_soon'=>0,'sales_order_errors'=>0,
             'recent14_open'=>101,'recent14_eligible'=>101,'recent14_forecasted'=>101,
             'recent14_individual'=>101,'recent14_behavioural'=>0,'recent14_general'=>0,
             'recent14_missing'=>0,'recent14_valued'=>0,'recent14_departures'=>0,
@@ -1592,6 +1627,24 @@ if (PHP_SAPI !== 'cli' || !function_exists('preparedReplyFixture')) exit;
         preparedReplyCheck('A scoring change reopens a dormant index row until the new rules are applied',
             in_array(104,$liveIds(),true) && $refresh()===1 && !in_array(104,$liveIds(),true));
         $compare('after re-evaluation and closure',2,'admin');
+        // A dormant row from before the rule change has no current arrival.
+        // Its original booking request must survive both a cold and a warm read.
+        $pdo->mutate("UPDATE messages SET text='Завтра забронирую' WHERE id=104;
+            UPDATE manager3_idea_index SET version_id=1 WHERE conversation_id=104");
+        $cold=$compare('unresolved decision after a scoring change',2,'admin');
+        $refresh();
+        $warm=$compare('unresolved decision after a full refresh',2,'admin');
+        $owner=$compare('unresolved decision in the owner view');
+        preparedReplyCheck('An old unresolved decision remains a private check across both roles and refreshes',
+            in_array(104,$liveIds(),true) && ($warm[104]['idea']['sales_check']??null)==='checkout'
+            && $warm[104]['idea_lane']==='sale' && $warm[104]['sort'][0]===8
+            && $cold[104]['sort']===$warm[104]['sort'] && $owner[104]['sort']===$warm[104]['sort']
+            && $warm[104]['turn']===null && !isset($warm[104]['idea']['since']));
+        $pdo->mutate("UPDATE conversations SET lead_outcome='lost' WHERE id=104");
+        $closed=$compare('the outcome precedes the next refresh',2,'admin');
+        $refresh();
+        preparedReplyCheck('A CRM outcome removes the check before and after the index catches up',
+            !isset($closed[104]['idea']['sales_check']) && !in_array(104,$liveIds(),true));
         // Same IDs before and after the edit. The last output may predate
         // a handoff, or have been in flight when the next input arrived.
         $through=static fn(int $message,int $request)=>$stamp($old,[ManagerReplyQueueService::SEND_BOUNDARY=>
