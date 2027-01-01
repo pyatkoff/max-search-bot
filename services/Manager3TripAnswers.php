@@ -12,6 +12,7 @@ require_once __DIR__.'/ManagerRequestService.php';
  *  No transcript, customer identity or answer references leave this read. */
 final class Manager3TripAnswers
 {
+    public const EARLY_PERIOD='~\AВам нужно вылететь (\d\d\.\d\d\.\d{4}) и вернуться (\d\d\.\d\d\.\d{4}) или можно вылететь в любой день с \1 по \2\?\z~uD';
     public const PERIOD='~\AЧто означают эти даты\?\R«Даты поездки» — нужно вылететь (\d\d\.\d\d(?:\.\d{4})?) и вернуться (\d\d\.\d\d(?:\.\d{4})?)\.\R'
         .'«Любой вылет» — можно вылететь в любой день с \1 по \2\.\RНапишите подходящий вариант или «Позвать менеджера»\.\z~uD';
     public const MONTH_AGE='~\A(?:(?:1[0-7]|[0-9])\s*(?:лет|год(?:а)?)\s+)?(?:1[01]|[1-9])\s*месяц(?:а|ев)?[.]?\z~iuD';
@@ -219,7 +220,8 @@ final class Manager3TripAnswers
                 ++$count;
             }
             if ($count) $turns[$id]=$count;
-            $answers=self::pairs($list,$permitted[$id]['refs']);
+            $delivery=isset($item['review'],$item['options']) && !isset($item['pending_form']) && !isset($item['form_dispatch']);
+            $answers=self::pairs($list,$permitted[$id]['refs'],false,false,$delivery);
             if (isset($item['pending_form']) && $item['activity']['role']==='customer' && self::followUp($list,$item['refs'])) {
                 $answers=['handoff_dates'=>['request_only'=>true]];
             } elseif ((isset($item['family_handoff']) || $complete) && (isset($item['pending_form']) || isset($item['form_dispatch']))
@@ -356,7 +358,7 @@ final class Manager3TripAnswers
         return ['from'=>$dates['from'],'until'=>$dates['until']];
     }
 
-    private static function pairs(array $rows,?array $refs,bool $handoff=false,bool $complete=false): array
+    private static function pairs(array $rows,?array $refs,bool $handoff=false,bool $complete=false,bool $delivery=false): array
     {
         $out=[];
         $last=PHP_INT_MAX;
@@ -367,7 +369,8 @@ final class Manager3TripAnswers
         for ($i=0; $i+1<count($rows); $i+=2) {
             $a=$rows[$i];
             $q=$rows[$i+1];
-            $periodPrompt=$q && preg_match(self::PERIOD,trim($q['body']),$bounds);
+            $periodPrompt=$q && (preg_match(self::PERIOD,trim($q['body']),$bounds)
+                || ($delivery && preg_match(self::EARLY_PERIOD,trim($q['body']),$bounds)));
             if (!$a || !$q || $a['sender_type']!=='customer' || $a['direction']!=='inbound'
                 || $q['sender_type']!=='ai' || $q['direction']!=='outbound' || $q['at']>$a['at'] || $a['at']>$last
                 || !self::usable($q,null) || !self::usable($a,$refs)) {
@@ -376,6 +379,7 @@ final class Manager3TripAnswers
                 if ($periodPrompt || ($q && self::prompt($q['body'])==='ages')) return [];
                 if (!$q && $a && $a['sender_type']==='customer' && self::usable($a,$refs)
                     && (self::periodDeparture(trim($a['body']),$a['at'])!==null
+                        || ($delivery && in_array(mb_strtolower(trim($a['body']),'UTF-8'),['даты поездки','любой вылет'],true))
                         || preg_match(self::MONTH_AGE,trim($a['body'])))) return [];
                 break;
             }
@@ -414,9 +418,7 @@ final class Manager3TripAnswers
                 if (isset($seen['date'])) return [];
                 $choice=mb_strtolower(trim($a['body']),'UTF-8');
                 $correction=self::periodDeparture($choice,$a['at']);
-                // Other period choices can set a return constraint. Leave
-                // their quote assessment to the full history comparison.
-                if (!$handoff && $correction===null) return [];
+                if (!$handoff && !$delivery && $correction===null) return [];
                 $literal='(\d{1,2}\.\d\d(?:\.\d{4})?)';
                 if ($complete && !isset($out['min_nights'])
                     && preg_match('~\A([а-яё]{3,15}) '.$literal.' и вернуться '.$literal.'[.]?\z~uD',$choice,$reply)
@@ -518,6 +520,9 @@ final class Manager3TripAnswers
                             return $explicit ? ['from'=>$dates['from'],'until'=>$dates['from']] : ['request_only'=>true];
                         }
                         if (!isset($out['min_nights']) || $out['min_nights']*86400>$dates['until']-$dates['from']) return [];
+                        // With a single departure, the return bound is also
+                        // a strict upper bound on hotel nights for every quote.
+                        if ($delivery) $out['max_nights']=min($out['max_nights'],intdiv($dates['until']-$dates['from'],86400));
                         $dates['until']=$dates['from'];
                     }
                     $seen['period']=true;
@@ -548,7 +553,11 @@ final class Manager3TripAnswers
         // request. Never treat another resort in that country as a quote match.
         if (isset($resort['destination'],$city)) return self::confirmedDates($out+$resort);
         if ($handoff) return $refs===null || (($complete || isset($seen['period'])) && isset($city)) ? self::confirmedDates($out) : [];
-        if (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
+        if ($delivery && isset($seen['period'])) {
+            if (isset($seen['country']) && !isset($out['destination'])) $out['unresolved']=true;
+            if (isset($seen['city']) && !isset($city)) $out['unresolved']=true;
+            if (isset($city)) $out['city_key']=$city;
+        } elseif (isset($city) && self::confirmedDates($out)) $out['city_key']=$city;
         return $out;
     }
 

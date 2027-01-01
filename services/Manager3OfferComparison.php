@@ -576,11 +576,9 @@ final class Manager3OfferComparison
     }
 
     private const MONTHS='январь февраль март апрель май июнь июль август сентябрь октябрь ноябрь декабрь';
-    private const EARLY_PERIOD='~\AВам нужно вылететь (\d\d\.\d\d\.\d{4}) и вернуться (\d\d\.\d\d\.\d{4}) или можно вылететь в любой день с \1 по \2\?\z~uD';
-
     private static function prompt(string $text,bool $legacy): ?string
     {
-        if (!$legacy && preg_match(self::EARLY_PERIOD,trim($text))) return 'period';
+        if (!$legacy && preg_match(Manager3TripAnswers::EARLY_PERIOD,trim($text))) return 'period';
         if (!$legacy && trim($text)==='Вы указали срок поездки в днях. Сколько ночей нужно в отеле? Напишите, например, «6 ночей».') return 'hotel_nights';
         if (!$legacy && trim($text)==='Вы указали два города вылета. Какой из них взять для первого подбора?') return 'first_city';
         return preg_match(Manager3TripAnswers::PERIOD,trim($text)) ? 'period' : Manager3TripAnswers::prompt($text);
@@ -736,7 +734,7 @@ final class Manager3OfferComparison
                 // after asking about nights. Only an exact confirmation can
                 // complete it, never a different range or a new interpretation.
                 if (!$legacy && $field==='period' && isset($seen['window'])
-                    && $q['text']===$seen['window'] && preg_match(self::EARLY_PERIOD,trim($q['text']),$pair)
+                    && $q['text']===$seen['window'] && preg_match(Manager3TripAnswers::EARLY_PERIOD,trim($q['text']),$pair)
                     && trim($a['text'])==="Можно вылететь в любой день с $pair[1] по $pair[2]") {
                     unset($seen['window']);
                     continue;
@@ -785,7 +783,7 @@ final class Manager3OfferComparison
             if ($field==='period') {
                 if (!isset($out['from'],$out['until']) || $out['until']<=$out['from']
                     || (!preg_match(Manager3TripAnswers::PERIOD,trim($q['text']),$m)
-                        && ($legacy || !preg_match(self::EARLY_PERIOD,trim($q['text']),$m)))) return null;
+                        && ($legacy || !preg_match(Manager3TripAnswers::EARLY_PERIOD,trim($q['text']),$m)))) return null;
                 $answer=DateParser::periodAnswer($text);
                 if (!$legacy && $text==="Даты поездки» — нужно вылететь $m[1] и вернуться $m[2]") $answer='trip';
                 if (!$legacy && preg_match('~\Aв любой день(?: можно вылететь)?[.!]?\z~iu',$text)) $answer='window';
@@ -880,6 +878,16 @@ final class Manager3OfferComparison
                 if (!$legacy && mb_strtolower($text,'UTF-8')==='тай') $text='Таиланд';
                 $country=Manager3TripFit::destination($text);
                 $place=$country ? self::place($text,$country) : ($legacy ? [] : Manager3TripFit::islandOrResort($text));
+                if (!$place && !$legacy && isset($seen['window'],$out['city_key']) && !isset($out['destination'])) {
+                    // A named airport or two possible countries do not prove
+                    // a route. Keep the independent calendar and night checks.
+                    $parts=array_map('trim',explode(',',$text));
+                    if ((count($parts)===1 && TravelNames::airportCountryIso($text))
+                        || (count($parts)===2 && Manager3TripFit::destination($parts[0]) && Manager3TripFit::destination($parts[1]))) {
+                        $out['unresolved']=true;
+                        continue;
+                    }
+                }
                 if (!$place || (isset($out['destination']) && $out['destination']!==$place['destination'])) return null;
                 if (!$legacy && array_diff_assoc(array_intersect_key($place,$out),$out)) return null;
                 $out+=$place;
