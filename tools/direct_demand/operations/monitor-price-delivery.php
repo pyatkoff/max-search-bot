@@ -1272,6 +1272,9 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
     $queue+=$eligible;
     $priority=$coalesced=[];
     $now=time();
+    // Scheduling hints only. Bound optional local receipt reads even on a
+    // cold filesystem. No new state or prior offer is carried into delivery.
+    $hintDeadline=hrtime(true)+250000000;
     foreach($queue as $id=>$item){
         $last=$state['telegram_confirmed'][$id]??null;
         $next=$item[2]??null;
@@ -1301,7 +1304,30 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
             continue;
         }
         $delta=abs($next['price']-$last['price']);
-        if($observed>$then && $delta>0)$priority[$id]=$delta/$last['price'];
+        if($now-$then>=129600){
+            $priority[$id]=3;
+        }elseif($delta>0){
+            // Expiry can select an older observation. Rank both directions
+            // by relative change. The READY reselection guard still applies.
+            $priority[$id]=2+$delta/($last['price']+$delta);
+        }elseif(isset($next['offer']) && is_array($next['offer']) && hrtime(true)<$hintDeadline
+            && function_exists('hook_journal') && function_exists('delivery_current_original_operation')){
+            try{
+                $op=delivery_current_original_operation($state,['tourvisor_hotel_id'=>$id]+$last);
+                $child=hook_journal($op);
+                $previous=$child['monitor_snapshot']['item']['offers'][0]??null;
+                if(($child['complete']??false)!==true || ($previous['recordId']??null)!==$last['record_id']
+                    || ($previous['tourvisorHotelId']??null)!==$id)continue;
+                foreach(['departureDate','nights','roomType','mealId'] as $field){
+                    if(isset($previous[$field],$next['offer'][$field]) && $previous[$field]!==$next['offer'][$field]){
+                        $priority[$id]=1;
+                        break;
+                    }
+                }
+            }catch(RuntimeException|TypeError){
+                // Keep the FIFO turn. The actual editor must verify the receipt.
+            }
+        }
     }
     $retain=array_intersect_key($prior,$scope,array_fill_keys($unknown,true));
     $turns=$retain+$blocked+$eligible;
@@ -1882,7 +1908,9 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
                 // Offer the same window on its first pass and on retries. Keep
                 // the short-slot split, and return unused time to originals.
                 if($useful>=3){
-                    $adsUntil=max($now+75+intdiv($useful,3),$until-30);
+                    // Keep the full 75 s copy guard and at least 20 s for
+                    // originals on long slots. Unused time returns immediately.
+                    $adsUntil=max($now+75+intdiv($useful,3),$until-20);
                 }
             }
             TelegramDelivery::run($state,$lock,$out,$permit,$installed,$receipt,$pace,$adsUntil,$activity,$maxOnly,$pinnedReady);

@@ -247,6 +247,26 @@ final class TelegramDelivery
         return $r;
     }
 
+    /** Only sort existing turns. No caption or receipt is accepted here. */
+    public static function urgency(array $prior, int|float $price, string $block, int $now):float
+    {
+        $value=$prior['amount']??null;
+        $amount=(is_float($value)||is_int($value)) && $value>0;
+        $delta=$amount?abs($price-$value):0;
+        $observed=null;
+        if(is_string($prior['observed_at']??null)){
+            try{$observed=tg279Epoch($prior['observed_at']);}catch(RuntimeException|TypeError){}
+        }
+        if($observed!==null && $now-$observed>=129600)return 3;
+        if($delta>0)return 2+$delta/($value+$delta);
+        if($observed===null || $observed>$now || !isset($prior['terms_sha256']) || $block==='')return 0;
+        // Put a change of dates, meal or room ahead of timestamp-only refreshes.
+        $stamp=(new DateTimeImmutable('@'.$observed))->setTimezone(new DateTimeZone('Europe/Moscow'))->format('d.m.Y, H:i');
+        $old=preg_replace('/Цена найдена мониторингом [0-9.]+, [0-9:]+ МСК/u',
+            'Цена найдена мониторингом '.$stamp.' МСК',$block,1,$count);
+        return $count===1 && is_string($old) && hash('sha256',$old)!==$prior['terms_sha256']?1:0;
+    }
+
     /** One durable FIFO index for compatibility. Rebuild independent priorities per channel
      * only after reconciliation; neither priority input can add a destination. */
     public static function queues(array $waiting,array $scope,array $activity,array $deltas):array
@@ -687,11 +707,9 @@ final class TelegramDelivery
                 }
                 $deltas=[];
                 foreach($q['fresh'] as $id=>$item){
-                    $value=$ads['confirmed'][$id]['amount']??null;
-                    if((is_float($value)||is_int($value)) && $value>0){
-                        $change=abs($item['offers'][0]['price']-$value)/$value;
-                        if($change>0)$deltas[$id]=$change;
-                    }
+                    $score=self::urgency($ads['confirmed'][$id]??$ads['previous'][$id]??[],
+                        $item['offers'][0]['price'],$telegram[$id]['block']??'',time());
+                    if($score>0)$deltas[$id]=$score;
                 }
                 $queues=self::queues($q['waiting'],$scope,$activity,$deltas);
                 // Reserve one previously queued turn before the historical

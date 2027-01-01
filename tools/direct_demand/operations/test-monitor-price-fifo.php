@@ -130,3 +130,35 @@ $state=['telegram_waiting_ids'=>[21,22,23,24],'holds'=>array_fill_keys([21,22,23
 foreach([21,22,23,24] as $tv)delivery_finish_turn($state,$tv,'public_http_read_failed',$tv!==22);
 hook_need($state['telegram_waiting_ids']===[21],'scoped_retry_only');
 hook_need(!delivery_resume_fifo([],$state,$roster,[],$out) && !$state['telegram_waiting_ids'],'no_carried_grant');
+
+// Never use a previous child as permission to edit. It only distinguishes
+// clock refreshes from changes in the displayed terms of equal-price offers.
+function hook_journal(string $op):?array {
+    global $fixtures;
+    if(!isset($fixtures[$op]))throw new RuntimeException('fixture_missing');
+    return $fixtures[$op];
+}
+$fixtures=$eligible=[];
+$state=['telegram_waiting_ids'=>range(1,10),'telegram_pending'=>[10=>['intent'=>'open']]];
+$terms=['departureDate'=>'2027-01-21','nights'=>6,'roomType'=>'Standard','mealId'=>3];
+foreach(range(1,10) as $tv){
+    $prior=$mark($tv);
+    $eligible[$tv]=$row($tv,$tv===9?102000:100000,'reselected',10800);
+    $eligible[$tv][2]['offer']=$terms;
+    if($tv===8)$prior['observed_at']=gmdate('Y-m-d\TH:i:s\Z',$now-129601);
+    $state['telegram_confirmed'][$tv]=$prior;
+    if($tv===2)continue;
+    $op=monitor_price_operation(['tourvisor_hotel_id'=>$tv]+$prior);
+    $fixtures[$op]=['complete'=>true,'monitor_snapshot'=>['item'=>['offers'=>[
+        ['tourvisorHotelId'=>$tv,'recordId'=>$prior['record_id']]+$terms
+    ]]]];
+}
+foreach([4=>['departureDate','2027-01-22'],5=>['nights',7],6=>['roomType','Deluxe'],7=>['mealId',4]] as $tv=>[$field,$change]){
+    $eligible[$tv][2]['offer'][$field]=$change;
+    $test=$state;
+    $queue=delivery_resume_fifo($eligible,$test,$roster,[],$out);
+    hook_need(array_slice(array_keys($queue),0,6)===[1,8,2,9,3,$tv] && !isset($queue[10])
+        && $test===$state && $queue[$tv]===$eligible[$tv],'expired_reselected_or_terms_order');
+    $eligible[$tv][2]['offer']=$terms;
+}
+echo "Expired prices, older READY selection and equal-price changes precede clock refreshes without removing FIFO turns OK\n";
