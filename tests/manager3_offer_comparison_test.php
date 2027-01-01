@@ -71,6 +71,41 @@ foreach (['city'=>'Казань','country'=>'Египет','adults'=>'2','childr
     $form[]=['customer',$answer,['questionnaire_only'=>true]];
 }
 $run([...$form,$quote],'compared','match',true);
+// A final, separate whole-trip ceiling belongs to this request only.
+// The cheaper departure on another day cannot repair the quoted price.
+(static function() use ($run,$form,$ask,$quote,$cheaper,$body,$now): void {
+    $limit=['customer','Бюджет на двоих до 200 тыс. руб.'];
+    $all=['customer','До 200 000 ₽ за весь тур'];
+    $mixed=['manager',$body."\n".$cheaper[1]];
+    $valid=['manager',str_replace('210 000','200 000',$body)];
+    $run([...$form,$limit,$quote],'compared','partial',true);
+    $run([...$form,$limit,$mixed],'compared','partial',true);
+    $run([...$form,$limit,$valid],'compared','match',true);
+    $run([$ask,$all,$quote],'compared','partial',true);
+    $run([$ask,$all,$valid],'compared','match',true);
+    $run([...$form,['customer','Максимум 199 000 рублей за двоих'],$quote],'compared','partial',true);
+    $run([...$form,['customer','Бюджет на троих до 250 тыс. рублей'],$quote],'unverified');
+    $run([$ask,$limit,$valid],'compared','partial');
+    $run([$limit,$quote],'no_request');
+    $run([$ask,$quote,$all],'changed');
+    $run([...$form,$limit,$quote,$limit],'compared','partial',true);
+    $run([$ask,$all,$quote,['customer','До 230 000 ₽ за весь тур']],'changed');
+    $run([$ask,['manager','Проверю цены'],$all,$quote],'no_request');
+    $run([$ask,$all,['ai',ManagerRequestService::onlineMessageText(true)],$quote],'compared','partial',true);
+    $run([$ask,$all,['ai',ManagerRequestService::onlineMessageText(true),['verified'=>false]],$quote],'unverified');
+    $run([$ask,$all,['customer','Теперь в Турцию'],$quote],'compared','mismatch',true);
+    $run([$ask,['customer','Уже купили тур'],$all,$quote],'no_request');
+    $run([$ask,$all,['manager',$body,['verified'=>false]]],'unverified');
+    $run([$ask,['customer',$all[1],['verified'=>false]],$quote],'unverified');
+    $run([['customer',$ask[1],['at'=>$now-2*86400]],$all,$quote],'no_request');
+    $run([['customer',$ask[1],['at'=>$now-16*86400]],['customer',$all[1],['at'=>$now-16*86400+30]],
+        ['manager',$body,['at'=>$now-15*86400]]],'compared','partial');
+    foreach (['Бюджет на двоих до 200 тысяч','До 200 000 ₽ на человека','До 200 000 ₽ за ночь',
+        'До 200 000 ₽ за весь тур?', 'Бюджет на двоих до 200 000 USD','До 180 или 200 тысяч рублей за весь тур'] as $unclear) {
+        $run([['customer',$unclear],$quote],'no_request');
+        $run([...$form,['customer',$unclear],$quote],'compared','match',true);
+    }
+})();
 $run([...$form,$form[0],$quote],'unverified');
 $run([...$form,$form[0],$form[1],$quote],'unverified');
 $run([...array_slice($form,2),$quote],'unverified');

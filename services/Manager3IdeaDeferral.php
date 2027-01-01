@@ -9,7 +9,7 @@ require_once __DIR__.'/Manager3IdeaSignals.php';
 final class Manager3IdeaDeferral
 {
     public static function change(Closure $start, string $csrf, string $binding, int $id,
-        string $action, string $version): array
+        string $action, string $version, ?string $outcome=null, ?int $opening=null): array
     {
         // The ranked Ideas turn may be outside the first page of Dialogues.
         // Apply the inbox predicates and classifier to that one conversation.
@@ -17,7 +17,7 @@ final class Manager3IdeaDeferral
         $actor = $inbox['viewer_id'];
         $entry = array_column($inbox['conversations'], null, 'id')[$id] ?? null;
         $reviewKey=null;
-        if (in_array($action,['check','reopen'],true)) {
+        if (in_array($action,['check','reopen','plan'],true)) {
             // Recompute the exact owner's offer, including its delivery and deadlines.
             // The classifier runs before taking any locks. The transaction below
             // independently rechecks the identity, tail, event, task and revision.
@@ -49,7 +49,7 @@ final class Manager3IdeaDeferral
             $pdo = ConversationDb::connection();
             if ($pdo->inTransaction() || !$pdo->beginTransaction()) self::deny(503);
             try {
-                $fields = self::save($pdo, $actor, $id, $binding, $action, $version, $reviewKey);
+                $fields = self::save($pdo, $actor, $id, $binding, $action, $version, $reviewKey, $outcome, $opening);
                 if (!$pdo->commit()) self::deny(503);
                 return ['ok'=>true, 'viewer_id'=>$actor] + $fields;
             } finally {
@@ -61,7 +61,7 @@ final class Manager3IdeaDeferral
     }
 
     private static function save(PDO $pdo, int $actor, int $id, string $binding, string $action, string $version,
-        ?array $reviewKey=null): array
+        ?array $reviewKey, ?string $outcome, ?int $opening): array
     {
         $lock = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
         $extra=$reviewKey===null ? '' : 'c.lead_stage_key,c.lead_outcome,';
@@ -103,7 +103,8 @@ final class Manager3IdeaDeferral
         if ($q->fetchColumn() !== false) self::deny(409);
         $row['next_deadline'] = null;
 
-        $q = $pdo->prepare("SELECT question_hash,revision,until_utc FROM manager3_idea_deferrals
+        // A pre-migration table still supports all four legacy decisions.
+        $q = $pdo->prepare("SELECT * FROM manager3_idea_deferrals
             WHERE manager_id=? AND conversation_id=?$lock");
         $q->execute([$actor, $id]);
         $previous = $q->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -112,8 +113,14 @@ final class Manager3IdeaDeferral
         if ($reviewKey!==null) {
             $active=$current['review']['until']!==0;
             if (!hash_equals($current['review']['version'],$version)
-                || $action!==($active?'reopen':'check')) self::deny(409);
+                || ($active ? $action!=='reopen' : !in_array($action,['check','plan'],true))) self::deny(409);
             $until=$active ? 0 : $current['review']['deadline'];
+            if ($action==='plan') {
+                if (!in_array($outcome,Manager3InboxSnapshot::REVIEW_OUTCOMES,true)
+                    || $opening===null || !Manager3InboxSnapshot::reviewOpening($opening,$until)) self::deny(400);
+                $until=$opening;
+                $question=Manager3InboxSnapshot::planQuestion($question,$outcome,$until);
+            }
         } else {
             $active = $current['defer_until'] !== 0;
             if (!hash_equals($current['defer_version'], $version)
@@ -121,15 +128,20 @@ final class Manager3IdeaDeferral
             $until = $active ? 0 : $now + Manager3InboxSnapshot::DEFERRAL_SECONDS;
         }
         $revision = (int)($previous['revision'] ?? 0) + 1;
+        $result=$action==='plan' ? $outcome : null;
         if ($previous) {
-            $q = $pdo->prepare('UPDATE manager3_idea_deferrals SET question_hash=?,revision=?,until_utc=?
-                WHERE manager_id=? AND conversation_id=? AND revision=?');
-            $q->execute([$question, $revision, $until, $actor, $id, $previous['revision']]);
+            $set=$result!==null || isset($previous['review_outcome']);
+            $column=$set ? ',review_outcome=?' : '';
+            $q = $pdo->prepare("UPDATE manager3_idea_deferrals SET question_hash=?,revision=?,until_utc=?$column
+                WHERE manager_id=? AND conversation_id=? AND revision=?");
+            $q->execute([$question, $revision, $until, ...($set ? [$result] : []), $actor, $id, $previous['revision']]);
         } else {
-            $q = $pdo->prepare('INSERT INTO manager3_idea_deferrals
-                (manager_id,conversation_id,question_hash,revision,until_utc) VALUES (?,?,?,?,?)');
+            $column=$result===null ? '' : ',review_outcome';
+            $value=$result===null ? '' : ',?';
+            $q = $pdo->prepare("INSERT INTO manager3_idea_deferrals
+                (manager_id,conversation_id,question_hash,revision,until_utc$column) VALUES (?,?,?,?,?$value)");
             try {
-                $q->execute([$actor, $id, $question, $revision, $until]);
+                $q->execute([$actor, $id, $question, $revision, $until, ...($result===null ? [] : [$result])]);
             } catch (PDOException $error) {
                 if (($error->errorInfo[1] ?? null) === 1062
                     || str_contains($error->getMessage(), 'UNIQUE constraint failed')) self::deny(409);
@@ -138,7 +150,7 @@ final class Manager3IdeaDeferral
         }
         if ($q->rowCount() !== 1) self::deny(409);
         [, $fields] = Manager3InboxSnapshot::deferral($actor, $role, $row,
-            ['question_hash'=>$question, 'revision'=>$revision, 'until_utc'=>$until], $now);
+            ['question_hash'=>$question, 'revision'=>$revision, 'until_utc'=>$until, 'review_outcome'=>$result], $now);
         return $fields;
     }
 

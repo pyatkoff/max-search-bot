@@ -42,11 +42,13 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
     $case=$_SERVER['HTTP_X_TEST_IDEA'];
     $pdo->guard=false;
     if ($case!=='legacy') {
+        $result=str_starts_with($case,'review-plan') ? ',review_outcome TEXT' : '';
+        if ($result) $case='review'.substr($case,strlen('review-plan'));
         $pdo->exec("ATTACH DATABASE 'ideas.sqlite' AS personal;
             CREATE TABLE IF NOT EXISTS personal.manager3_idea_deferrals(
                 manager_id INTEGER NOT NULL, conversation_id INTEGER NOT NULL,
                 question_hash TEXT NOT NULL CHECK(length(question_hash)=64 AND question_hash NOT GLOB '*[^0-9a-f]*'),
-                revision INTEGER NOT NULL, until_utc INTEGER NOT NULL, PRIMARY KEY(manager_id,conversation_id))");
+                revision INTEGER NOT NULL, until_utc INTEGER NOT NULL$result, PRIMARY KEY(manager_id,conversation_id))");
     }
     $stamp=$pdo->quote(getenv('TEST_TRANSCRIPT_TIME'));
     // Keep id, timestamp and all 240 displayed characters identical on edit.
@@ -96,6 +98,8 @@ if (isset($_SERVER['HTTP_X_TEST_IDEA'])) {
         if ($case==='review-incoming') $pdo->exec("UPDATE conversations SET last_message_at=$stamp;
             INSERT INTO messages VALUES(4,101,'inbound','customer','Готовы бронировать',
                 $stamp,'telegram',".$clock($now).",'guest','new')");
+        if ($case==='review-owner') $pdo->exec("UPDATE conversations SET manager_id=2 WHERE id=101");
+        if ($case==='review-stage') $pdo->exec("UPDATE conversations SET lead_stage_key='working' WHERE id=101");
         if ($case==='review-task') $pdo->exec("INSERT INTO lead_tasks VALUES(1,101,1,'open',$stamp)");
         if ($case==='review-event') $pdo->exec("INSERT INTO conversation_events
             (id,conversation_id,event_type,actor_type,payload_json,created_at)
@@ -605,6 +609,80 @@ test('Manager3 checked offer survives login until the next Moscow review and yie
   assert.equal(expired.idea_lane,'sale');
   assert.equal(expired.review.until,0);
   await change(next,'reopen',saved.review.version,409);
+});
+
+test('Manager3 personal result is scoped to one current offer and a bounded Moscow opening',async t=>{
+  const {login,request}=await ideaApi(t);
+  const owner=await login(1), supervisor=await login(2);
+  const read=async(session,extra='',fields={})=>(await request(session,{action:'ideas',...fields},
+    {read:true,scenario:'review-plan'+extra,headers:{'X-Manager3-Sales-Checks':'1'}})).conversations[0];
+  const change=(session,version,fields,status=200,extra='')=>request(session,
+    {action:'plan',conversation_id:101,version,...fields},{status,scenario:'review-plan'+extra});
+  const first=(await read(owner)).review, day=86400;
+  const plan={outcome:'waiting',until:first.deadline+6*day};
+  for(const invalid of [{outcome:null},{outcome:'sold'},{outcome:['waiting']},{until:String(first.deadline)},
+    {until:first.deadline-day},{until:plan.until+day},{until:first.deadline+1},{until:null},{note:'private'},
+    {action:'check'},{action:'reopen'}]) await change(owner,first.version,{...plan,...invalid},400);
+  await change(supervisor,first.version,plan,409);
+  for (const extra of ['-owner','-incoming','-event','-stage','-edit','-task','-near'])
+    await change(owner,first.version,plan,409,extra);
+  const saved=(await change(owner,first.version,plan)).review;
+  assert.deepEqual(Object.keys(saved).sort(),['deadline','now','outcome','until','version']);
+  assert.equal(saved.deadline,first.deadline);
+  assert.equal(saved.until,plan.until);
+  assert.equal(saved.outcome,plan.outcome);
+  assert.notEqual(saved.version,first.version);
+  await change(owner,first.version,plan,409);
+  await change(owner,saved.version,plan,409);
+  await change(owner,saved.version,{action:'check'},409);
+  const next=await login(1), held=await read(next);
+  assert.equal(held.idea.backlog,true);
+  assert.equal(held.review.until,plan.until);
+  assert.equal(held.review.outcome,plan.outcome);
+  assert.notEqual(held.review.version,saved.version);
+  const old=await request(next,{action:'ideas'},{read:true,scenario:'review-plan'});
+  assert.equal(old.conversations[0].review,undefined);
+  assert.equal(old.conversations[0].idea.backlog,true);
+  assert.equal((await read(supervisor)).review,undefined);
+  const projected=await read(supervisor,'',{view_manager_id:1});
+  assert.equal(projected.review.version,'0'.repeat(64));
+  await change(supervisor,projected.review.version,plan,409);
+  await change(next,saved.version,{action:'reopen'},409);
+  for (const extra of ['-incoming','-event','-stage','-edit','-task','-near']) {
+    const current=await read(next,extra);
+    assert.ok(!current.review?.until && !current.review?.outcome && !current.idea.backlog,extra);
+    await change(next,held.review.version,{action:'reopen'},409,extra);
+  }
+  let open=(await change(next,held.review.version,{action:'reopen'})).review;
+  for (const [i,outcome] of ['sent','waiting','booking','irrelevant','revisit','sent'].entries()) {
+    assert.equal(open.until,0);
+    assert.equal(open.outcome,undefined);
+    const scheduled=(await change(next,open.version,{outcome,until:open.deadline+i*day})).review;
+    assert.equal((await read(next)).review.outcome,outcome);
+    open=(await change(next,scheduled.version,{action:'reopen'})).review;
+  }
+  const ordinary=(await change(next,open.version,{action:'check'})).review;
+  assert.equal(ordinary.until,ordinary.deadline);
+  assert.equal((await read(next)).review.outcome,undefined);
+  open=(await change(next,ordinary.version,{action:'reopen'})).review;
+  const planned=(await change(next,open.version,plan)).review;
+  const expired=await read(next,'-expire');
+  assert.equal(expired.review.until,0);
+  assert.equal(expired.review.outcome,undefined);
+  assert.equal(expired.idea_lane,'sale');
+  await change(next,planned.version,{action:'reopen'},409);
+});
+
+test('Manager3 plan fails without altering the existing check when the optional column is missing',async t=>{
+  const {login,request}=await ideaApi(t), manager=await login(1);
+  const read=async()=>(await request(manager,{action:'ideas'},{read:true,scenario:'review'})).conversations[0].review;
+  const {version,deadline}=await read();
+  await request(manager,{action:'plan',conversation_id:101,version,outcome:'revisit',until:deadline},
+    {status:503,scenario:'review'});
+  assert.equal((await read()).version,version);
+  const saved=(await request(manager,{action:'check',conversation_id:101,version},{scenario:'review'})).review;
+  assert.equal(saved.until,deadline);
+  assert.equal(saved.outcome,undefined);
 });
 
 test('Manager3 deferrals persist across logins, stay personal and reject stale decisions',async t=>{

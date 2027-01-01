@@ -251,7 +251,7 @@ test('checking an offer reconciles a receipt for that action only and never retr
     return response({ok:true,viewer_id:actorId,review:receipt});
   }});
   assert.deepEqual(await api.changeDeferral(input,signal),review);
-  for (const changed of [{until:0},{until:1900},{deadline:999999},{version:input.version},{private:true}]) {
+  for (const changed of [{until:0},{until:1900},{deadline:999999},{version:input.version},{private:true},{outcome:'sent'}]) {
     receipt={...review,...changed};
     await assert.rejects(api.changeDeferral(input,signal),/unconfirmed/);
   }
@@ -259,7 +259,37 @@ test('checking an offer reconciles a receipt for that action only and never retr
   input.version=review.version;
   receipt={...review,version:'3'.repeat(64),until:0};
   assert.deepEqual(await api.changeDeferral(input,signal),receipt);
-  assert.equal(writes,7);
+  assert.equal(writes,8);
+});
+
+test('a plan requires a matching outcome, opening and fresh receipt, never retrying an ambiguous write',async()=>{
+  const {actorId,csrf,binding}=session(), signal=new AbortController().signal;
+  const input={action:'plan',conversation_id:101,version:'1'.repeat(64),outcome:'waiting',until:28800+6*86400};
+  const review={version:'2'.repeat(64),now:1000,deadline:28800,until:input.until,outcome:input.outcome};
+  let receipt=review, conflict=false;
+  const writes=[];
+  const api=await connectManager3({signal,fetchImpl:(path,options)=>{
+    if (path==='/manager/manager3-read.php') return response({ok:true,actorId,csrf,binding});
+    assert.equal(path,'/manager/manager3-deferral.php');
+    assert.equal(options.headers['X-Manager3-Binding'],binding);
+    writes.push(JSON.parse(options.body));
+    return conflict ? new Response(null,{status:409}) : response({ok:true,viewer_id:actorId,review:receipt});
+  }});
+  for (const patch of [{outcome:'closed'},{outcome:['waiting']},{until:0},{until:28801},{until:'28800'},
+    {until:253402300800},{action:'check'},{action:'defer'},{action:'reopen'},{extra:'private'}]) {
+    await assert.rejects(api.changeDeferral({...input,...patch},signal),/unconfirmed/);
+  }
+  assert.equal(writes.length,0);
+  assert.deepEqual(await api.changeDeferral(input,signal),review);
+  assert.deepEqual(writes,[{...input,csrf}]);
+  for (const patch of [{outcome:'booking'},{outcome:undefined},{until:28800},{now:28800},{deadline:28801},
+    {until:28800+7*86400},{version:input.version},{private:'PRIVATE'}]) {
+    receipt={...review,...patch};
+    await assert.rejects(api.changeDeferral(input,signal),/unconfirmed/);
+  }
+  conflict=true;
+  assert.equal(await api.changeDeferral(input,signal),null);
+  assert.equal(writes.length,10);
 });
 
 async function watchSession(reply,version='1',diagnostics=null,ideasVersion=null,perspective=null,reasonVersion=null,feeds=null) {

@@ -147,6 +147,21 @@ final class Manager3ReadV1
         return $result;
     }
 
+    /** Optional guidance is independent of the action and cannot grant a reply. */
+    private static function salesPlan(mixed $p): ?array
+    {
+        if (!is_array($p) || !in_array($p['reason']??null,
+                ['first','booking','correct','terms','near','reply','confirm','match','request'],true)
+            || !is_int($p['next_at']??null) || $p['next_at']<1 || $p['next_at']>253402300799 || $p['next_at']%3600
+            || !in_array($p['fit']??null,['unknown','match','partial','mismatch'],true)
+            || !in_array($p['commission']??null,
+                ['unknown','under500','500-999','1000-2999','3000-4999','5000-9999','10000+'],true)
+            || !in_array($p['chance']??null,['unknown','under5','5-9','10-19','20-39','40+'],true)
+            || ($p['commission']==='unknown')!==($p['chance']==='unknown')
+            || ($p['commission']!=='unknown' && $p['fit']!=='match')) return null;
+        return self::fields($p,['reason','next_at','fit','commission','chance']);
+    }
+
     private static function idea(mixed $value): array
     {
         if (!is_array($value)) throw new UnexpectedValueException('invalid_manager3_idea');
@@ -461,16 +476,31 @@ final class Manager3ReadV1
                         || in_array($idea['action'], ['promise','task','assign','review'], true)) {
                         unset($entry['defer_version'], $entry['defer_now'], $entry['defer_until']);
                     }
+                    $modern=$salesChecks || $feed!==null;
+                    if ($modern && in_array($entry['idea_lane']??null,['sale','both'],true)
+                        && empty($entry['defer_until']) && ($plan=self::salesPlan($row['sales_plan']??null))!==null) {
+                        $entry['sales_plan']=$plan;
+                    }
                     // This is a private review of an existing offer, never a reply turn.
                     $review=$row['review']??null;
                     if (is_array($review) && $entry['next_action']==='review' && $entry['priority_reason']==='recent'
                         && !isset($entry['delivery_check']) && !isset($idea['unanswered'])
                         && is_string($review['version']??null) && preg_match('/\A[0-9a-f]{64}\z/',$review['version'])
                         && is_int($review['now']??null) && $review['now']>0 && is_int($review['deadline']??null)
-                        && $review['deadline']>$review['now'] && $review['deadline']<=$review['now']+86400
-                        && (($review['until']??null)===0 && ($entry['idea_lane']??null)==='sale' && $idea['action']==='check_offer'
-                            || ($review['until']??null)===$review['deadline'] && isset($idea['backlog']))) {
-                        $entry['review']=self::fields($review,['version','until','now','deadline']);
+                        && $review['deadline']>$review['now'] && $review['deadline']<=$review['now']+86400) {
+                        $until=$review['until']??null;
+                        $keys=['version','until','now','deadline'];
+                        if (!array_key_exists('outcome',$review)) {
+                            if (($until===0 && ($entry['idea_lane']??null)==='sale' && $idea['action']==='check_offer')
+                                || ($until===$review['deadline'] && isset($idea['backlog']))) {
+                                $entry['review']=self::fields($review,$keys);
+                            }
+                        } elseif ($modern && isset($idea['backlog']) && $review['deadline']%86400===28800
+                            && is_int($until) && $until>=$review['deadline'] && $until<=$review['deadline']+6*86400
+                            && $until<=253402300799 && $until%86400===28800
+                            && in_array($review['outcome'],['sent','waiting','booking','irrelevant','revisit'],true)) {
+                            $entry['review']=self::fields($review,[...$keys,'outcome']);
+                        }
                     }
                     $entry['idea'] = $idea;
                 }

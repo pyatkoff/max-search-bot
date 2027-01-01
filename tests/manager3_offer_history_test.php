@@ -74,6 +74,15 @@ $question=['input_id'=>100,'input_at'=>$now-1200,'evidence'=>['id'=>100,'at'=>$n
 $matched=$project($question);
 $check(($matched['fit'] ?? null)==='match' && $matched['base_rub']===10000
     && !isset($matched['priced']) && !isset($matched['offer_id']),'follow-up uses fit without borrowing price or id');
+$db->exec("SAVEPOINT total_limit; UPDATE messages SET text='До 190 000 ₽ за весь тур' WHERE id=98");
+$message->execute([97,10,'inbound','customer',$ask,$stamp($now-1810),'user10','terms10']);
+$over=$read([10=>$current[10]])[10];
+$costly=$project($question);
+$check($over['status']==='compared' && $over['fresh'] && $over['fit']==='partial' && !isset($over['days'])
+    && $costly['fit']==='partial' && $costly['value_rub']<$matched['value_rub']
+    && $costly['base_rub']===$matched['base_rub'] && !isset($costly['priced']),
+    'a verified total ceiling changes the comparison without borrowing the incompatible price');
+$db->exec('ROLLBACK TO total_limit; RELEASE total_limit');
 $db->exec("UPDATE messages SET text=REPLACE(text,'12.01','27.01') WHERE id=99");
 $missed=$project($question);
 $check(($missed['fit'] ?? null)==='partial' && $missed['value_rub']<$matched['value_rub'],
