@@ -11,8 +11,9 @@ require_once __DIR__.'/InternalOwnerDialogueScope.php';
 final class ManagerSentSelectionWorker
 {
     /** A single, fresh manager delivery. The optional transport is for fixture tests. */
-    public static function observe(PDO $pdo, int $id, string $binding, ?callable $transport = null): bool
+    public static function observe(PDO $pdo, int $id, string $binding, ?callable $transport = null, ?int &$reason = null): bool
     {
+        $reason = 10;
         if (PHP_SAPI !== 'cli' || $pdo->inTransaction() || $id <= 0
             || !preg_match('/\A[a-f0-9]{64}\z/D', $binding)) return false;
         $started = false;
@@ -24,6 +25,7 @@ final class ManagerSentSelectionWorker
             // Limit parallel page reads without holding SQL transactions or delivery locks.
             // Queue briefly on the same slot in the detached worker. Recheck
             // duplicates, freshness and permissions after obtaining it.
+            $reason = 11;
             if ($mysql) {
                 $slot = 'sent_selection:'.substr(hash('sha256', (string)$pdo->query('SELECT DATABASE()')->fetchColumn()),0,24).':'.($id % 4);
                 $q = $pdo->prepare('SELECT GET_LOCK(?,1)');
@@ -32,16 +34,20 @@ final class ManagerSentSelectionWorker
                 $q->closeCursor();
                 $lock = $slot;
             }
+            $reason = 12;
             $q = $pdo->prepare('SELECT 1 FROM manager_sent_selection_snapshots WHERE message_id=?');
             $q->execute([$id]);
-            if ($q->fetchColumn()) return false;
+            if ($q->fetchColumn()) { $reason = 14; return false; }
             $q->closeCursor();
+            $reason = 13;
             $before = self::admit($pdo, $id, $binding, false);
             if ($before === null || $pdo->inTransaction()) return false;
             $snapshot = ManagerSentSelectionPage::capture(
-                (int)$before['conversation_id'], $id, $before['text'], $transport, new ManagerDraftMaterialBudget(1500)
+                (int)$before['conversation_id'], $id, $before['text'], $transport, new ManagerDraftMaterialBudget(1500), $reason
             );
-            if ($snapshot === null || $pdo->inTransaction()) return false;
+            if ($snapshot === null) return false;
+            $reason = 30;
+            if ($pdo->inTransaction()) return false;
             if ($mysql) $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
             $pdo->beginTransaction();
             $started = true;
@@ -56,11 +62,15 @@ final class ManagerSentSelectionWorker
                 if (!$q->fetchColumn()) return false;
                 $q->closeCursor();
             }
+            $reason = 31;
             $after = self::admit($pdo, $id, $binding, true);
-            if ($after === null || $before !== $after
-                || !ManagerSentSelectionSnapshot::insert($pdo, $after, $after, $snapshot)) return false;
-            $pdo->commit();
+            if ($after === null || $before !== $after) return false;
+            $reason = 32;
+            if (!ManagerSentSelectionSnapshot::insert($pdo, $after, $after, $snapshot)) return false;
+            $reason = 33;
+            if (!$pdo->commit()) return false;
             $started = false;
+            $reason = 0;
             return true;
         } catch (Throwable $ignored) {
             return false;

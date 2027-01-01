@@ -30,8 +30,9 @@ final class ManagerSentSelectionPage
      * window and binds the resulting facts to that exact row before storage.
      */
     public static function capture(int $conversationId, int $messageId, string $managerText,
-        ?callable $transport = null, ?ManagerDraftMaterialBudget $budget = null): ?array
+        ?callable $transport = null, ?ManagerDraftMaterialBudget $budget = null, ?int &$reason = null): ?array
     {
+        $reason = 20;
         if ($conversationId < 1 || $messageId < 1 || $budget?->remainingMilliseconds() === 0) return null;
         $sources = self::sources($managerText, $messageId);
         if (!$sources) return null;
@@ -41,8 +42,16 @@ final class ManagerSentSelectionPage
             ['id'=>$messageId, 'sender_type'=>'manager', 'text'=>$managerText],
         ]];
         try {
+            $reason = 21;
             $view = ManagerSelectionSnapshot::read(['context'=>$context, 'selection_sources'=>$sources], $transport, $limit, strict:true);
-            if ($view->completeMessageIds() !== [$messageId]) return null;
+            if ($limit->remainingMilliseconds() === 0) { $reason = 22; return null; }
+            if ($view->completeMessageIds() !== [$messageId]) {
+                $page = $view->forContext($context)['selection_snapshots'][0] ?? [];
+                $status = $page['http_status'] ?? null;
+                $reason = $status === null ? 23 : ($status === 200 ? 25 : 24);
+                return null;
+            }
+            $reason = 26;
             $pages = $view->forContext($context)['selection_snapshots'] ?? [];
             if (count($pages) !== 1 || $pages[0]['offer_count'] !== count($pages[0]['offers'])) return null;
             $offers = [];
@@ -63,8 +72,13 @@ final class ManagerSentSelectionPage
             }
             $snapshot = ['version'=>self::VERSION, 'observed_at_unix'=>strtotime($pages[0]['observed_at']),
                 'ordinal_safe'=>self::ordinalSafe($offers), 'offers'=>$offers];
-            return self::valid($snapshot) && $limit->remainingMilliseconds() > 0
-                && $budget?->remainingMilliseconds() !== 0 ? $snapshot : null;
+            if (!self::valid($snapshot)) return null;
+            if ($limit->remainingMilliseconds() === 0 || $budget?->remainingMilliseconds() === 0) {
+                $reason = 22;
+                return null;
+            }
+            $reason = 0;
+            return $snapshot;
         } catch (Throwable $ignored) {
             return null;
         }
@@ -219,7 +233,7 @@ final class ManagerSentSelectionPage
         if ($children) {
             $group .= ' *(?:\+|,| и ) *'.$children.' *(?:реб[её]н(?:ок|ка)|реб\.?|детей|дет\.?)';
         }
-        $unit = '(?:(?:(?:цена|стоимость) )?за (?:весь )?тур|общая стоимость(?: тура)?|(?:цена|стоимость) тура'
+        $unit = '(?:(?:итого|цена|стоимость) за (?:весь )?тур|за (?:весь )?тур|общая стоимость(?: тура)?|(?:цена|стоимость) тура'
             .($people > 1 ? '|(?:(?:(?:цена|стоимость) )?(?:за|на)|(?:(?:цена|стоимость) тура|тур) на) '.$group : '')
             .'|(?:за|на) (?:всех(?: туристов)?|всю семью'
             .(isset($party[$people]) ? '|'.$party[$people] : '')

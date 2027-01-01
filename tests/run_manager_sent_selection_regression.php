@@ -214,6 +214,14 @@ sentSelectionCheck(!ManagerSentSelectionWorker::observe($pdo,$id,$binding,static
 }) && $calls===$count+1 && !$pdo->query('SELECT 1 FROM manager_sent_selection_snapshots WHERE message_id='.$id)->fetchColumn(),
     'one unsuccessful read creates no evidence or retry');
 [$id,$binding] = $make();
+$reason = null;
+sentSelectionCheck(ManagerSentSelectionWorker::observe($pdo,$id,$binding,$reply,$reason) && $reason===0,'successful commit code');
+sentSelectionCheck(!ManagerSentSelectionWorker::observe($pdo,$id,$binding,$reply,$reason) && $reason===14,'duplicate code');
+[$id,$binding] = $make();
+sentSelectionCheck(!ManagerSentSelectionWorker::observe($pdo,$id,str_repeat('0',64),$reply,$reason) && $reason===13,'invalid source code');
+sentSelectionCheck(!ManagerSentSelectionWorker::observe($pdo,$id,$binding,static fn($urls)=>[], $reason) && $reason===23,'no response code');
+$pdo->exec("CREATE TRIGGER reject_snapshot BEFORE INSERT ON manager_sent_selection_snapshots BEGIN SELECT RAISE(ABORT,'fixture'); END");
+sentSelectionCheck(!ManagerSentSelectionWorker::observe($pdo,$id,$binding,$reply,$reason) && $reason===32 && !$pdo->inTransaction(),'rollback code');
 $pdo->exec('DROP TABLE manager_sent_selection_snapshots');
 $count = $calls;
 sentSelectionCheck(!$observe($id,$binding) && $calls===$count

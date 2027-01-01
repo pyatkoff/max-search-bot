@@ -34,6 +34,24 @@ final class ManagerSelectionPageParser
                 if ($hotel === '') { $p->truncated = true; continue; }
                 $price = $p->field($variant, 'price', 180);
                 if ($uncertainPrice) $price = '';
+                elseif ($strict && preg_match('~\A[0-9][0-9 ]*(?:[.,]00)? *(?:₽|руб(?:лей|ля|ль)?\.?|RUB)\z~iu', $price)) {
+                    // Only a unique, visible caption immediately before this variant's price.
+                    $labels = $p->find($variant, 'price-label');
+                    $fields = $p->find($variant, 'price');
+                    if (count($labels) === 1 && count($fields) === 1) {
+                        $children = array_values(array_filter($p->nodes[$variant]['children'],
+                            static fn($c) => is_int($c) || trim($c) !== ''));
+                        $pos = array_search($fields[0], $children, true);
+                        $label = $p->nodes[$labels[0]];
+                        if (is_int($pos) && $pos > 0 && $children[$pos-1] === $labels[0]
+                            && $label['class'] === ['price-label'] && count($label['children']) === 1
+                            && is_string($label['children'][0])
+                            && preg_match('~\A(?:итого за (?:весь )?тур|общая стоимость тура|цена за весь тур) *:?\z~iu',
+                                trim($p->text($labels[0])))) {
+                            $price = 'За весь тур '.$price;
+                        }
+                    }
+                }
                 $offer = ['hotel'=>$hotel, 'location'=>$strict ? '' : $p->field($card, 'country', 140),
                     'departure_city'=>$p->field($variant, 'depcity', 140),
                     'dates_text'=>$p->field($variant, 'dates', 180), 'nights_text'=>$p->field($variant, 'nights', 100),
@@ -139,7 +157,13 @@ final class ManagerSelectionPageParser
         if ($this->nodes[$node]['hidden'] || in_array($this->nodes[$node]['tag'], ['script','style','svg','template','noscript','textarea'], true)) return '';
         if ($skipPrices && in_array('price', $this->nodes[$node]['class'], true)) return '';
         $parts = [];
-        foreach ($this->nodes[$node]['children'] as $child) $parts[] = is_int($child) ? $this->text($child, $skipPrices) : $child;
+        foreach ($this->nodes[$node]['children'] as $child) {
+            // Exclude only a standalone distance from the card-wide qualifier scan.
+            // Never match across tags or change the value of a price field.
+            if ($skipPrices && is_string($child)
+                && preg_match('~\A\s*[1-9][0-9]{0,3}\h*м\h+от\h+(?:пляжа|моря)\.?\s*\z~iu', $child) === 1) continue;
+            $parts[] = is_int($child) ? $this->text($child, $skipPrices) : $child;
+        }
         return preg_replace('/[\s\x{00A0}\x{202F}]+/u', ' ', implode(' ', $parts)) ?? '';
     }
 
