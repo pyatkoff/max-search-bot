@@ -1,0 +1,96 @@
+name: Verify the checkout and storage after the PR2389 upload stopped
+on:
+  push:
+    branches: [ops/manager3-readback-2389-20270102]
+permissions:
+  contents: read
+  issues: read
+  actions: read
+  pull-requests: read
+jobs:
+  readback:
+    if: >-
+      github.repository == 'pyatkoff/max-search-bot' &&
+      github.actor == 'pyatkoff' && github.triggering_actor == 'pyatkoff' &&
+      github.event.created == true && github.run_attempt == 1 &&
+      github.event.before == '0000000000000000000000000000000000000000'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Confirm exact failed installation and unchanged owner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          sha=e4beb607975d2e49330b20fd5e108d0395e3e006
+          gh api "$repo/commits/$GITHUB_SHA" | jq -e --arg sha "$sha" '
+            [.parents[].sha]==[$sha] and [.files[].filename]==[".github/workflows/manager3-readback-2389.yml"]' >/dev/null
+          gh api "$repo/actions/runs/53212484007" | jq -e --arg sha "$sha" '
+            .run_attempt==1 and .head_sha==$sha and .event=="push" and .conclusion=="failure"' >/dev/null
+          gh api "$repo/issues/comments/6930365076" | jq -e '
+            .user.id==226193297 and .body=="PR2389: выпуск занят" and .updated_at=="2027-01-01T22:54:30Z"' >/dev/null
+          gh api "$repo/actions/runs/53212484007/attempts/1/jobs?per_page=100" | jq -e --arg sha "$sha" '
+            .total_count==6 and (.jobs|length)==6 and all(.jobs[];.head_sha==$sha and .run_attempt==1) and
+            any(.jobs[];.id==164787674190 and .name=="deploy" and .conclusion=="failure") and
+            any(.jobs[];.name=="verify" and .conclusion=="skipped")' >/dev/null
+          test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$sha"
+      - name: Check only the accepted application and transfer capacity
+        env:
+          DEPLOY_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
+          KEY_VALUE: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ && "$DEPLOY_USER" =~ ^[A-Za-z0-9_][A-Za-z0-9_-]*$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/transfer-check.XXXXXX")"
+          trap 'rm -rf -- "$work"' EXIT
+          if [[ "$KEY_VALUE" == *'PRIVATE KEY'* ]]; then
+            if [[ "$KEY_VALUE" == *'\n'* ]]; then printf '%b\n' "$KEY_VALUE"; else printf '%s\n' "$KEY_VALUE"; fi | tr -d '\r' > "$work/key"
+          else
+            printf '%s' "$KEY_VALUE" | base64 --decode > "$work/key"
+          fi
+          unset KEY_VALUE
+          chmod 600 "$work/key"
+          ssh-keygen -y -f "$work/key" >/dev/null
+          ssh-keyscan -T 8 -t ed25519,ecdsa,rsa "$DEPLOY_HOST" 2>/dev/null |
+            while IFS= read -r line; do
+              fingerprint="$(printf '%s\n' "$line" | ssh-keygen -lf - 2>/dev/null | awk '{print $2}' || true)"
+              if [[ "$fingerprint" == 'SHA256:/5mPWmGBQ6UPnNQDEHLOCy7dCpxdz+FxQ4zVOjqE0F0' ]]; then printf '%s\n' "$line"; fi
+            done > "$work/known_hosts"
+          test -s "$work/known_hosts"
+          options=(-i "$work/key" -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=10
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null -o "UserKnownHostsFile=$work/known_hosts")
+          target="$DEPLOY_USER@$DEPLOY_HOST"
+
+          timeout 45 ssh -T "${options[@]}" "$target" 'set -eu; cd /var/www/anytoour/data/www/app.anytoour.ru; export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1; test "$(git rev-parse HEAD)" = 7a940b2191567b1af2de146730dda169aa3cc231; git diff --quiet && git diff --cached --quiet || exit 1; exec python3 -I -S -B -' <<'READ_ONLY'
+          import json, os, stat, subprocess, shutil
+          app = '/var/www/anytoour/data/www/app.anytoour.ru'
+          assert os.getcwd() == app
+          def capacity(directory):
+              s = os.statvfs(directory)
+              return dict(free_mib=s.f_bavail*s.f_frsize//1048576,
+                          free_inodes=s.f_favail,read_only=bool(s.f_flag & os.ST_RDONLY),
+                          writable=os.access(directory,os.W_OK|os.X_OK))
+          result = dict(accepted_checkout=True, tmp=capacity('/tmp'), app=capacity(app),
+                        same_device=os.stat('/tmp').st_dev == os.stat(app).st_dev)
+          failed = '/tmp/max-search-production-e4beb607975d2e49330b20fd5e108d0395e3e006.bundle'
+          try:
+              entry = os.lstat(failed)
+          except FileNotFoundError:
+              result['partial_bytes'] = None
+          else:
+              assert stat.S_ISREG(entry.st_mode) and entry.st_uid==os.geteuid() and entry.st_nlink==1
+              result['partial_bytes'] = entry.st_size
+          result['quota'] = 'unavailable'
+          if shutil.which('quota'):
+              try:
+                  q = subprocess.run(['quota','-q'],stdin=subprocess.DEVNULL, capture_output=True, timeout=5)
+                  result['quota'] = ('limit_reported' if q.stdout.strip() else
+                                     'no_warning' if q.returncode==0 and not q.stderr.strip() else 'unknown')
+              except (OSError,subprocess.TimeoutExpired):
+                  pass
+          print('PR2389_STORAGE '+json.dumps(result,sort_keys=True,separators=(',',':')))
+          READ_ONLY
