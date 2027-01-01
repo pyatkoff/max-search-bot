@@ -65,3 +65,30 @@ foreach(['caption','button','photo','channel','message','time'] as $field){
 foreach(['plan'=>'other','amount'=>1,'terms_sha256'=>str_repeat('f',64)] as $k=>$v)
     transportReject(fn()=>$read($current,$prior,$failed,$plan,[$k=>$v]+$intent));
 echo "Lost edit reply resolved only by consecutive native event and exact public caption\n";
+
+// A published caption may change while the version in the registry stays put.
+[$ok,$registered]=tg259TestAfter($spec,$row,$plan);
+$prior=tg259Confirm($spec,$plan,$ok,$registered);
+$now=$row['now']+180;
+$registered['now']=$now;$registered['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$now);
+$second=tg259Plan($spec,$registered,tg259TestOffer($spec['tv'],$now,114235.35),$prior);
+[, $page]=tg259TestAfter($spec,$registered,$second);
+$live=['public_html'=>$page['public_html']]+$registered;
+$attempt=['tv'=>$spec['tv'],'url'=>$spec['url'],'publication_id'=>$second['publication_id'],'plan'=>$second['hash'],
+    'terms_sha256'=>hash('sha256','💰 '.explode("\n\n💰 ",$second['caption'])[1]),'at'=>$now*1000,'amount'=>114235.35];
+$prove=new ReflectionMethod(TelegramDelivery::class,'publicOutcome');
+$observe=fn($r,$i,$t)=>$prove->invoke(null,$spec,$r,$prior,$i,$second,str_repeat('c',64),$t);
+$mark=$observe($live,$attempt,$now+301);
+tg259TestAssert($mark['new_version']===$registered['version_id'] && $mark['public_readback']['registry']===$prior);
+$valid=new ReflectionMethod(TelegramDeliveryJournal::class,'confirmed');
+tg259TestAssert($valid->invoke(null,$spec+["text"=>hash("sha256",explode("\n\n💰 ",$plan["caption"])[0])],$live,$mark));
+foreach(['version_id'=>1,'busy'=>1,'claimed_at'=>1,'receipt_json'=>'changed','public_html'=>$registered['public_html'],
+    'start_payload'=>'p_'.str_repeat('x',24)]as $field=>$bad)
+    transportReject(fn()=>$observe([$field=>$bad]+$live,$attempt,$now+301));
+transportReject(fn()=>$observe($live,$attempt,$now+299));
+transportReject(fn()=>$observe($live,['amount'=>1]+$attempt,$now+301));
+transportReject(fn()=>tg259Current($spec,$live,['record_id'=>'changed']+$mark));
+$live['now']+=600;$live['generatedAt']=gmdate('Y-m-d\TH:i:s\Z',$live['now']);
+$third=tg259Plan($spec,$live,tg259TestOffer($spec['tv'],$live['now'],135123.5),$mark);
+tg259TestAssert($third['version_id']===$registered['version_id'] && str_contains($third['caption'],'135 123,5'));
+echo "Public readback preserves the native version and permits a later checked price\n";
