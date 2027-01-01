@@ -451,9 +451,44 @@ final class Manager3SelfSearch
         return array_values($out);
     }
 
+    /** The AI questionnaire does not write step-by-step wizard receipts.
+     * Use only consecutive owned questions with distinct, validated replies.
+     * They establish activity, never a saved value, offer or right to reply. */
+    private static function questionnaire(array $tail,array $turns,string $source): ?int
+    {
+        require_once __DIR__.'/Manager3TripAnswers.php';
+        $fields=[];
+        $last=$question=null;
+        foreach ($tail as $m) {
+            $id=(int)$m['id'];
+            if ($m['sender_type']==='ai') {
+                if ($question!==null) $fields=[];
+                $question=Manager3TripAnswers::prompt((string)$m['body']);
+                if ($question===null) $fields=[];
+                continue;
+            }
+            $at=$turns[$id][0]??null;
+            if (!$at || !$question || isset($fields[$question])
+                || (json_decode($m['metadata_json'],true,32)['source_key']??null)!==$source
+                || ($question==='city' && Manager3OfferGap::cityKey($m['body'])===null)
+                || ($question==='country' && Manager3TripFit::destination($m['body'])===null)
+                || !ModeledConversionQuestionnaireContext::accepts($question,$m['body'],$at)) {
+                $fields=[];
+            } else {
+                $fields[$question]=true;
+                if (count($fields)>=3 && array_intersect(['adults','children','nights'],array_keys($fields))) $last=$at;
+            }
+            $question=null;
+        }
+        return $last;
+    }
+
     private static function continued(array $row,array $tail,int $now,array &$inProgress=[]): ?int
     {
         $bound=$back=false;
+        $first=$source=null;
+        $repeat=false;
+        $show=false;
         $turns=[];
         $previous=$found=null;
         foreach ($tail as $m) {
@@ -482,7 +517,7 @@ final class Manager3SelfSearch
                 if (!$bound) return null;
                 if ($back && $at>=$row['resume']) {
                     $receipt=NativeReviewEvidence::reply($row['channel'],$body,$meta);
-                    if (($receipt['kind']??null)==='search_results' && $receipt['basis']==='recorded_send') $found=$at;
+                    if ((!$repeat || $show) && ($receipt['kind']??null)==='search_results' && $receipt['basis']==='recorded_send') $found=$at;
                 }
                 continue;
             }
@@ -499,13 +534,23 @@ final class Manager3SelfSearch
                 if ($control && !in_array(NativeReviewEvidence::click($body)['action']??null,
                     ['request_manager','manager_request','manager_after_tours'],true)) return null;
                 $bound=true;
+                if ($control) $first=[$body,$meta['source_key']];
             } elseif (!$bound) return null;
+            // The waiting dispatcher ignores another press on the entry
+            // message. It cannot replace the cancellation or prove activity.
+            elseif (!$back && !$repeat && $control && $at>=$row['wait'] && $at<=$row['resume']
+                && ($first===[$body,$meta['source_key']] || ($first===['source_choice_manager',$meta['source_key']]
+                    && $body==='source_choice_ai'))) $repeat=true;
             elseif (!$back && $callback && in_array($body,['back_check','tours_checked'],true)) {
                 if ($at<$row['wait'] || $at>$row['resume']) return null;
+                if ($repeat && (!$control || $meta['source_key']!==$first[1])) return null;
                 $back=true;
+                $source=$meta['source_key']??null;
             } elseif ($callback) {
                 if (!$back || $at<$row['resume']) return null;
+                if ($repeat && (!$control || $meta['source_key']!==$first[1])) return null;
                 if (self::editing($body)) {
+                    $show=false;
                     $found=null;
                     $turns=[];
                     continue;
@@ -513,13 +558,18 @@ final class Manager3SelfSearch
                 if ((NativeReviewEvidence::click($body)['action']??null)!=='show_tours') return null;
                 // With ambiguous authorship require the separate, verified
                 // outbound result above. A flagged click alone is insufficient.
-                $found=$control ? null : $at;
+                $show=true;
+                $found=($control || $repeat) ? null : $at;
                 $turns=[];
             } elseif ($back && $at>=$row['resume'] && !$reply && (int)$m['external_id_present']===1) {
                 $turns[$mid]=[$at,hash('sha256',$body)];
             }
         }
-        if ($found===null && count($turns)>=2) {
+        if (!$repeat && $found===null && count($turns)>=2) {
+            if (count($turns)>=3 && is_string($source) && trim($source)!=='') {
+                $matched=self::questionnaire($tail,$turns,$source);
+                if ($matched!==null) return $matched;
+            }
             $inProgress[(int)$row['id']]=['event'=>(int)$row['event_id'],'channel'=>$row['channel'],'turns'=>$turns];
         }
         return $found;
