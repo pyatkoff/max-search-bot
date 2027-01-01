@@ -221,3 +221,7 @@ $s=$read(str_replace('PRIVATE_FLIGHT',str_repeat('synthetic ',32),$html));
 $check(($s['offers'][0]['date_from']??null)==='2026-10-20' && !str_contains(json_encode($s),'synthetic'),
     'long unused flight label cannot discard a complete observation');
 echo 'Sent selection page regression: '.$checks." passed\n";
+
+(static function (): void {
+    require __DIR__.'/run_qq_capture_regression.php';
+})();
