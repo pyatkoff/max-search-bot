@@ -1,7 +1,7 @@
 name: MAX20 restricted report installation
 on:
   push:
-    branches: ['ops/max20-read-20270101-735b']
+    branches: ['ops/max20-subscribe-20270101-b234']
 permissions:
   contents: read
 jobs:
@@ -18,5 +18,5 @@ jobs:
           SSH_KEY: ${{ secrets.STANDBY_DEPLOY_SSH_KEY }}
           SSH_HOST: ${{ secrets.STANDBY_DEPLOY_HOST }}
           SSH_USER: ${{ secrets.STANDBY_DEPLOY_USER }}
-          SOURCE_SHA: 001bd1ca819cbf11b5bb41e0f5f46a0b45da7a3ee72cc94cf729e630e52fbd79
+          SOURCE_SHA: 5e0537140f4817f47c10ac61dcc036689a66718bffd711b65496f79eac8538bd
         run: /usr/bin/python3 -I -B ops/max20/runner.py
