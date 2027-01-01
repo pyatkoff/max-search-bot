@@ -222,6 +222,110 @@ $check(($s['offers'][0]['date_from']??null)==='2026-10-20' && !str_contains(json
     'long unused flight label cannot discard a complete observation');
 echo 'Sent selection page regression: '.$checks." passed\n";
 
-(static function (): void {
-    require __DIR__.'/run_qq_capture_regression.php';
-})();
+define('QQ_PRICE', '120 000 ₽ за весь тур');
+define('QQ_DISTANCE', '500 м от пляжа');
+function qqFixtureCard(string $note = '', string $price = QQ_PRICE, string $room = 'Standard, 2 взрослых',
+              string $city = 'Москва', string $extra = ''): string
+{
+    return '<div class="tour"><span class="name">Demo Resort</span><div class="country">'.$note.'</div>'
+        .'<div class="details"><div class="room">'.$room.'</div><div class="depcity">'.$city.'</div>'
+        .'<span class="price">'.$price.'</span>'.$extra.'</div></div>';
+}
+function qqFixtureCapture(string $html): ?array
+{
+    // The injected transport returns synthetic pages only.
+    $calls = 0;
+    $result = ManagerSentSelectionPage::capture(1, 1, 'https://qui-quo.ru/test-demo',
+        static function (array $urls) use ($html, &$calls): array {
+            ++$calls;
+            return [$urls[0] => ['status'=>200, 'html'=>$html, 'type'=>'text/html']];
+        });
+    if ($calls !== 1) throw new RuntimeException('fixture transport not used');
+    return $result;
+}
+function qqFixtureCheck(bool $ok, string $reason): void
+{
+    if (!$ok) throw new RuntimeException($reason);
+}
+
+$distance = [120000];
+$cases = [
+    'reference' => [qqFixtureCard(), [120000]],
+    'distance' => [qqFixtureCard(QQ_DISTANCE), $distance],
+    'nbsp' => [qqFixtureCard(" 500&nbsp;м&#8239;ОТ ПЛЯЖА. "), $distance],
+    'sea' => [qqFixtureCard('200м от моря'), $distance],
+    'two cards' => [qqFixtureCard(QQ_DISTANCE).qqFixtureCard('', '140 000 ₽ за двоих'), [120000,140000]],
+    'bare amount' => [qqFixtureCard(QQ_DISTANCE, '120 000 ₽'), []],
+    'missing basis' => [qqFixtureCard(QQ_DISTANCE, '120 000'), []],
+    'price prefix' => [qqFixtureCard(QQ_DISTANCE, 'от '.QQ_PRICE), []],
+    'price suffix' => [qqFixtureCard(QQ_DISTANCE, QQ_PRICE.' от'), []],
+    'price with distance' => [qqFixtureCard('', QQ_PRICE.' '.QQ_DISTANCE), []],
+    'single traveller rate' => [qqFixtureCard(QQ_DISTANCE, '120 000 ₽ за человека'), []],
+    'missing party' => [qqFixtureCard(QQ_DISTANCE, QQ_PRICE, 'Standard'), []],
+    'wrong party' => [qqFixtureCard(QQ_DISTANCE, '120 000 ₽ за троих'), []],
+    'missing city' => [qqFixtureCard(QQ_DISTANCE, QQ_PRICE, '2 взрослых', ''), []],
+    'family mismatch' => [qqFixtureCard(QQ_DISTANCE, '120 000 ₽ за двоих', '2 взрослых + 1 ребёнок'), []],
+    'mixed parties' => [qqFixtureCard(QQ_DISTANCE).qqFixtureCard('', QQ_PRICE, '2 взрослых + 1 ребёнок'), []],
+    'currency' => [qqFixtureCard(QQ_DISTANCE, '120 000 USD за весь тур'), []],
+    'second amount' => [qqFixtureCard(QQ_DISTANCE, '120 000 ₽ за весь тур, 130 000 ₽ за всех'), []],
+    'different cities' => [qqFixtureCard(QQ_DISTANCE).qqFixtureCard('', QQ_PRICE, '2 взрослых', 'Сочи'), []],
+    'partial group' => [qqFixtureCard(QQ_DISTANCE).qqFixtureCard('', '140 000 ₽'), []],
+    'too cheap' => [qqFixtureCard(QQ_DISTANCE, '9 999 ₽ за весь тур'), []],
+    'too expensive' => [qqFixtureCard(QQ_DISTANCE, '10 000 001 ₽ за весь тур'), []],
+    'duplicate' => [qqFixtureCard(QQ_DISTANCE, QQ_PRICE, '2 взрослых', 'Москва', '<div class="price">'.QQ_PRICE.'</div>'), null],
+    'over limit' => [str_repeat(qqFixtureCard(QQ_DISTANCE), 13), null],
+];
+foreach (['цена от', 'от', 'примерно', 'около', 'ориентировочно', 'за ночь', 'за человека',
+          'на 1 туриста', 'per person', 'per night', 'от 500 м от пляжа', '500 м от пляжа от',
+          '500 м от пляжа за человека', '500 м от', '500 м от цены', '500 м <em>от</em> пляжа',
+          '500 м от <span class="price">100 000 ₽</span> пляжа'] as $i=>$unsafe) {
+    $cases["guard $i"] = [qqFixtureCard('<span>'.QQ_DISTANCE.'</span><span>'.$unsafe.'</span>'),
+        str_contains($unsafe, 'class="price"') ? null : []];
+}
+foreach ($cases as $name => [$html, $expected]) {
+    $snap = qqFixtureCapture($html);
+    if ($expected === null) {
+        qqFixtureCheck($snap === null, "$name was not rejected");
+        continue;
+    }
+    qqFixtureCheck($snap !== null, "$name unexpected capture failure");
+    qqFixtureCheck(ManagerSentSelectionSnapshot::comparableTotals($snap) === $expected, "$name wrong comparable totals");
+    if (in_array($name, ['different cities', 'missing city', 'mixed parties'], true)) {
+        foreach ($snap['offers'] as $entry) qqFixtureCheck($entry['amount'] === 120000, "$name incomplete fixture");
+    }
+    if (str_starts_with($name,'guard')) qqFixtureCheck($snap['offers'][0]['amount'] === null, "$name accepted amount");
+    if ($name === 'bare amount') {
+        qqFixtureCheck($snap['offers'][0]['amount'] === null, 'bare amount has basis');
+        qqFixtureCheck($snap['offers'][0]['display_rub'] === 120000, 'wrong display diagnostic');
+    }
+}
+foreach ([true,false] as $strict) {
+    $offer = ManagerSelectionPageParser::parse(qqFixtureCard(QQ_DISTANCE), $strict)['offers'][0];
+    qqFixtureCheck($offer['location'] === ($strict ? '' : QQ_DISTANCE), 'original field changed');
+    qqFixtureCheck($offer['price_text'] === QQ_PRICE, 'unexpected field value');
+}
+printf("Distance and amount guards: %d passed\n", count($cases));
+$bare = qqFixtureCard('', '120 000 ₽');
+$adj = static fn($cap,$attrs='',$between='')=>str_replace('<span class="price">','<span class="price-label" '.$attrs.'>'.$cap.'</span>'.$between.'<span class="price">',$bare);
+foreach ([
+ [qqFixtureCard('', 'Итого за весь тур: 120 000 ₽'),true],
+ [$adj('Общая стоимость тура:'),true],
+ [$adj('Итого за тур'),true],
+ [$bare,false], [$adj('Цена за ночь'),false], [$adj('Итого за тур','hidden'),false],
+ [$adj('Итого за тур','','<i>от</i>'),false],
+ [$adj('Итого за тур','','<b class="price-label">за день</b>'),false],
+ [$adj('Итого за тур','','<span>Другое</span>'),false],
+ [qqFixtureCard('Итого за тур','120 000 ₽'),false],
+ [qqFixtureCard('', 'Итого за тур от 120 000 ₽'),false],
+ [$adj('Итого за тур').$bare,false]
+] as [$html,$yes]) {
+ $snap=qqFixtureCapture($html);
+ qqFixtureCheck($snap!==null && ManagerSentSelectionSnapshot::comparableTotals($snap)===($yes?[120000]:[]),'basis failure');
+}
+ foreach ([[404,'',24],[200,'bad',25],[200,qqFixtureCard(),0],[0,'',23]] as [$status,$html,$code]){
+  $reason=null;
+  $snap=ManagerSentSelectionPage::capture(1,1,'https://qui-quo.ru/test-demo',
+      static fn($urls)=>[$urls[0]=>['status'=>$status,'html'=>$html,'type'=>'text/html']],null,$reason);
+  qqFixtureCheck($reason===$code && ($snap!==null)===($code===0),'stage '.$code.' got '.$reason);
+ }
+echo "Extended tests OK\n";
