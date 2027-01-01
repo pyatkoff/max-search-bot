@@ -251,13 +251,28 @@ final class Manager3OfferComparison
         $out=['fresh'=>$fresh && empty($wanted['unresolved']),'fit'=>$fit['fit']]+$result('compared');
         // A short final answer may have no date of its own. Preserve only a
         // check of this delivery, never its price or the substitute's date.
-        if (!$legacy && $form && $out['fresh'] && $offer===count($turns)-1 && !empty($fit['wrong_origin'])
-            && Manager3TripAnswers::reviewSoon($wanted,$now)) $out['review_soon']=true;
+        if (!$legacy && $form && $fresh && $offer===count($turns)-1 && !empty($fit['wrong_origin'])
+            && (Manager3TripAnswers::reviewSoon($wanted,$now)
+                || ($body!==null && self::familyRoute($wanted,$options,$now)))) $out['review_soon']=true;
         if ($out['fresh'] && $fit['fit']==='match' && isset($wanted['from'])) {
             $day=(new DateTimeImmutable('@'.$now))->setTimezone(new DateTimeZone('Europe/Moscow'))->setTime(0,0);
             $out['days']=intdiv($fit['departure']-$day->getTimestamp(),86400);
         }
         return $out;
+    }
+
+    /** An uncertain tariff does not disprove an independently fixed route.
+     * Require every complete option to confirm the same origin conflict. */
+    private static function familyRoute(array $wanted,array $options,int $now): bool
+    {
+        if (empty($wanted['family_route']) || !isset($wanted['from'],$wanted['until'],$options[0]['city_key'])
+            || $wanted['from']!==$wanted['until'] || isset($wanted['return_by'])) return false;
+        foreach ($options as $option) {
+            if ($option['departure']!==$wanted['from'] || ($option['city_key']??null)!==$options[0]['city_key']) return false;
+        }
+        // Local calendar check only. The actual comparison remains unresolved.
+        unset($wanted['unresolved']);
+        return Manager3TripAnswers::reviewSoon($wanted,$now);
     }
 
     /** Some delivered templates have hotel dates but no verified total
@@ -824,7 +839,7 @@ final class Manager3OfferComparison
                 if (!$legacy && preg_match('~\A(двое|[1-6]) взрослых(?:,? и)? (?:2 (?:реб[её]нок|реб[её]нка|детей)|дети) '
                     .'(?:[0-9]|1[0-7])(?:\h*лет\h*| и )(?:[0-9]|1[0-7])\h*лет[.]?\z~iu',$text,$party)) {
                     $text=((int)$party[1] ?: 2).' взрослых и 2 детей';
-                    $out['unresolved']=true;
+                    $familyTariff=true;
                 }
                 if (!$legacy && preg_match('~\A([1-6])(?:\h+взросл(?:ых|ый|ая))?\h*(?:и|\+)\h*1\h*реб[её]нок\h+([0-9]|1[0-7])(?:\h*(?:год|года|лет))?[.]?\z~iu',$text,$m)) {
                     $text=$m[1].' взрослых и 1 ребенок';
@@ -910,6 +925,16 @@ final class Manager3OfferComparison
             }
         }
         if (in_array(null,$out,true)) return null;
+        if (!empty($familyTariff)) {
+            // Only the tariff is uncertain. Allow one verified automatic
+            // handoff between the completed form and the manager's package.
+            if (empty($out['unresolved']) && $field==='nights' && count($seen)===5
+                && isset($seen['date'],$seen['city'],$seen['country'],$seen['adults'])
+                && ($i+1===$end || ($i+2===$end && !isset($invalid[$i+1])
+                    && in_array($turns[$i+1]['role'],['ai','system'],true)
+                    && ManagerRequestService::isConfirmation($turns[$i+1]['text'],true)))) $out['family_route']=true;
+            $out['unresolved']=true;
+        }
         if ($only && (!isset($out['city_key']) || !Manager3TripAnswers::confirmedDates($out))) {
             // A manager explicitly ruled out these dates. Confirm only
             // that calendar conflict, never invent a missing child count.
