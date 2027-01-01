@@ -66,7 +66,7 @@ class AiDateContextService
 
         if (!empty($resolved['date'])) {
             $params['date'] = $resolved['date'];
-        } elseif ($pendingMonth || !empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)
+        } elseif (DateParser::arrivalAnswer($text) !== null || $pendingMonth || !empty($resolved['month']) || !empty($resolved['ambiguous_months']) || PendingMonthStore::requiresClarification($chatId)
             || isset(PendingMonthStore::get($chatId)['departure_choice']['preview'])) {
             $params['date'] = null;
         } elseif (!empty($params['date'])) {

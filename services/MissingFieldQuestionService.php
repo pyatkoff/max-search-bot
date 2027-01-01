@@ -141,12 +141,18 @@ class MissingFieldQuestionService
             return self::sendText($chatId, 'Уточните, пожалуйста, даты поездки. Напишите обе даты с годом.');
         }
         $pending = $field === 'date' && class_exists('PendingMonthStore', false) ? PendingMonthStore::get($chatId) : [];
+        if ($field === 'date' && !empty($options['unclear_arrival'])) {
+            return self::sendText($chatId, 'Уточните, пожалуйста, дату вылета и дату возвращения домой. Напишите обе даты с месяцем или «Позвать менеджера».');
+        }
         if ($choice = $pending['departure_choice'] ?? null) {
             $from = $choice['from'];
             $to = $choice['to'];
             if ($choice['kind'] === 'undecided') {
                 $key = class_exists('SourceHandlingService', false) ? SourceHandlingService::dateChoiceKey($chatId, $choice) : '';
                 if ($key !== '') return self::sendPeriodButtons($chatId,$choice,$key,$options);
+                if (!empty($options['restated_start'])) {
+                    return self::sendText($chatId, "Если вылет $from, укажите дату возврата, например «Возврат $to». Если подходит любой день с $from по $to, напишите «Любой вылет».");
+                }
                 if (!empty($options['possible_option'])) {
                     return self::sendText($chatId, self::periodHint($choice,$options['possible_option'],'напишите')
                         .' Для помощи напишите «Позвать менеджера».');
@@ -166,7 +172,13 @@ class MissingFieldQuestionService
                 [$from,$to] = PendingMonthStore::tripLabels($choice);
                 return self::sendText($chatId, "Вылет $from, вернуться нужно $to. Поиск по числу ночей не гарантирует дату прилёта. Чтобы проверить обратный рейс, напишите «Позвать менеджера».");
             }
-            $dates = $choice['kind'] === 'either' ? "$from или $to" : "с $from по $to";
+            if ($choice['kind'] === 'window') {
+                if (!empty($options['repeat_window'])) {
+                    return self::sendText($chatId, "Сохранила весь период с $from по $to. Чтобы сравнить все даты, напишите «Позвать менеджера». Для первого просмотра на сайте укажите день и месяц вылета.");
+                }
+                return self::sendText($chatId, "Подходит вылет в любой день с $from по $to. Для первого просмотра на сайте выберите одну дату. Чтобы сравнить весь период, напишите «Позвать менеджера».");
+            }
+            $dates = "$from или $to";
             return self::sendText($chatId, "Вылет $dates. Какую дату выберем для первого просмотра на сайте? Если хотите сравнить даты с менеджером, напишите «Позвать менеджера».");
         }
         if (!empty($pending['month']) && empty($pending['requires_clarification'])

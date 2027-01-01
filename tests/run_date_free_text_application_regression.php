@@ -201,6 +201,12 @@ dateFreeTextCheck('month-only renders calendar once', count($messenger->buttons)
 dateFreeTextCheck('month-only keeps date status', MaxSearchApi::$transitions, [MaxSearchApi::$statusDate]);
 dateFreeTextCheck('month-only stores pending month', PendingMonthStore::get(1511), ['month'=>12, 'year'=>2030]);
 
+$messenger = dateFreeTextReset(1513);
+$before = DateFreeTextFakeData::$rows;
+StateMessageHandler::handle(['text'=>'Прилёт 16.03.2031'], 1513, MaxSearchApi::$statusDate);
+dateFreeTextCheck('arrival never updates the wizard departure', DateFreeTextFakeData::$rows, $before);
+dateFreeTextCheck('arrival cannot advance the departure step', MaxSearchApi::$transitions, []);
+
 $messenger = dateFreeTextReset(1512);
 $before = DateFreeTextFakeData::$rows;
 StateMessageHandler::handle(['text'=>'не знаю'], 1512, MaxSearchApi::$statusDate);
@@ -259,7 +265,7 @@ dateFreeTextCheck('handler advances successful non-edit date through canonical p
 dateFreeTextCheck('handler no longer directly writes date', strpos($dateSource, 'MaxSearchApi::saveLastValue') === false, true);
 dateFreeTextCheck('handler adds no message-path interaction guard', strpos($dateSource, 'InteractionGuard') === false, true);
 
-foreach (array_merge(range(1500, 1506), [1510, 1511, 1512, 1520, 1521, 1530, 1531]) as $cleanupChatId) {
+foreach (array_merge(range(1500, 1506), [1510, 1511, 1512, 1513, 1520, 1521, 1530, 1531]) as $cleanupChatId) {
     EditFlowService::clearSnapshot($cleanupChatId);
     AiDateHandler::clear($cleanupChatId);
 }
