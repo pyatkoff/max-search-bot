@@ -314,3 +314,29 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
     }
 })();
 echo "Both ad queues reserve the first FIFO turn and prioritize expiry, prices and changed terms OK\n";
+
+(static function():void {
+    $time=strtotime('2027-01-01T19:31:00Z');
+    $old=[104497=>271315,111420=>253642,111554=>241830,111709=>229041,115740=>250178,142309=>254441];
+    $new=[104497=>296626,111420=>271937,111554=>255418,111709=>237478,115740=>266963,142309=>273091];
+    $scores=[];
+    foreach($old as $id=>$price){
+        $scores[$id]=TelegramDelivery::urgency(['amount'=>$price,'observed_at'=>'2026-12-31T07:26:00Z'],$new[$id],'',$time);
+    }
+    $waiting=array_merge([2997,4317,4372,4394],array_keys($old),[1421,1451,4270,50261]);
+    foreach([6,10] as $cid){
+        $scope=array_fill_keys($waiting,['cid'=>$cid]);
+        foreach([1421,1451,4270,50261] as $copy)$scope[$copy]['previous_price']=true;
+        $q=TelegramDelivery::queues($waiting,$scope,[4317=>true,4372=>true],$scores)[$cid];
+        $order=TelegramDelivery::expiryTurns($q,$scores+[999=>999],[]);
+        routesTest(array_slice(array_keys($order),0,4)===[array_key_first($q),104497,142309,111420]);
+        routesTest(count($order)===count($q) && !array_diff_assoc($q,$order));
+        routesTest(!isset($scores[array_keys($order)[4]]));
+    }
+    $q=[9=>'start',8=>'normal',7=>'withdraw',6=>'recover',5=>'newer',4=>'older'];
+    $ordered=TelegramDelivery::expiryTurns($q,[8=>2,7=>99,6=>99,5=>3,4=>4],[7=>null,6=>true]);
+    routesTest(array_keys($ordered)===[9,4,7,6,5,8] && !array_diff_assoc($ordered,$q));
+    routesTest(TelegramDelivery::expiryTurns($q,[],[])===$q);
+    routesTest(array_keys(TelegramDelivery::expiryTurns([1=>1,2=>2,3=>3],[1=>4,2=>3,3=>3],[]))===[1,2,3]);
+})();
+echo "Simultaneous expirations, reserved turns and stable ties OK\n";
