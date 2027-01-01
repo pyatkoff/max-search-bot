@@ -290,6 +290,27 @@ foreach ([
     outreachCheck($search()===[],'do not trust unrelated bot, control or sender');
     $db->exec('ROLLBACK TO negative; RELEASE negative');
 }
+// A second press on the MAX entry while waiting is recorded before the
+// dispatcher ignores it. Only a separate verified result proves the search.
+$db->exec("SAVEPOINT again; DELETE FROM messages WHERE id=301");
+$message->execute([301,3,'inbound','customer','member3','again','max','source_choice_manager',$marked($now-96)]);
+outreachCheck($search()===[$sent],'same entry pressed while waiting does not erase the later verified search');
+$db->exec("UPDATE messages SET text='source_choice_ai' WHERE id=301");
+outreachCheck($search()===[$sent],'the alternative entry also requires a cancellation and a confirmed search');
+foreach ([
+    "UPDATE messages SET text='unchecked_button' WHERE id=301",
+    "UPDATE messages SET sender_id='other' WHERE id=301",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.source_key','different') WHERE id=301",
+    "DELETE FROM messages WHERE id=302",
+    "DELETE FROM messages WHERE id=303",
+    "DELETE FROM messages WHERE id=304",
+    "UPDATE messages SET text='other' WHERE id=304",
+] as $change) {
+    $db->exec("SAVEPOINT neg; $change");
+    outreachCheck($search()===[],'a repeated entry needs the same source, actor and separate result');
+    $db->exec('ROLLBACK TO neg; RELEASE neg');
+}
+$db->exec('ROLLBACK TO again; RELEASE again');
 $db->exec('ROLLBACK TO parent_bot; RELEASE parent_bot');
 $db->exec("SAVEPOINT tg_bot; UPDATE messages SET metadata_json=json_set(metadata_json,'$.is_bot',json('true')) WHERE id=402");
 outreachCheck($search(8,'admin')===[$max],'MAX parent exception never changes Telegram');
@@ -321,6 +342,39 @@ outreachCheck($search()===[$max],'a later direct reply does not erase the existi
 $db->exec("UPDATE messages SET text='Не пишите мне' WHERE id=304");
 outreachCheck($search()===[],'later decline still closes the earlier search');
 $db->exec('ROLLBACK TO later_reply; RELEASE later_reply');
+// The conversational questionnaire has no wizard_value_applied events.
+// Test actual follow-up prompts and separate replies after a verified return.
+require_once __DIR__.'/../services/MissingFieldQuestionService.php';
+$db->exec("SAVEPOINT questionnaire; DELETE FROM messages WHERE id=303");
+$mark->execute([$marked($now-95),302]);
+$mid=301;
+foreach (['city'=>'Пермь','country'=>'Египет','adults'=>'3'] as $name=>$answer) {
+    $mid+=2;
+    $when=$now-396+$mid;
+    $message->execute([$mid,3,'outbound','ai',null,null,'max',MissingFieldQuestionService::question($name),$clock($when,[])]);
+    $message->execute([$mid+1,3,'inbound','customer','member3','field'.$mid,'max',$answer,
+        $clock($when+1,['type'=>'message','source_key'=>'max:default'])]);
+    if ($name!=='adults') outreachCheck($search()===[],'one or two inferred answers alone are insufficient');
+}
+$partial=['id'=>3,'channel'=>'max','at'=>gmdate('Y-m-d\TH:i:s\Z',$when+1)];
+outreachCheck($search()===[$partial],'three different precise question-answer pairs resume observation without wizard receipts');
+foreach ([
+    "UPDATE messages SET text='Общий вопрос' WHERE id=305",
+    "UPDATE messages SET sender_id='other' WHERE id=306",
+    "UPDATE messages SET external_message_id=NULL WHERE id=306",
+    "UPDATE messages SET metadata_json=json_set(metadata_json,'$.source_key','different') WHERE id=306",
+    "UPDATE messages SET text='Спасибо' WHERE id=304",
+    "UPDATE messages SET text='Понятно' WHERE id=306",
+    "UPDATE messages SET text='Спасибо' WHERE id=308",
+    "UPDATE messages SET text=(SELECT text FROM messages WHERE id=303) WHERE id=305",
+    "INSERT INTO messages SELECT 309,3,'inbound','customer','member3','stop','max','Не пишите мне',metadata_json FROM messages WHERE id=308",
+    "INSERT INTO messages SELECT 309,3,'inbound','customer','member3','edit','max','edit_params',metadata_json FROM messages WHERE id=302",
+] as $change) {
+    $db->exec("SAVEPOINT neg; $change");
+    outreachCheck($search()===[],'partial search requires adjacent evidence from one customer without a reset or opt-out');
+    $db->exec('ROLLBACK TO neg; RELEASE neg');
+}
+$db->exec('ROLLBACK TO questionnaire; RELEASE questionnaire');
 // Continued search before the results page. Require two different customer
 // inputs and two different applied fields after the documented cancellation.
 $db->exec('SAVEPOINT wizard; DELETE FROM messages WHERE id=303');
