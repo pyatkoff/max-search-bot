@@ -391,9 +391,9 @@ foreach([true,false] as $readyMode)foreach([true,false] as $enabled)foreach([[],
             slot_need($clock+75<$adsUntil && $adsUntil+15<$until);
             $baseline=75+intdiv($left-90,3);
             slot_need($adsUntil-$clock>=$baseline);
-            if($left>=113){
-                slot_need($adsUntil===$until-30);
-                if($left===150)slot_need($adsUntil-$clock-75===45);
+            if($left>=98){
+                slot_need($adsUntil===$until-20);
+                if($left===150)slot_need($adsUntil-$clock-75===55);
             }else slot_need($adsUntil-$clock===$baseline);
         }else slot_need($adsUntil===($queue?$clock+intdiv($left,2):$until));
     }
@@ -406,11 +406,11 @@ foreach([0,1,850,1000] as $n)foreach([[],[5,7]] as $carried){
     $state=['telegram_ads'=>['waiting'=>$carried]];
     eval($divide);
     $window=$adsUntil-$clock-75;
-    slot_need($window===($n?45:75));
+    slot_need($window===($n?55:75));
     // Model slots only, not throughput. Assume 3.2 s between starts,
     // a 5 s initial read and zero transport cost.
     $starts=static fn(int $seconds):int=>count(range(0,($seconds-5)*1000-1,3200));
-    slot_need($starts($window)===($n?13:22));
-    if($n)slot_need($until-$adsUntil===30 && $starts($window)>$starts(20));
+    slot_need($starts($window)===($n?16:22));
+    if($n)slot_need($until-$adsUntil===20 && $starts($window)>$starts(45));
 }
 echo "native slot and queue budgets OK\n";

@@ -293,3 +293,24 @@ if(realpath($_SERVER['SCRIPT_FILENAME']??'')===__FILE__){
     routesTest(TelegramDeliveryRoutes::all()===$previous && $grant==='PRICE_NATIVE_TELEGRAM '.TelegramDeliveryRoutes::digest());
     echo "Verified 1297 and 1292 Telegram route projections, five archived IDs never queued.\n";
 }
+
+(static function():void {
+    $time=strtotime('2027-01-01T12:36:00Z');
+    $earlier=$time-7200;
+    $caption="✈️ Вылет 21.01.2027 · 5 ночей\n🍽 Завтраки\nЦена найдена мониторингом 01.01.2027, 13:36 МСК. Стоимость и наличие могут измениться.";
+    $clock=str_replace('13:36','15:36',$caption);
+    $prior=['amount'=>100000,'observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$earlier),'terms_sha256'=>hash('sha256',$caption)];
+    $expired=array_replace($prior,['observed_at'=>gmdate('Y-m-d\TH:i:s\Z',$time-129600)]);
+    $scores=[
+        1=>TelegramDelivery::urgency($prior,100000,$clock,$time),
+        2=>TelegramDelivery::urgency($prior,100000,str_replace('21.01.','22.01.',$clock),$time),
+        3=>TelegramDelivery::urgency($prior,104000,$clock,$time),
+        4=>TelegramDelivery::urgency($expired,102000,$clock,$time),
+    ];
+    routesTest($scores[1]===0.0 && $scores[1]<$scores[2] && $scores[2]<$scores[3] && $scores[3]<$scores[4]);
+    foreach([10,6] as $channel){
+        $q=TelegramDelivery::queues([7,1,6,5,2,3,4],array_fill_keys(range(1,7),['cid'=>$channel]),[],array_filter($scores));
+        routesTest(array_keys($q[$channel])===[7,4,1,3,6,2,5]);
+    }
+})();
+echo "Both ad queues reserve the first FIFO turn and prioritize expiry, prices and changed terms OK\n";
