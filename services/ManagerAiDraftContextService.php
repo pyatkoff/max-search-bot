@@ -152,7 +152,7 @@ final class ManagerAiDraftContextService
             $hotelIntent = SourceHotelIntentService::projection($conversationId);
             if ($hotelIntent) $context['hotel_request_intent'] = $hotelIntent;
             $knowledge = ManagerCompanyKnowledge::forProject((string)$conversation['project_key']);
-            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context);
+            $references = ManagerAiDraftReferenceContext::capture($pdo,$conversation,$context,$hotelIntent);
             $photos = ManagerAiDraftPhotoContext::capture($context,$actor,(string)$conversation['project_key'],
                 (string)$conversation['channel'],$metadata,$references->forContext($context)['origin_posts']['current']??null);
             // Evidence continuity permits a ready pre-take draft to be reviewed

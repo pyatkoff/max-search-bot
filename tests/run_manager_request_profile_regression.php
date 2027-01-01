@@ -56,6 +56,11 @@ $old=requestProfileCommand($v);$p->exec("UPDATE messages SET text='Москва,
 profileCheck('old source edits outside the window invalidate the confirmation basis',ManagerRequestProfileService::save(1,1,$old)['error']==='context_changed');
 $v=ManagerRequestProfileService::read(1,1);$empty=requestProfileCommand($v,['fields'=>[],'boundary_message_id'=>64,'new_trip'=>true]);
 profileCheck('new trip can remove all old source references',ManagerRequestProfileService::save(1,1,$empty)['ok']);
+$tripContext=['conversation_id'=>1,'as_of_message_id'=>64,'history_incomplete'=>false,'messages'=>[]];
+$tripReferences=ManagerAiDraftReferenceContext::capture($p,$p->query('SELECT * FROM conversations WHERE id=1')->fetch(),
+    $tripContext,['status'=>'catalog_hotel','entry_kind'=>'hotel_catalog','offer_id'=>'test','source_hotel_name'=>'Prior Resort'])->forContext($tripContext);
+profileCheck('confirmed trip boundary supersedes the earlier hotel entry',
+    $tripReferences['request_profile']['boundary_message_id']===64 && !isset($tripReferences['hotel_request_intent']));
 profileCheck('removing out-of-window sources does not make a just-confirmed profile stale',ManagerRequestProfileService::read(1,1)['profile']['status']==='fresh');
 $p->exec("UPDATE manager_request_profiles SET profile_sha256='corrupt'");$conversation=$p->query('SELECT * FROM conversations WHERE id=1')->fetch();$r=ManagerRequestProfileService::forContext($p,$conversation,['as_of_message_id'=>64]);
 profileCheck('known corrupt profile is explicitly unavailable to AI',($r['status']??null)==='unavailable'&&$r['fields']===[]);

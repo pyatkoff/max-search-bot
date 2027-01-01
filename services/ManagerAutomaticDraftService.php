@@ -404,6 +404,11 @@ final class ManagerAutomaticDraftService
     {
         if(!$proposal['should_draft'])return null;
         try{
+            if($proposal['next_action']==='clarify' && !empty($context['hotel_request_intent'])){
+                require_once __DIR__.'/ManagerGhostIntakeAdvice.php';
+                $hotel=ManagerGhostIntakeAdvice::selectedHotel($context,$input,$proposal);
+                if($hotel!==null&&self::valid($hotel,$context))return $hotel;
+            }
             if(in_array($proposal['next_action'],['clarify','prepare_selection'],true)
                 &&($imageCount===0?empty($context['photo_evidence']):ManagerGhostQuickReply::onlyCurrentPostPhoto($context,$imageCount))){
                 require_once __DIR__.'/ManagerGhostBudgetClarification.php';
