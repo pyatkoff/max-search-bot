@@ -32,6 +32,14 @@ $check($read([...$form,['customer','До 275 000 рублей на троих']]
 $check($read([...$form,['customer','Новый запрос'],['customer','Теперь в Тунис']])===
     ['state'=>'incomplete','terms'=>['destination'=>'Тунис']],'restart cannot inherit criteria');
 $check($read([...$form,['customer','Передумали']])===$unknown,'withdrawal');
+// A change of trip before a later clarification cannot preserve the old country.
+$original=['customer','В Италию из Москвы с 2 марта на 9 ночей, 2 взрослых без детей'];
+$replace=['customer','Вместо Италии выбираем Египет'];
+$more=['customer','Теперь 10 ночей'];
+$revised=$read([$original,$replace,$more]);
+$check(!isset($revised['terms']['destination']) && $revised['state']!=='parsed','prior destination superseded before nights');
+$check($read([$original,$replace,...$form])['terms']==$expected,'verified form reestablishes context');
+$check($read([$original,$more])['terms']['destination']==='Италия','nights alone keep the original destination');
 $bad=$form;
 $bad[1][1]='31.02.2028';
 $check($read($bad)===$unknown,'broken form');

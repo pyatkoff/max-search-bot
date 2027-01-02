@@ -21,13 +21,21 @@ final class Manager3OfferComparison
         $id=0;
         $at=946684800;
         $money=null;
-        foreach ($turns as $row) {
+        $invalid=[];
+        foreach ($turns as $pos=>$row) {
             $role=$row['role'] ?? null;
             $text=$row['text'] ?? null;
             if (($row['verified'] ?? null)!==true || !is_int($row['id'] ?? null) || $row['id']<=$id
                 || !is_int($row['at'] ?? null) || $row['at']<$at || $row['at']>$sent
                 || !in_array($role,['customer','ai','manager','system'],true) || !is_string($text)
                 || strlen($text)>($role==='manager' ? 32768 : 4096) || !preg_match('//u',$text)) return $unknown;
+            // Apply the same invalidation to revisions followed by another
+            // customer turn. A later complete questionnaire can start afresh.
+            if ($role==='customer' && $pos<$end-1
+                && preg_match('~\b(?:вместо|замен\pL*|изменил\pL*|поменял\pL*)\b~iu',$text)) {
+                $invalid[$pos]=true;
+                $money=null;
+            }
             $id=$row['id'];
             $at=$row['at'];
             if ($role==='customer' && preg_match('~бюджет|[₽€$]|руб|\b(?:RUB|USD|EUR|тыс|до\h+\d{3}|(?:с|на) человека)~iu',$text)) $money=$row;
@@ -38,12 +46,12 @@ final class Manager3OfferComparison
         $turns[]=['at'=>$sent];
         $fresh=true;
         $reason='';
-        $wanted=self::request($turns,$end,[],$sent,$fresh,false,$reason,false);
+        $wanted=self::request($turns,$end,$invalid,$sent,$fresh,false,$reason,false);
         if (!isset($wanted['from'],$wanted['city_key'])) {
-            $wanted=self::interruptedForm($turns,$end,[],$sent) ?? $wanted;
+            $wanted=self::interruptedForm($turns,$end,$invalid,$sent) ?? $wanted;
         }
         if ($wanted===null) return $unknown;
-        $calendar=self::calendarRequest($turns,$end,[]);
+        $calendar=self::calendarRequest($turns,$end,$invalid);
         if ($calendar) $wanted=$calendar+$wanted;
         // Parallel country ceilings are alternatives, not an instruction to
         // select the second country or share either amount between trips.
