@@ -71,7 +71,7 @@ function lstat(string $path):array { global $fixture;return ++$fixture['lstat_ca
 function time():int { global $fixture;return $fixture['clock']; }
 function sleep(int $seconds):int { global $fixture;$fixture['clock']+=$seconds;return 0; }
 function hrtime(bool $number=false):int|array { global $fixture;return ++$fixture['ticks']*1000000; }
-function monitor_hook_read_history($handle):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
+function monitor_read_rotatable_history($handle,string $path):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
 function hook_append($handle,array $state):void { global $fixture;$fixture['events'][]='append';$fixture['appends'][]=$state; }
 function hook_snapshots(array $rows,DateTimeImmutable $today,?callable $callback=null,bool $deferUnavailable=false):array {
     global $fixture;$ids=array_column($rows,'tourvisor_hotel_id');$fixture['reads'][]=$ids;$read=count($fixture['reads']);

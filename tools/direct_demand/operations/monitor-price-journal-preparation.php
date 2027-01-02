@@ -144,6 +144,7 @@ function monitor_hook_prepare_history($stream,string $path,string $bundleSha,?in
     }
     if ($cursor===null || $cursor['bytes']<fstat($stream)['size']) {
         $cursor??=monitor_history_cursor();
+        if($cursor['bytes']===0)rotationScan($stream,$cursor,$path);
         monitor_history_scan($stream,$cursor,$stop);
     }
     $status=monitor_save_cursor($stream,$path,$bundleSha,$generation,$cursor);
@@ -308,4 +309,71 @@ final class MonitorJournalWriter
             // A missing generation is always a cache miss.
         }
     }
+}
+
+/** Called only under the journal lock, before the first physical line.
+ * A rotation marker is never a substitute for either the sealed replay
+ * index or the full original anchor. No seed is required for legacy files.
+ */
+function rotationScan($stream,array &$cursor,string $journal,?string $staged=null):void {
+    $why='hook_journal_rotation_invalid';
+    monitor_price_require(($cursor['bytes']??null)===0&&($cursor['lines']??null)===0
+        &&$cursor['last']===null&&$cursor['attempted']===[]&&rewind($stream),$why);
+    $line=fgets($stream,513);
+    if(!is_string($line)||!str_starts_with($line,'{"schema":2,"kind":"rotation"')){
+        monitor_price_require(rewind($stream),$why);
+        return;
+    }
+    monitor_price_require(preg_match('/\A\{"schema":2,"kind":"rotation","archive":"([a-f0-9]{64})","seed_sha256":"([a-f0-9]{64})"\}\n\z/D',$line,$m)===1,$why);
+    $root=$journal.'.archives';
+    $epoch=$root.'/epoch-'.$m[1];
+    $path=$epoch.'/seed.json';
+    clearstatcache(true);
+    $s=fstat($stream);
+    monitor_price_require($staged===null||$staged===$epoch.'/next',$why);
+    $active=$staged??$journal;
+    $j=@lstat($active);
+    monitor_price_require(is_array($s)&&is_array($j)&&realpath($active)===$active
+        &&$s['ino']===$j['ino']&&$s['dev']===$j['dev']&&$s['nlink']===1,$why);
+    foreach([$root,$epoch,$path] as $p){
+        $n=@lstat($p);
+        monitor_price_require(is_array($n)&&realpath($p)===$p&&$n['uid']===$s['uid']
+            &&$n['mode']===($p===$path?0100600:0040700),$why);
+    }
+    monitor_price_require($n['nlink']===1&&$n['size']>0&&$n['size']<=16000000,$why);
+    $fp=@fopen($path,'rb');
+    monitor_price_require(is_resource($fp),$why);
+    try{
+        $opened=fstat($fp);
+        monitor_price_require($opened['ino']===$n['ino']&&$opened['dev']===$n['dev'],$why);
+        $raw=stream_get_contents($fp,16000001);
+    }finally{fclose($fp);}
+    monitor_price_require(is_string($raw)&&strlen($raw)===$n['size']&&hash('sha256',$raw)===$m[2],$why);
+    $seed=json_decode($raw,true,128,JSON_THROW_ON_ERROR);
+    monitor_price_require(is_array($seed)&&array_keys($seed)===['archive','bytes','lines','attempted',
+        'tv1582ClosedCycle','tv1582Hold','anchor_sha256']&&jdRaw($seed)===$raw&&$seed['archive']===$m[1]
+        &&is_int($seed['bytes'])&&is_int($seed['lines'])&&$seed['lines']>0&&$seed['bytes']>=$seed['lines']
+        &&is_array($seed['attempted'])&&($seed['tv1582ClosedCycle']===null||is_array($seed['tv1582ClosedCycle']))
+        &&($seed['tv1582Hold']===null||is_array($seed['tv1582Hold'])),$why);
+    foreach($seed['attempted'] as $run=>$value){
+        monitor_price_require($value===true&&is_string($run)
+            &&preg_match('/\Arun:(?:[1-9][0-9]{0,19}|native-top500:[a-f0-9]{64})\z/D',$run)===1,$why);
+    }
+    $anchor=fgets($stream,5000001);
+    monitor_price_require(is_string($anchor)&&hash('sha256',$anchor)===$seed['anchor_sha256'],$why);
+    $fresh=monitor_history_cursor();
+    foreach(['attempted','tv1582ClosedCycle','tv1582Hold'] as $field)$fresh[$field]=$seed[$field];
+    hash_update($fresh['hash'],$line);$fresh['bytes']=strlen($line);$fresh['lines']=1;
+    monitor_history_accept($fresh,$anchor);
+    monitor_price_require(($fresh['last']['schema']??null)===1&&jdRaw($fresh['last'])===$anchor
+        &&$fresh['attempted']===$seed['attempted']&&$fresh['trailingBlankLines']===0
+        &&$fresh['bytes']===ftell($stream),$why);
+    $cursor=$fresh;
+}
+
+function monitor_read_rotatable_history($stream,string $path):array {
+    $cursor=monitor_history_cursor();
+    rotationScan($stream,$cursor,$path);
+    monitor_history_scan($stream,$cursor);
+    return monitor_history_result($cursor);
 }

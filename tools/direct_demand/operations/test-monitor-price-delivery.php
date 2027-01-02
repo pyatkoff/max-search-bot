@@ -247,6 +247,8 @@ reject_delivery(fn()=>delivery_xml_input([$bad],$hash,$xml,$now));
     }
     $short=$journal;$short['monitor_snapshot']['observationWindowHours']=24;
     hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+86399,$short),'old_window');
+    hook_need(!delivery_same_telegram_offer($row,$p,$old,$next,$observed+100,$journal,true),'ready_clock_refresh');
+    hook_need(delivery_same_telegram_offer($row,$p,$old,array_replace($next,['observed_at'=>$old['observed_at']]),$observed+100,$journal,true),'same_minute');
     hook_need($same($old,$p,$next,$observed+86399),'timestamp_only_edit');
     hook_need(!$same($old,$p,$next,$observed+86400),'timestamp_refresh_starved');
     hook_need(!$same(null,$p,$next,$observed+100),'missing_prior_confirmation');

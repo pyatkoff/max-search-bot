@@ -181,6 +181,34 @@ final class TelegramDeliveryRoutes
         return $out;
     }
 
+    /** Reserve every fifth eligible turn for a newer displayed minute.
+     * Keep the first turn and protected slots fixed. Reuse free capacity
+     * in either direction. No state, receipt or edit permission is created. */
+    public static function clockTurns(array $queue,array $clocks,array $protected=[]):array
+    {
+        if(!$queue || !$clocks)return $queue;
+        $first=array_key_first($queue);
+        $protected[$first]=true;
+        $free=array_diff_key($queue,$protected);
+        $times=array_intersect_key($clocks,$free);
+        if(!$times)return $queue;
+        asort($times,SORT_NUMERIC);
+        $rest=array_diff_key($free,$times);
+        $result=[];
+        $turn=isset($clocks[$first])?0:1;
+        foreach($queue as $id=>$item){
+            if(isset($free[$id])){
+                if($times && (!$rest || $turn>=4)){
+                    $id=array_key_first($times);unset($times[$id]);$turn=0;
+                }else{
+                    $id=array_key_first($rest);unset($rest[$id]);++$turn;
+                }
+            }
+            $result[$id]=$queue[$id];
+        }
+        return $result;
+    }
+
     /** Rotate through the oldest, largest change and active posts. No extra eligibility. */
     public static function order(array $queue,array $activity,array $deltas=[]):array
     {
@@ -389,14 +417,14 @@ final class TelegramDeliveryRoutes
     }
 
     /** Retain only destination IDs. The next pass *must* load a new, matched pair of XMLs. */
-    public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[]):array
+    public static function reconcile(array $snapshot,array $telegram,array $all,array $ads,array $state,int $now,array $maxOnly=[],array $refusals=[],bool $clockRefresh=false):array
     {
         $items=array_column($snapshot['items'],'tourvisorHotelId');
         $map=self::publicMap();
         tg279Need(count($items)===1589 && count($snapshot['items'])===1589 && self::completeProjection($map,$telegram)
             && $telegram===$all && !array_diff_key($map,array_flip($items)),'telegram_catalogue');
         $scope=self::additional();
-        $fresh=$held=$pending=$done=$empty=$unchanged=$unread=[];
+        $clocks=$fresh=$held=$pending=$done=$empty=$unchanged=$unread=[];
         $old=$ads['waiting']??[];
         tg279Need(is_array($old)&&array_is_list($old)&&count(array_unique($old))===count($old),'telegram_waiting');
         foreach($old as $tv)tg279Need(is_int($tv)&&isset($scope[$tv]),'telegram_queue_scope');
@@ -438,12 +466,18 @@ final class TelegramDeliveryRoutes
                     $done[]=$tv;continue;
                 }
                 if(!isset($refusals[$tv]) && self::sameFreshTerms($s,$ads['confirmed'][$tv]??null,
-                    tg279Price($tv,$o,$snapshot['generatedAt'],$now),$now)){$unchanged[]=$tv;continue;}
+                    $candidate=tg279Price($tv,$o,$snapshot['generatedAt'],$now),$now)){
+                    $then=tg279Epoch($ads['confirmed'][$tv]['observed_at']);
+                    if(!$clockRefresh || intdiv(tg279Epoch($candidate['observed_at']),60)<=intdiv($then,60)){
+                        $unchanged[]=$tv;continue;
+                    }
+                    $clocks[$tv]=$then;
+                }
                 $fresh[$tv]=$lookup[$tv];
             }catch(RuntimeException|TypeError $e){$held[]=$tv;}
         }
         $waiting=array_keys(array_intersect_key(array_flip($old),$fresh)+$fresh);
         tg279Need(count($waiting)+count($pending)+count($held)+count($done)+count($empty)+count($unchanged)+count($unread)===count(array_diff_key($scope,monitor_price_owner_excluded())),'telegram_count');
-        return compact('waiting','pending','held','done','empty','fresh','unchanged','unread');
+        return compact('waiting','pending','held','done','empty','fresh','unchanged','unread','clocks');
     }
 }
