@@ -15,7 +15,7 @@ class MissingFieldQuestionService
     {
         if ($text === self::DEPARTURE_SUGGESTION || $text === self::question('city')) return true;
         require_once __DIR__.'/SolDialogueText.php';
-        return preg_match('~\b(?:из какого города|из каких городов|откуда)\b.*\b(?:вылет(?:а|еть)?|лететь|полететь|полетите)\b~iu', $text)
+        return preg_match('~\b(?:из какого города|из каких городов|откуда)\b.*\b(?:вылет(?:а|еть|аете)?|лететь|полететь|полетите)\b~iu', $text)
             && SolDialogueText::question('city',['sol_field'=>'city','sol_question'=>$text]) !== null;
     }
 
@@ -151,7 +151,7 @@ class MissingFieldQuestionService
                 $key = class_exists('SourceHandlingService', false) ? SourceHandlingService::dateChoiceKey($chatId, $choice) : '';
                 if ($key !== '') return self::sendPeriodButtons($chatId,$choice,$key,$options);
                 if (!empty($options['restated_start'])) {
-                    return self::sendText($chatId, "Если вылет $from, укажите дату возврата, например «Возврат $to». Если подходит любой день с $from по $to, напишите «Любой вылет».");
+                    return self::sendText($chatId, "Если вылет $from, укажите дату возврата, например «Возврат {$to}». Если подходит любой день с $from по $to, напишите «Любой вылет».");
                 }
                 if (!empty($options['possible_option'])) {
                     return self::sendText($chatId, self::periodHint($choice,$options['possible_option'],'напишите')
@@ -188,21 +188,27 @@ class MissingFieldQuestionService
             $options['departure_month'] = $months[$pending['month']];
             unset($options['sol_question']);
         }
+        if ($field === 'nights') $options['trip_dates'] = self::hasTripDates($chatId);
+        $proposal = null;
+        if (class_exists(ConversationRecorder::class,false) && method_exists(ConversationRecorder::class,'takeSolText')) {
+            require_once __DIR__.'/SolDialogueText.php';
+            $options = SolDialogueText::followUp($chatId, $field, $options);
+            if ($options === null) return false;
+            if (isset($options['sol_input'])) $proposal = SolDialogueText::question($field, $options);
+        }
         if ($field === 'city' && empty($options['suppress_departure_suggestion']) && empty($options['unresolved_city']) && empty($options['departure_alternatives'])) {
             require_once __DIR__ . '/DepartureSuggestionService.php';
             require_once __DIR__ . '/DialogueView.php';
             $suggestion = DepartureSuggestionService::forChat($chatId);
-            if ($suggestion !== []) return DialogueView::departureSuggestion($chatId, $suggestion);
+            if ($suggestion !== []) {
+                if (isset($options['sol_input']) && !ConversationRecorder::solTurnCurrent($chatId,$options['sol_input'])) return false;
+                return DialogueView::departureSuggestion($chatId, $suggestion, $proposal, $options['sol_input'] ?? null);
+            }
         }
         // A suggested phrasing can replace ordinary text only after checking
         // actual saved needs. Special clarifications and buttons take precedence.
-        if ($field === 'nights') $options['trip_dates'] = self::hasTripDates($chatId);
-        $text = self::question($field, $options);
+        $text = $proposal ?? self::question($field, $options);
         if (isset($options['sol_input'])) {
-            if (empty($options['trip_dates']) && ($options['sol_field'] ?? '') === $field && isset($options['sol_question'])) {
-                require_once __DIR__.'/SolDialogueText.php';
-                $text = SolDialogueText::question($field, $options) ?? $text;
-            }
             if (!ConversationRecorder::solTurnCurrent($chatId, $options['sol_input'])) return false;
             if (!empty($options['destination_list']) && in_array($field, ['adults','children','child_ages','nights'], true)) {
                 ConversationRecorder::expectDestinationQuestion($chatId, $options['sol_input'], $text);
@@ -211,6 +217,11 @@ class MissingFieldQuestionService
         if ($field === 'adults' && !empty($options['confirmed_resort'])) {
             $place = htmlspecialchars($options['confirmed_resort'], ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
             $text = "Место отдыха — $place. ".$text;
+        }
+        if (isset($options['sol_input']) && method_exists(ConversationRecorder::class,'expectSolReply')
+            && AiInvocationService::solDialogueEligible($chatId)) {
+            ConversationRecorder::expectSolReply($chatId,$options['sol_input'],$text,
+                $proposal !== null ? 'sol_question' : 'local_fallback');
         }
         return IntegrationRegistry::messenger()->send($chatId, $text);
     }

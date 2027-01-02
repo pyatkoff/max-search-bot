@@ -145,6 +145,12 @@ class AiMessageHandler
                 if (!$compoundFieldAnswer && !$shortPair && in_array('date', $missingNow, true)) {
                     $shortDateValue = AiDateHandler::resolvePendingShortDate($chat_id, $userText);
 
+                    if ($shortDateValue === '' && $native && $firstMissing === 'date'
+                        && ($missingBeforeTurn[0] ?? '') === 'date' && AiInvocationService::solDialogueEligible($chat_id)
+                        && ($input = ConversationRecorder::solInputId($chat_id)) !== null) {
+                        $shortDateValue = AiDateContextService::monthReply($chat_id,$input,$userText);
+                        if (!ConversationRecorder::solTurnCurrent($chat_id,$input)) return;
+                    }
                     if ($shortDateValue !== '') {
                         $appliedPendingDate = NeedApplicationService::applyParameters(
                             $chat_id,
@@ -306,6 +312,9 @@ class AiMessageHandler
                 $hotelDefaults = !$native || AiBusinessDefaultsService::allowHotelDefaults($chat_id, $current, $firstMissing, $userText);
                 $ai = null;
 
+                // The normal extraction and the local completion paths share one
+                // speaking turn. A failed invocation also consumes it.
+                if ($solInput !== null && ConversationRecorder::takeSolText($chat_id, $solInput) === null) return;
                 if ($richTourRequest) {
                     $richLocalParams = LocalAiFallbackService::parameters($userText, $current);
                     $richLocalParams = DepartureSuggestionService::withoutDefaultCity($richLocalParams, $current, $departureSuggestion);
@@ -479,6 +488,12 @@ class AiMessageHandler
                     $stopped=($ai['intent']??'')==='stop';
                     $questionParams=AiDateContextService::applyAiGuard($chat_id,$userText,$sourceRawParams,$pendingMonth);
                     $questionParams=array_diff_key($questionParams,$confirmedFacts);
+                    // An FAQ is not authority to replace verified facts. Only a
+                    // mixed request for offers can add still-missing needs.
+                    if ($sol) {
+                        $questionParams = SolDialogueText::asksForOffer($userText)
+                            ? array_intersect_key($questionParams,array_flip(MaxSearchApi::getAiMissingFields($chat_id))) : [];
+                    }
                     if(!$stopped&&$questionParams)NeedApplicationService::applyParameters($chat_id,$questionParams);
                     // The last need may arrive together with a request for
                     // offers. The normal handoff owns the only confirmation.
@@ -492,8 +507,11 @@ class AiMessageHandler
                     }
                     $reply=is_string($ai['reply']??null)?trim($ai['reply']):'';
                     if ($sol) {
+                        $proposal = $reply;
                         $reply=SolDialogueText::reply($reply,$stopped,$userText,
                             (string)(SourceHandlingService::sourcePostContext($chat_id)['text'] ?? ''));
+                        $kind = $reply === $proposal ? ($stopped ? 'sol_stop' : 'sol_advice') : 'local_fallback';
+                        ConversationRecorder::expectSolReply($chat_id, $solInput, $reply, $kind);
                     }
                     if ($solInput !== null && !ConversationRecorder::solTurnCurrent($chat_id, $solInput)) return;
                     if($reply==='')$reply=$stopped?'Хорошо.':'Точного ответа в доступных данных у меня сейчас нет.';
@@ -517,7 +535,7 @@ class AiMessageHandler
                 }
                 if ($solInput !== null) $questionOptions['sol_input']=$solInput;
                 if ($sol && in_array($ai['intent'] ?? '', ['search','correction'], true)
-                    && ($ai['dialogue_style'] ?? '') === 'clarification'
+                    && in_array($ai['dialogue_style'] ?? '', ['form','clarification'], true)
                     && is_string($ai['question_field'] ?? null) && is_string($ai['question'] ?? null)) {
                     // No manager note, rating, raw parameters or unvalidated
                     // model text may bypass the canonical question owner.

@@ -55,6 +55,10 @@ class AiInvocationService
         if($recentDialogue)$aiCurrent['_recent_dialogue']=$recentDialogue;
         $inputId = self::solInput($chatId);
         if ($inputId !== null) {
+            if (!$sourcePost && !$recentDialogue && is_callable([ConversationRecorder::class,'solHistory'])
+                && ($history = ConversationRecorder::solHistory($chatId,$inputId))) {
+                $aiCurrent['_recent_dialogue'] = $history;
+            }
             if (!$sourcePost && ($hotel = SourceHandlingService::confirmedCatalogHotel($chatId)) !== null) {
                 $aiCurrent['_selected_catalog_hotel'] = $hotel;
             }
@@ -85,6 +89,16 @@ class AiInvocationService
                         || !is_array($ai['parameters'] ?? null)) {
                         $ai = ['_error'=>'INVALID_DIALOGUE'];
                     } else {
+                        // A customer answer can suggest travel facts only. Budget,
+                        // preferences, routing, buttons and state are server-owned.
+                        $ai['parameters'] = isset($current['_ask_only']) || !empty($current['_advice_only'])
+                            || $ai['intent'] === 'stop' ? [] : self::tripFacts($ai['parameters']);
+                        $chosen = isset($aiCurrent['_selected_catalog_hotel'])
+                            || ($sourcePost['hotel_request_intent']['status'] ?? '') === 'post_hotel';
+                        if ($chosen && is_string($ai['reply'] ?? null)
+                            && preg_match('/(?:выбер(?:ите|ем)|выбрать|како[йм]|назовите|укажите|подбер[её]м|определились с)\h+(?:вам\h+|с\h+)?отел|отел\w*\h+(?:выбрать|выберете|предпочитаете)/iu',$ai['reply'])) {
+                            $ai['reply'] = '';
+                        }
                         $ai['sol_dialogue'] = true;
                         if (is_array($assessment)) {
                             try {
@@ -106,6 +120,23 @@ class AiInvocationService
             );
             return ['_error'=>true];
         }
+    }
+
+    private static function tripFacts(array $params): array
+    {
+        $facts = [];
+        foreach ($params as $key => $value) {
+            $valid = match ($key) {
+                'city','country','meal','date' => is_string($value),
+                'nights' => is_string($value) || is_int($value),
+                'adults','children','stars' => is_int($value) || (is_string($value) && ctype_digit($value)),
+                'child_ages' => is_array($value) && array_is_list($value) && count($value) <= 3
+                    && !array_filter($value, static fn($age) => !is_int($age) || $age < 0 || $age > 17),
+                default => false,
+            };
+            if ($valid) $facts[$key] = $value;
+        }
+        return $facts;
     }
 
     /** One bounded private append; payload length/hash preserve raw boundaries. */

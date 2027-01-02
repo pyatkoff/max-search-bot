@@ -91,6 +91,13 @@ aiInvocationCheck('a resort map is not a request for a card transfer',
     SolDialogueText::reply($mapAdvice, false, 'Как сравнить расположение?') === $mapAdvice);
 aiInvocationCheck('a bare request for a card transfer still fails closed',
     SolDialogueText::reply('Переведите на карту.', false, $buyQuestion) === $buySteps);
+foreach (['Поиск выполнен. Подборка готова.', 'Цена окончательная.', 'Менеджер уже в чате.',
+    'Туры найдены.', 'Я проверила наличие.', 'Есть прямой рейс.', 'Ссылка сформирована.'] as $i=>$unsafe) {
+    aiInvocationCheck('an unverified operational claim cannot reach the customer '.$i,
+        SolDialogueText::reply($unsafe,false,'Сколько стоит?', '',false)==='');
+}
+aiInvocationCheck('an unverified room feature cannot be confirmed by assent',
+    SolDialogueText::reply('Да, есть.',false,'В номере есть кондиционер?', '',false)==='');
 $ordinaryFallback = SolDialogueText::reply('', false, 'Можно подробнее?');
 foreach (['Как купить тур в рассрочку?', 'Как купить тур? А если отменю?', 'Не пишите. Как купить тур?',
     'Как купить тур у вас?', 'Как купить турстраховку?', 'Как купить билет?'] as $i=>$other) {
@@ -626,6 +633,18 @@ PHP;
     aiInvocationCheck('failed private forecast cannot suppress the customer response',
         $result === $answer + ['sol_dialogue'=>true] && count(AiClient::$payloads) === 5);
     ConversationRecorder::$failWrite = false;
+
+    AiClient::$onRequest = static fn() => ['intent'=>'search', 'parameters'=>[
+        'adults'=>2,'children'=>[1],'child_ages'=>['x'],'date'=>['bad'],'budget_update'=>['budget.max'=>1],
+        'preferences_update'=>['preferences'=>['bad']], 'manager_request'=>true,
+    ]];
+    $limited = AiInvocationService::invoke('SHORT_AI',46100,'Двое взрослых',[]);
+    aiInvocationCheck('only typed travel facts reach the technical collectors', $limited['parameters'] === ['adults'=>2]);
+    $wording = AiInvocationService::invoke('SHORT_AI',46100,'Двое взрослых',['_ask_only'=>'children']);
+    aiInvocationCheck('Sol wording after a saved answer cannot write any parameters', $wording['parameters'] === []);
+    AiClient::$onRequest = static fn() => ['intent'=>'question','parameters'=>[], 'reply'=>'Какой отель выберем?'];
+    $repeat = AiInvocationService::invoke('SHORT_AI',46100,'Сколько будет стоить?',[]);
+    aiInvocationCheck('a confirmed catalog hotel cannot be replaced by a repeat selection prompt', $repeat['reply'] === '');
 
     // Fixture-only fault injection: namespace a copy of the actual service and
     // shadow random_bytes there. The production class and public API are unchanged.

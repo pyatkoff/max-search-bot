@@ -37,7 +37,49 @@ final class SolDialogueText
             .'|проходит\h+покупка(?:\h+тура)?)\h*[?？.]?\z/iu', trim($text)) === 1;
     }
 
-    /** A clarification may ask about exactly one actually missing need. */
+    /** Complete a locally parsed turn using the same customer model. Never
+     * apply parameters from this call. Buttons, errors and disambiguation
+     * protocols are rendered by their technical owners. */
+    public static function followUp($chatId, string $field, array $options): ?array
+    {
+        if (!is_callable([AiInvocationService::class,'solDialogueEligible'])
+            || !AiInvocationService::solDialogueEligible($chatId)) return $options;
+        $input = $options['sol_input'] ?? ConversationRecorder::solInputId($chatId);
+        if ($input === null || !ConversationRecorder::solTurnCurrent($chatId,$input)) return null;
+        $options['sol_input'] = $input;
+        foreach (['destination_list','ask_party','destination_alternatives','departure_alternatives',
+            'unresolved_city','flexible_departure','departure_choices','known_departure','country_help',
+            'month_only','departure_month','flexible_month','ambiguous_range','ambiguous_months',
+            'unsupported_format','split_nights','trip_dates','days_only'] as $protocol) {
+            if (!empty($options[$protocol])) {
+                unset($options['sol_question']);
+                return $options;
+            }
+        }
+        if (isset($options['sol_question'])) return $options;
+        $text = ConversationRecorder::takeSolText($chatId,$input);
+        if ($text === null) return $options;
+        $current = MaxSearchApi::getAiSearchContext($chatId);
+        $expected = $field === 'budget' ? '' : $field;
+        if ((MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $expected) return $options;
+        $current['_ask_only'] = $field;
+        if ($field === 'date' && !empty($options['day_only'])) $current['_ask_month'] = true;
+        try {
+            $answer = AiInvocationService::invoke('SHORT_AI',$chatId,$text,$current);
+        } catch (Throwable $ignored) {
+            $answer = [];
+        }
+        if (!ConversationRecorder::solTurnCurrent($chatId,$input)
+            || (MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $expected) return null;
+        if (($answer['sol_dialogue'] ?? false) === true && empty($answer['_error'])
+            && in_array($answer['intent'] ?? '', ['search','correction'], true)
+            && ($answer['question_field'] ?? null) === $field && is_string($answer['question'] ?? null)) {
+            $options['sol_field'] = $field;
+            $options['sol_question'] = $answer['question'];
+        }
+        return $options;
+    }
+
     public static function question(string $field, array $options): ?string
     {
         if (($options['sol_field'] ?? null) !== $field || !is_string($options['sol_question'] ?? null)
@@ -53,24 +95,34 @@ final class SolDialogueText
             'city' => 'город(?:а|ов)?|откуда',
             'country' => 'куда|стран(?:а|у|е|ы)|направлени[ея]',
             'adults' => 'взрослых|взрослые',
-            'children' => 'дет(?:и|ей)|реб[её]нок|реб[её]нка',
+            'children' => 'дет(?:и|ей|ьми)|реб[её]нок|реб[её]нка',
             'child_ages' => 'лет|возраст[ае]?',
             'nights' => 'ноч(?:ь|и|ей)',
             'date' => 'когда|дат[ауые]|числ[оа]|период',
+            'budget' => 'бюджет',
             default => null,
         };
         $text = trim($options['sol_question']);
+        if ($field === 'date' && !empty($options['day_only'])) {
+            if (!preg_match('/\bмесяц(?:у|е|а)?\b/iu',$text)) return null;
+            $topic = 'месяц(?:у|е|а)?';
+        }
         if (!$topic || strlen($text) > 360
             || !preg_match('/\A(?:(?:Спасибо(?: за уточнение)?|Поняла?|Хорошо|Отлично)[.!] +)?[а-яё][а-яё ,—–-]+\?\z/iuD', $text)
             || !preg_match('/\b(?:'.$topic.')\b/iu', $text)) return null;
         $common = 'спасибо|уточнение|поняла?|хорошо|отлично|уточню|уточните|подскажите|пожалуйста|ещ[её]|'
             .'а|и|вы|вас|вам|ваш(?:а|ей)?|с|вами|из|на|для|за|в|к|по|ли|или|у|от|сколько|како[йем]|какого|какую|какая|какие|'
             .'удобн(?:о|ее)|хотите|предпочитаете|сможете|планируете|подойд[её]т|подойдут|рассматриваете|выберем|'
-            .'поехать|отдохнуть|поездк[ауеи]|отдыха?|полететь|лететь|вылет(?:а|еть)?|поед(?:ет|ут|ете)|'
+            .'поехать|отдохнуть|поездк[ауеи]|отдыха?|полететь|лететь|вылет(?:а|еть)?|поед(?:ет|ут|ете)|ед(?:ут|ете)|'
             .'полет(?:ит|ят|ите)|буд(?:ет|ут|ете)|нужно|ориентировочно|примерно|примерн(?:ую|ая|ые)|туристов|тур[ае]?';
+        if ($field === 'budget') {
+            if (!preg_match('/\b(?:общий|на всех|всю поездку)\b/iu',$text)) return null;
+            $common .= '|общий|всех|всю|ориентироваться|ориентируетесь|группу|семью';
+        }
+        if ($field === 'city') $common .= '|вылетаете';
         if ($field === 'child_ages') $common .= '|детям|детей|реб[её]нку|реб[её]нка|момент|каждому';
         if ($field === 'nights') $common .= '|отеле|провести';
-        if ($field === 'date') $common .= '|ориентировочн(?:ую|ая|ые)|начать|вылетаете';
+        if ($field === 'date') $common .= '|ориентировочн(?:ую|ая|ые)|начать|вылетаете|какому|каком|относится|это|число';
         foreach (preg_split('/[ ,.!?—–-]+/u', $text, -1, PREG_SPLIT_NO_EMPTY) as $word) {
             if (!preg_match('/\A(?:'.$common.'|'.$topic.')\z/iuD', $word)) return null;
         }
@@ -97,6 +149,17 @@ final class SolDialogueText
                 .'Затем сверьте договор и условия отмены. Дождитесь ответа туроператора и проверьте документы на поездку.';
         }
         if (!self::plain($text)) return $fallback;
+        // A conversational turn has no receipt from search, inventory,
+        // checkout or a manager. Only their owners may report an outcome.
+        if (preg_match('/\b(?:наш(?:ла|ли|ёл)|подобрал[аи]?|проверил[аи]?|оформил[аи]?|запустил[аи]?|сохранил[аи]?|изменил[аи]?|'
+            .'проверю|подберу|пришлю|отправлю|подтверждаю|гарантирую)\b|'
+            .'(?:поиск|подборк|вариант|тур[ыа]?|ссылк|расч[её]т)\w*\h+(?:уже\h+)?(?:готов|сформирован|выполнен|запущен|найден|заверш[её]н|есть)|'
+            .'(?:готов[аы]?|найден[аы]?)\h+(?:тур|подборк|вариант|ссылк)|'
+            .'(?:стоимость|цена)\h+(?:уже\h+)?(?:окончательн|фиксирован|актуальн|составляет|включает)|'
+            .'менеджер\h+(?:уже\h+)?(?:в\h+чат|на\h+связи|принял|видит|получил|работает)|'
+            .'(?:рейс|вылет|чартер)\w*\h+(?:точно\h+)?(?:есть|нет|выполня|запланирован)|'
+            .'(?:нет|есть)\h+(?:прям\w+\h+)?(?:рейс|чартер|вылет|тур[ыа]?\b)|'
+            .'(?:нажмите|перейдите|откройте)\h+(?:на\h+)?(?:кнопк|ссылк|«)/iu',$text)) return $fallback;
 
         if (preg_match('/\AВ публикации указано[:,]? (?:«([^»]+)»|([^«»]+?))\.?\z/iuD', $text, $quote)) {
             $fact = trim($quote[1] !== '' ? $quote[1] : $quote[2], " .");
@@ -106,6 +169,9 @@ final class SolDialogueText
         }
         if ($postText !== '' && preg_match('/\AВ публикации нет информации (?:о|об) (бассейн|питан|пляж|трансфер|аквапарк|анимаци|детск|номер|сервис|услуг)[а-яё -]{0,40}\.\z/iuD', $text, $unknown)
             && !preg_match('/'.preg_quote($unknown[1],'/').'/iu',$postText)) return $text.$verify;
+        // A feature not listed in a vocabulary still needs evidence.
+        if (preg_match('/\b(?:есть ли|имеется ли|включ[её]н|входит ли|в номере|в отеле|кондиционер)\b/iu',$userText)
+            && !preg_match('/\A(?:Нужно|Стоит|Лучше|Можно)\h+(?:уточнить|проверить|сверить)\b[^.!?]+\.\z/iu',$text)) return $fallback;
         // A bare "yes" is also a claim when the tourist named the feature.
         if (preg_match('/публикаци|в посте|бассейн|аквапарк|пляж|трансфер|питани|вс[её] включено|завтрак|анимаци|детский клуб|wi-?fi|вай-?фай|в отеле есть/iu',
             $text."\n".$userText)) return $fallback;

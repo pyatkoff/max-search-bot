@@ -497,7 +497,7 @@ PHP
                          (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
                         [$cityNeeds,[],[],[],0]);
                 }
-                foreach ([$cityPrompt, 'Из какого города вам удобно вылететь?',
+                foreach ([$cityPrompt, 'Из какого города вам удобно вылететь?', 'Откуда вы вылетаете?',
                     'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'] as $i=>$prompt) {
                     ConversationRecorder::outbound($platform,$chat,$prompt);
                     $before=count($sent);
@@ -2210,9 +2210,33 @@ PHP
                         str_contains($sent[$before]['text']??'', 'на карту'), count(AiInvocationService::$calls),
                         MaxSearchApi::getSavedData($chat), MaxSearchApi::getCurentStatus($chat)],
                     [1,true,true,false,1,$saved,MaxSearchApi::$statusCheck]);
-                $check($platform.' simple form preserves the canonical scalar prompt',
-                    $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),
-                    [[MissingFieldQuestionService::question('adults')],1]);
+                $check($platform.' Sol also leads a routine form turn',
+                    $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),[[$ask],1]);
+                $askChildren='С вами поедут дети?';
+                $childrenTurn=['intent'=>'search','dialogue_style'=>'form','question_field'=>'children',
+                    'question'=>$askChildren,'parameters'=>['adults'=>5,'children'=>0,'nights'=>'20']];
+                $check($platform.' a scalar uses one Sol question after the verified write',
+                    $solTurn('3',$childrenTurn),[[$askChildren],1]);
+                $check($platform.' wording cannot change the confirmed party or nights',
+                    MaxSearchApi::getSavedData($chat),$seedNeeds+[67=>3]);
+                $check($platform.' Sol sees the new party and only the outstanding question',
+                    [AiInvocationService::$calls[0][3]['adults']??null,AiInvocationService::$calls[0][3]['_ask_only']??null],
+                    [3,'children']);
+                $check($platform.' a scalar timeout has one fallback and no retry',
+                    $solTurn('3',['_error'=>true]),[[MissingFieldQuestionService::question('children')],1]);
+                $check($platform.' a scalar cannot repeat a saved field',
+                    $solTurn('3',$proposal),[[MissingFieldQuestionService::question('children')],1]);
+                $check($platform.' a check price question reaches Sol before the local hint',
+                    (static function()use($chat,&$sent,&$solMid,$native,$advice):array {
+                        MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusCheck;
+                        $saved=MaxSearchApi::getSavedData($chat);
+                        $before=count($sent);
+                        AiInvocationService::$calls=[];
+                        AiInvocationService::$answer=['intent'=>'question','sol_dialogue'=>true,'parameters'=>['nights'=>'18'],'reply'=>$advice];
+                        $native(++$solMid,'Сколько стоит?');
+                        return [count($sent)-$before,str_contains($sent[$before]['text']??'', $advice),
+                            count(AiInvocationService::$calls),MaxSearchApi::getSavedData($chat)===$saved];
+                    })(),[1,true,1,true]);
                 $check($platform.' Sol uses actual missing field after applying the answer',
                     $solTurn('Взрослых будет трое',['parameters'=>['adults'=>3]]+$proposal),
                     [[MissingFieldQuestionService::question('children')],1]);
@@ -2232,6 +2256,10 @@ PHP
                     'В публикации указано: «Есть бассейн».');
                 $check($platform.' do not quote a negated fragment as fact',
                     SolDialogueText::reply('В публикации указано: «Есть бассейн».',false,'Есть бассейн?', 'Не сказано, что есть бассейн.'),$unknown);
+                $check($platform.' a price inquiry cannot silently supply an invented party',
+                    $solTurn('Сколько стоит?',['intent'=>'question','parameters'=>['adults'=>5,'nights'=>'20'],'reply'=>$advice]),
+                    [[$advice],1]);
+                $check($platform.' advice cannot overwrite a saved need',MaxSearchApi::getSavedData($chat),$seedNeeds);
                 $check($platform.' price verification gives an actionable option',
                     $solTurn('Сколько стоит?',['intent'=>'question','reply'=>'Стоимость 120000 руб.']),
                     [['Актуальную цену на ваши даты нужно уточнить у туроператора.'.$verify],1]);
@@ -2255,6 +2283,9 @@ PHP
                         $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')
                             ->execute([$owner,$owner==='manager'?1:null,$id]);
                     };
+                    $check($platform.' no scalar reply after a concurrent '.$owner,
+                        $solTurn('3',$childrenTurn,$change),[[],1]);
+                    $pdo->exec("UPDATE conversations SET status='ai',manager_id=NULL WHERE id={$id}");
                     foreach ([$proposal,['intent'=>'question','reply'=>$faq],['_error'=>true]] as $race) {
                         $check($platform.' Sol is silent after a concurrent '.$owner,
                             $solTurn('А там есть бассейн?',$race,$change),[[],1]);
@@ -2292,6 +2323,94 @@ PHP
                     [array_column(array_slice($sent,$before),'text'), count(AiInvocationService::$calls),
                         MaxSearchApi::getAiSearchContext($plainChat)['country']??null],
                     [[$askCity],2,'Египет']);
+                // The transport stub does not normally mirror a synthetic send.
+                $check($platform.' mirror the delivered question',ConversationRecorder::outbound($platform,$plainChat,$askCity),true);
+                $q=$pdo->prepare('SELECT text,metadata_json FROM messages WHERE conversation_id=(SELECT id FROM conversations WHERE channel=? AND external_chat_id=? LIMIT 1) ORDER BY id DESC LIMIT 1');
+                $q->execute([$platform,(string)$plainChat]);
+                $record=$q->fetch(PDO::FETCH_ASSOC);
+                $receipt=json_decode($record['metadata_json'],true);
+                $check($platform.' only the rendered message has Sol authorship',
+                    [NativeReviewEvidence::reply($platform,$record['text'],$receipt),
+                     NativeReviewEvidence::reply($platform,'Другая реплика',$receipt)],
+                    [['kind'=>'sol_question','basis'=>'recorded_send'],null]);
+                $recordInput=static function()use($platform,$plainUser,$plainChat,&$solMid):array {
+                    ConversationRecorder::inbound(IncomingMessage::text($platform,$plainUser,$plainChat,(string)(++$solMid),'А почему?'));
+                    $input=ConversationRecorder::solInputId($plainChat);
+                    return ConversationRecorder::solHistory($plainChat,$input);
+                };
+                $check($platform.' an ordinary chat has its own preceding verified pair',
+                    $recordInput()['messages']??[],[['role'=>'customer','text'=>'Хочу в Египет'],['role'=>'assistant','text'=>$askCity]]);
+                $check($platform.' no skipping across another input',$recordInput(),[]);
+                $budgetQuestion='Какой общий бюджет на всех вы рассматриваете?';
+                $ready=array_diff_key($seedNeeds,[72=>true])+[67=>2,68=>0];
+                MaxSearchApi::$needs[$plainChat]=$ready;
+                MaxSearchApi::$statuses[$plainChat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['sol_dialogue'=>true,'intent'=>'search','parameters'=>['nights'=>'21'],
+                    'question_field'=>'budget','question'=>$budgetQuestion,'dialogue_style'=>'form'];
+                $before=count($sent);
+                (new IncomingUpdateDispatcher())->dispatch(
+                    IncomingMessage::text($platform,$plainUser,$plainChat,(string)(++$solMid),'7'));
+                $check($platform.' optional Sol budget stays in one actionable summary after a short final answer',
+                    [count($sent)-$before,count(AiInvocationService::$calls),str_contains(end($sent)['text'],$budgetQuestion),
+                     str_contains(end($sent)['text'],'можно не указывать'),count(end($sent)['buttons']),
+                     MaxSearchApi::getAiSearchContext($plainChat)['nights']??null],[1,1,true,true,3,'7']);
+                $before=count($sent);
+                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAdults;
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['intent'=>'question','sol_dialogue'=>true,'parameters'=>['adults'=>6],'reply'=>$advice];
+                $native(++$solMid,'Как сэкономить?');
+                $check($platform.' a question during a wizard gets advice without advancing it',
+                    [array_column(array_slice($sent,$before),'text'), count(AiInvocationService::$calls),MaxSearchApi::getCurentStatus($chat)],
+                    [[$advice],1,MaxSearchApi::$statusAdults]);
+                foreach ([['_error'=>'TIMEOUT'],['intent'=>'search','parameters'=>['adults'=>6]],
+                    ['intent'=>'question','reply'=>'Подборка готова.']] as $failure) {
+                    $before=count($sent);
+                    $saved=MaxSearchApi::getSavedData($chat);
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusContryChoose;
+                    AiInvocationService::$calls=[];
+                    AiInvocationService::$answer=$failure+['sol_dialogue'=>true,'parameters'=>[]];
+                    $native(++$solMid,'Как подобрать тур с детьми?');
+                    $check($platform.' failed advice cannot fall through to a second inference or leave the wizard',
+                        [count($sent)-$before, count(AiInvocationService::$calls),MaxSearchApi::getCurentStatus($chat),
+                         MaxSearchApi::getSavedData($chat)===$saved,str_contains(end($sent)['text'],'Подборка готова')],
+                        [1,1,MaxSearchApi::$statusContryChoose,true,false]);
+                }
+                // Finish a different conversation. This test deliberately hands
+                // off and the overlap cases below still need the original AI owner.
+                $dateUser=$user+40000;
+                $dateChat=$platform==='max'?-$dateUser:$dateUser;
+                $chats[]=$dateChat;
+                $enter($platform,$dateUser,$publications[$platform]['start_payload']);
+                $dateId=ConversationControlService::statusByChat($platform,$dateChat)['id'];
+                $dateHotel=SourceHotelIntentService::current((int)$dateId);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>'hotel_intent_same:'.$dateHotel['token'],'callback_id'=>'sol.date.'.$dateUser,
+                    'user'=>['chat_id'=>$dateChat,'external_user_id'=>$dateUser]]);
+                $dateTurn=static function(string $text)use($platform,$dateUser,$dateChat,&$solMid):void {
+                    (new IncomingUpdateDispatcher())->dispatch(
+                        IncomingMessage::text($platform,$dateUser,$dateChat,(string)(++$solMid),$text));
+                };
+                MaxSearchApi::$needs[$dateChat]=array_diff_key($seedNeeds,[73=>true])+[67=>2,68=>0];
+                MaxSearchApi::$statuses[$dateChat]=MaxSearchApi::$statusAi;
+                $monthQuestion='В каком месяце планируете вылет?';
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['intent'=>'search','sol_dialogue'=>true,'parameters'=>['date'=>'10.02.2031'],
+                    'question_field'=>'date','question'=>$monthQuestion,'dialogue_style'=>'form'];
+                $before=count($sent);
+                $dateTurn('с10');
+                $check($platform.' an incomplete date needs only the month and never a guessed departure',
+                    [array_column(array_slice($sent,$before),'text'),count(AiInvocationService::$calls),
+                     AiInvocationService::$calls[0][3]['_ask_month']??null,MaxSearchApi::getAiMissingFields($dateChat)],
+                    [[$monthQuestion],1,true,['date']]);
+                $check($platform.' mirror month question',ConversationRecorder::outbound($platform,$dateChat,$monthQuestion),true);
+                $year=(int)date('Y')+1;
+                $before=count($sent);
+                $dateTurn("В августе $year");
+                $check($platform.' a month directly after a day completes that date once',
+                    [MaxSearchApi::getAiSearchContext($dateChat)['date']??null,count($sent)-$before,
+                        count(AiInvocationService::$calls),ConversationControlService::statusByChat($platform,$dateChat)['status']],
+                    ["10.08.$year",1,1,'waiting_manager']);
                 // A question can also contain the last real need for the hotel
                 // request. Pure FAQs never authorize queue entry on their own.
                 $mixUser=$user+30000;
