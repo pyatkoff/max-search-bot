@@ -71,7 +71,7 @@ function lstat(string $path):array { global $fixture;return ++$fixture['lstat_ca
 function time():int { global $fixture;return $fixture['clock']; }
 function sleep(int $seconds):int { global $fixture;$fixture['clock']+=$seconds;return 0; }
 function hrtime(bool $number=false):int|array { global $fixture;return ++$fixture['ticks']*1000000; }
-function monitor_hook_read_history($handle):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
+function monitor_read_rotatable_history($handle,string $path):array { global $fixture;$fixture['events'][]='history';return $fixture['history']; }
 function hook_append($handle,array $state):void { global $fixture;$fixture['events'][]='append';$fixture['appends'][]=$state; }
 function hook_snapshots(array $rows,DateTimeImmutable $today,?callable $callback=null,bool $deferUnavailable=false):array {
     global $fixture;$ids=array_column($rows,'tourvisor_hotel_id');$fixture['reads'][]=$ids;$read=count($fixture['reads']);
@@ -165,7 +165,7 @@ foreach(['empty_failure','dirty','ancestor','hash_failure','hash_missing','hash_
 // records. In particular, a post-lock source change must precede every append.
 $initial=source_between($driver,'    $installed=hook_measure(',"\n    \$private=");
 $history=source_between($driver,"    \$history=['state'=>null",'    if(!$inspect)hook_reconcile_channel_preflight');
-define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;try {'
+define_source('function run_history_fixture(bool $inspect=false,bool $existed=true,bool $nightly=false):array { $out=[];$path="fixture://journal";$lock=null;$native=false;$verifyTelegram=false;try {'
     .$initial.$history.'return ["state"=>$state,"history"=>$history,"out"=>$out];}finally{if(is_resource($lock))\\fclose($lock);}}');
 reset_fixture(array_merge(runtime_replies($head),runtime_replies($head)));
 $saved=$fixture['history'];$result=run_history_fixture();

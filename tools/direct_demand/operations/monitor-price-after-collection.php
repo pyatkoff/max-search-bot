@@ -2088,7 +2088,7 @@ try{
         // A deploy may have completed between the first check and our lock. No state is appended until this check passes.
         hook_need(hook_measure($out,'runtime_validation',fn()=>hook_runtime())===$installed,'hook_runtime_changed');
         $history=($native||$verifyTelegram) ? MonitorJournalWriter::read($lock,$path,hash_file('sha256',__FILE__),$out)
-            : hook_measure($out,'journal_read',fn()=>monitor_hook_read_history($lock));
+            : hook_measure($out,'journal_read',fn()=>monitor_read_rotatable_history($lock,$path));
         clearstatcache(true,$path);$after=fstat($lock);$named=lstat($path);
         foreach(['dev','ino','size','mtime','ctime'] as $key)hook_need(($after[$key]??null)===$opened[$key]&&($named[$key]??null)===$opened[$key],'hook_journal_changed_stop');
         if($inspect){flock($lock,LOCK_UN);fclose($lock);$lock=null;}

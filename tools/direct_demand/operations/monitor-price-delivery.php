@@ -667,10 +667,11 @@ function delivery_queue_snapshot(array $snapshot,array $price,int $tv,?Closure $
 
 // Only the observation time may differ. Never advance the confirmation or
 // report a delivery for a skipped edit. Refresh the actual caption after a day.
-function delivery_same_telegram_offer(array $row,array $post,?array $confirmed,array $price,int $now,?array $journal):bool {
+function delivery_same_telegram_offer(array $row,array $post,?array $confirmed,array $price,int $now,?array $journal,bool $clockRefresh=false):bool {
     if(!isset($confirmed['record_id'],$confirmed['price'],$confirmed['observed_at'])
         || $confirmed['price']!==$price['price']
         || ($post['snapshot']['metadata']['monitor_price_record_id']??null)!==$confirmed['record_id'])return false;
+    if($clockRefresh && intdiv(monitor_price_time($price['observed_at']),60)>intdiv(monitor_price_time($confirmed['observed_at']),60))return false;
     $age=$now-monitor_price_time($confirmed['observed_at']);
     if($age<0 || $age>=86400 || ($journal['monitor_snapshot']['observationWindowHours']??null)!==36)return false;
     $previous=array_replace($price,['observed_at'=>$confirmed['observed_at']]);
@@ -788,7 +789,7 @@ function delivery_telegram(array $row,array $snapshot,array $price,array &$state
         $out['channel_delivery']['telegram']['unchanged_terms'][]=$tv;
         return;
     }
-    if(delivery_same_telegram_offer($row,$p,$state['telegram_confirmed'][$tv]??null,$price,time(),$journal)){
+    if(delivery_same_telegram_offer($row,$p,$state['telegram_confirmed'][$tv]??null,$price,time(),$journal,($receipt['kind']??null)==='ready-generation-v2')){
         $out['channel_delivery']['telegram']['unchanged_terms'][]=$tv;
         return;
     }
@@ -1255,7 +1256,7 @@ function delivery_admit_batch(array $batch,int $remaining,array &$out):array {
 /** The journal owns only the turns. No prior payload, receipt or authority
  * can be promoted to a new edit. Rebind every TVID to this admitted snapshot.
  * A partial scan cannot erase turns it did not inspect. */
-function delivery_resume_fifo(array $eligible,array &$state,array $roster,array $unknown,array &$out,array $activity=[]):array {
+function delivery_resume_fifo(array $eligible,array &$state,array $roster,array $unknown,array &$out,array $activity=[],?array &$clocks=null):array {
     $old=$state['telegram_waiting_ids']??[];
     hook_need(is_array($old) && array_is_list($old) && count($old)<=1043
         && !array_filter($old,static fn($id)=>!is_int($id)||$id<1)
@@ -1304,6 +1305,10 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
             continue;
         }
         $delta=abs($next['price']-$last['price']);
+        // Ordering hint only. The actual editor still validates the entire caption.
+        if($clocks!==null && $delta==0 && $now-$then<86400 && intdiv($observed,60)>intdiv($then,60)){
+            $clocks[$id]=$then;
+        }
         if($now-$then>=129600){
             $priority[$id]=3;
         }elseif($delta>0){
@@ -1320,6 +1325,7 @@ function delivery_resume_fifo(array $eligible,array &$state,array $roster,array 
                     || ($previous['tourvisorHotelId']??null)!==$id)continue;
                 foreach(['departureDate','nights','roomType','mealId'] as $field){
                     if(isset($previous[$field],$next['offer'][$field]) && $previous[$field]!==$next['offer'][$field]){
+                        if($clocks!==null)unset($clocks[$id]);
                         $priority[$id]=1;
                         break;
                     }
@@ -1840,8 +1846,9 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
             // The original and the ad copy have different post IDs and receipts.
             // A disabled, blocked or unreachable copy never retires an original.
         }
+        $clocks=$readyMode?[]:null;
         $queue=delivery_resume_fifo($queue,$state,$roster,$unknown,$out,
-            $activity ? TelegramDeliveryRoutes::primaryActivity($activity,$roster) : []);
+            $activity ? TelegramDeliveryRoutes::primaryActivity($activity,$roster) : [],$clocks);
         // Checkpoint before the first provider contact, including zero-budget passes.
         hook_append($lock,$state);
     }
@@ -1919,6 +1926,7 @@ function hook_deliver_channels(array $roster,DateTimeImmutable $today,array $pol
         // Keep the old URL's FIFO turn if its distinct approved ad copy
         // has not yet had its turn. All offers and permissions expire normally.
         $later=array_intersect_key($queue,$maxOnly,array_flip($state['telegram_ads']['waiting']??[]));
+        if(!empty($clocks))$queue=TelegramDeliveryRoutes::clockTurns($queue,$clocks,$later);
         if($later)$queue=array_diff_key($queue,$later)+$later;
         $failedReads=0;
         foreach($queue as $tv=>[$row,$snapshot,$price]){

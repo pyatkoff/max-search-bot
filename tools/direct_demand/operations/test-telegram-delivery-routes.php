@@ -94,6 +94,15 @@ $prior['terms_sha256']=hash('sha256',str_replace($stamp(tg279Epoch($next['observ
 $old['confirmed'][$first]=$prior;
 $unchanged=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now);
 routesTest($unchanged['unchanged']===[$first] && $unchanged['done']===[] && !in_array($first,$unchanged['waiting'],true) && $old['confirmed'][$first]===$prior);
+$refresh=TelegramDeliveryRoutes::reconcile($snap,$feed,$feed,$old,[],$now,[],[],true);
+routesTest($refresh['clocks']===[$first=>$oldAt] && in_array($first,$refresh['waiting'],true) && $old['confirmed'][$first]===$prior);
+$batch=array_combine(range(1,20),range(101,120));
+$slots=TelegramDeliveryRoutes::clockTurns($batch,[17=>90,18=>40,19=>20,20=>10,77=>0]);
+routesTest(array_keys($slots)===[1,2,3,4,20,5,6,7,8,19,9,10,11,12,18,13,14,15,16,17]);
+$fixed=TelegramDeliveryRoutes::clockTurns($batch,[17=>1,18=>2,20=>0],[5=>true,20=>true]);
+routesTest(array_keys($fixed)[4]===5 && array_keys($fixed)[5]===17 && array_keys($fixed)[19]===20);
+ksort($fixed);routesTest($fixed===$batch);
+routesTest(TelegramDeliveryRoutes::clockTurns($batch,[])===$batch);
 // A fresh selection may refer to an older observation. Keep the verified caption
 // only when its entire commercial block still matches. Never renew the mark.
 $reselected=$snap;
@@ -104,6 +113,8 @@ $earlierFeed=$feed;
 $earlierFeed[$first]['block']=$earlier['block'];
 $back=TelegramDeliveryRoutes::reconcile($reselected,$earlierFeed,$earlierFeed,$old,[],$now);
 routesTest($back['unchanged']===[$first] && !in_array($first,$back['waiting'],true) && $old['confirmed'][$first]===$prior);
+$reverse=TelegramDeliveryRoutes::reconcile($reselected,$earlierFeed,$earlierFeed,$old,[],$now,[],[],true);
+routesTest($reverse['clocks']===[] && $reverse['unchanged']===[$first]);
 $retry=TelegramDeliveryRoutes::reconcile($reselected,$earlierFeed,$earlierFeed,$old,[],$now,[],[$first=>true]);
 routesTest(in_array($first,$retry['waiting'],true));
 foreach(['5 ночей'=>'6 ночей','03.01.2027'=>'04.01.2027','31 500'=>'31 501','Всё включено'=>'Завтраки'] as $from=>$to){

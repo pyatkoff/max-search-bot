@@ -696,7 +696,7 @@ final class TelegramDelivery
                 // Only this ephemeral queue view can see through a native-only hold.
                 foreach($maxOnly as $id=>$p)if(isset($p['copy_binding'])&&($view['held'][$id]??null)==='native_holds'
                     &&TelegramDeliveryRoutes::maxOnlyMatches($scope[$id],$state,$p,$p['minimum']))unset($view['held'][$id]);
-                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior);
+                $q=TelegramDeliveryRoutes::reconcile($snapshot,$telegram,$all,$view,$state,time(),$maxOnly,$prior,$readyMode);
                 if($readyMode){
                     // Disabled routes and redirects to originals have no ad copy to edit.
                     $active=0;$public=TelegramDeliveryRoutes::publicMap();
@@ -764,6 +764,12 @@ final class TelegramDelivery
                 if($readyMode && $carried){
                     $blocked=array_intersect_key($maxOnly,array_flip($state['telegram_waiting_ids']??[]));
                     $queues[6]=self::pairedTurn($queues[6],$carried,$blocked,$ads['pending']);
+                }
+                if($readyMode && $q['clocks']){
+                    foreach([6,10] as $channel){
+                        $queues[$channel]=TelegramDeliveryRoutes::clockTurns(
+                            array_diff_key($queues[$channel],$seen),$q['clocks'],$protected+$lost+$prior);
+                    }
                 }
                 $out['telegram_ads']['revision']=$snapshot['revision'];
                 foreach(['pending','held','done','empty','unchanged','unread']as $kind)$out['telegram_ads'][$kind]=count($q[$kind]);
