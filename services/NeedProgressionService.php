@@ -57,9 +57,13 @@ class NeedProgressionService
             }
             // One technical summary. A declined or unanswered budget never
             // triggers a second message, blocks the search or changes the trip.
-            $checkSent = $budget === null ? DialogueView::check($chatId) : DialogueView::check($chatId,$budget);
-            if ($hadCompletedCheck || $sol) $checkSent = false;
-            if ($checkSent) OptionalBudgetPromptService::sendIfMissing($chatId);
+            if ($sol) {
+                DialogueView::check($chatId,$budget);
+            } else {
+                $checkSent = DialogueView::check($chatId);
+                if ($hadCompletedCheck) $checkSent = false;
+                if ($checkSent) OptionalBudgetPromptService::sendIfMissing($chatId);
+            }
             return [
                 'complete' => true,
                 'missing' => [],
