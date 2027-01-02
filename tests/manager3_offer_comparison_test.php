@@ -365,6 +365,22 @@ $unique['ordinal_safe']=true;
 $unique['offers'][1]['hotel']='Second Beach';
 $run([$direct,$linked($unique),['customer','Мне понравился второй вариант']],'compared','partial',true);
 $run([$direct,$linked($unique),['customer','Мне понравился второй вариант'],['customer','Подходит первый вариант']],'changed');
+// A confirmed choice narrows the comparison to exactly one captured variant.
+$mixedPage=$unique;
+$mixedPage['offers'][1]['date_from']=null;
+$firstChoice=['customer','Мне понравился первый вариант'];
+$secondChoice=['customer','Мне понравился второй вариант'];
+$run([$direct,$linked($mixedPage),$firstChoice],'compared','match',true);
+$run([$direct,$linked($mixedPage),$secondChoice],'no_options');
+$run([$direct,$linked($mixedPage)],'no_options');
+$run([$direct,$linked($mixedPage),$firstChoice,$secondChoice],'changed');
+$mixedPage['offers']=array_reverse($mixedPage['offers']);
+$run([$direct,$linked($mixedPage),$secondChoice],'compared','match',true);
+$run([$direct,$linked($mixedPage),$firstChoice],'no_options');
+$mixedPage['offers'][1]['departure']='Самара';
+$run([$direct,$linked($mixedPage),$secondChoice],'compared','mismatch',true);
+$mixedPage['offers'][1]['date_from']='2026-12-23';
+$run([$direct,$linked($mixedPage),$secondChoice],'expired');
 $run([$direct,$linked(['offers'=>[['date_from'=>'2026-12-23']+$pageOption]]+$page)],'expired');
 $run([$direct,$linked(['offers'=>[['date_from'=>null]+$pageOption]]+$page)],'no_options');
 $costly=['amount'=>260000,'display_rub'=>260000,'hotel'=>'Other Palm']+$pageOption;
@@ -552,4 +568,105 @@ $run([...$thai,$linked(['offers'=>[['nights'=>6]+$thin]]+$atPage)],'no_options')
 $run([...$thai,$linked(['offers'=>[['departure'=>'Москва']+$thin]]+$atPage)],'no_options');
 $run([...$thai,$linked(['offers'=>[['hotel'=>'Other Palm','adults'=>3]+$thin,['nights'=>6]+$thin]]+$atPage)],'no_options');
 $run([...$thai,$linked($atPage),['customer','А если на другие даты?']],'changed');
+// A verified one-message request may give a departure tolerance and
+// hotel nights on separate lines. Check dates only, never infer a tariff.
+$calendarQuote=['manager',"🌴 Test Bay 4*\n📅 13.02 на 8 ночей\n🔥 170 000 RUB"];
+$flex="Ищем Египет\nС 11.02 +-2дня\nНа 8-9 ночей\nЦентр или рядом с пляжем";
+$blocked=['ai',$qa['date']];
+$unknown=['customer','',['verified'=>false]];
+$prefix=[$blocked,$unknown,['ai',ManagerRequestService::onlineMessageText(true)]];
+$run([...$prefix,['customer',$flex],$calendarQuote],'compared','partial');
+$run([['customer',str_replace('+-2дня','± 3 дня',$flex)],$calendarQuote],'compared','partial');
+foreach (['не с 11.02 +-2дня','до 11.02 +-2дня','С 31.02 +-2дня','С 11.02 +2дня','С 11.02 +-0дней',
+    'С 11.02 +-2дня или с 14.02','С 11.02 +-2дня, возврат 15.02'] as $bad) {
+    $run([...$prefix,['customer',str_replace('С 11.02 +-2дня',$bad,$flex)],$calendarQuote],'unverified');
+}
+$run([...$prefix,['customer',$flex,['verified'=>false]],$calendarQuote],'unverified');
+$run([...$prefix,['customer',$flex,['questionnaire_only'=>true]],$calendarQuote],'unverified');
+$run([...$prefix,['customer',$flex],$calendarQuote,['customer','А если на другие даты?']],'changed');
+$run([...$prefix,['customer',str_replace('+-2','+-1',$flex)],$calendarQuote],'unverified');
+$run([...$prefix,['customer',str_replace('8-9','9-11',$flex)],$calendarQuote],'unverified');
+
+$run([['customer',strstr($flex,"\nЦентр",true)],$calendarQuote],'compared','partial');
+foreach (['Обратный рейс','Больше не ищем','Только не','Возвращение'] as $bad) {
+    $run([...$prefix,['customer',$bad."\n".$flex],$calendarQuote],'unverified');
+}
+// A separate early-booking question does not supply or replace a city.
+$pricing=$answers(['date'=>', с 13 февраля','city'=>'Казань','country'=>'Египет','adults'=>'2','children'=>'Нет','nights'=>'8']);
+array_splice($pricing,3,0,[['customer','Отель Пример цена по раннему бронированию?',['questionnaire_only'=>true]]]);
+$pricing[]=['ai',ManagerRequestService::onlineMessageText(true)];
+$pay=['customer','Спасибо за ответ, при раннем бронировании как происходит оплата?',['questionnaire_only'=>true]];
+$run([...$pricing,$calendarQuote],'compared','partial');
+$run([...$pricing,$calendarQuote,$pay,['manager','По договору.'],['customer','👌',['questionnaire_only'=>true]]],'compared','partial');
+$run([...$pricing,$calendarQuote,['customer','А можно изменить даты?',['questionnaire_only'=>true]]],'unverified');
+foreach ([2,3,4,5,11,12] as $at) {
+    $invalid=$pricing;
+    $invalid[$at][2]['verified']=false;
+    $run([...$invalid,$calendarQuote],'unverified');
+}
+foreach (['Из Уфы','Уже купили','Уже купили цена по раннему бронированию?','Вылет из Уфы цена по раннему бронированию?','Вместо июня цена по раннему бронированию?','С 14.03 цена по раннему бронированию?'] as $noise) {
+    $invalid=$pricing;
+    $invalid[3][1]=$noise;
+    $run([...$invalid,$calendarQuote],'unverified');
+}
+$run([...$pricing,['manager',str_replace('13.02','16.02',$calendarQuote[1])]],'unverified');
+$run([...$pricing,['manager',str_replace('8 ночей','6 ночей',$calendarQuote[1])]],'unverified');
+$stale=$pricing;
+foreach ($stale as &$entry) $entry[2]['at']=$now-20*86400;
+unset($entry);
+$run([...$stale,$calendarQuote],'unverified');
+// Require independent confirmation of the chosen city and party, not a
+// tariff inferred from a child's age. A single viable alternative vetoes it.
+(static function() use ($run,$qa,$body): void {
+    $dispatch=['ai',ManagerRequestService::onlineMessageText(true)];
+    $origin=[['ai',$qa['city']],['customer','Казань, Самара, Москва'],['ai',$qa['city']],['customer','Самара']];
+    $family=[...$origin,['ai',$qa['adults']],['customer','1'],['ai',$qa['children']],['customer','Да, 2 ребенка 6 и 12 лет'],
+        ['ai',$qa['nights']],['customer','7'],$dispatch,['manager','Какая страна интересует?'],['customer','Турция, Египет']];
+    $other=str_replace('2 взрослых','2 взрослых 2 ребенка (возраст 6, 12)',$body);
+    $sameSize=str_replace('2 взрослых','1 взрослый',$other);
+    $run([...$family,['manager',$other]],'compared','mismatch');
+    $run([...$family,['manager',$other."\n".$sameSize]],'unverified');
+    $run([...$family,['manager',$other."\n".str_replace('Казани','Самары',$other)]],'unverified');
+    $run([...$family,['manager',str_replace('2 взрослых 2 ребенка (возраст 6, 12)','семейный номер',$other)]],'unverified');
+    foreach ([0,1,2,3,4,5,6,7,8,9,10,11,12] as $at) {
+        $invalid=$family;
+        $invalid[$at][2]['verified']=false;
+        $run([...$invalid,['manager',$other]],'unverified');
+    }
+    foreach ([3=>'Уфа',7=>'Да, 2 ребенка 6 и 22 лет',12=>'В Египет, но нас уже четверо'] as $at=>$replacement) {
+        $invalid=$family;
+        $invalid[$at][1]=$replacement;
+        $run([...$invalid,['manager',$other]],'unverified');
+    }
+})();
+// A counterproposal above a confirmed ceiling. Never transfer an earlier tariff to a new list.
+$priorBatch=['manager',"🌴 Blue Island 3⭐\n📅 08.04 на 8 ночей\n🔥 196 700 ₽\nhttps://qui-quo.ru/TT00-TT11"];
+$thread=[['customer','3 взрослых 6-14 апреля'],['customer','Бюджет 180–220'],$priorBatch,
+    ['customer','Нравится первый вариант'],['manager','Там есть детская площадка.'],
+    ['customer','Какие цены на 5 звёзд?'],['customer','Можно посмотреть ещё отели с бассейном?']];
+$more="В бюджете до 220 000 рублей это все варианты. Если допускаете увеличение бюджета, предлагаю такие отели:\n\n"
+    ."🌴 Garden Hotel 4 — 225 000 ₽\n🌴 Quiet Bay 5— 243 500 ₽\n\n📅 Вылет 09.04, 8 ночей.\n\n"
+    ."Все варианты и подробности: https://qui-quo.ru/TT01-TT02";
+$counter=[...$thread,['manager',$more]];
+if ($run($counter,'compared','mismatch')!==['fit'=>'mismatch','offer_id'=>8,'status'=>'compared','fresh'=>false]) {
+    throw new RuntimeException('alternative must have no price, urgency or booking evidence');
+}
+foreach ([
+    ['225 000','220 000'],['225 000','215 000'],['5—','5— от'],['225 000 ₽','225 000 ₽ за двоих'],
+    ['243 500 ₽','по запросу'],['до 220','до 205'],['09.04','10.05'],['09.04','31.04'],['09.04','09.12'],
+    ['увеличение','снижение'],['рублей','евро'],['рублей','рублей на человека'],
+    ['Garden Hotel','нет мест'],['Quiet Bay','Уточняем'],['🌴 Garden Hotel','Garden Hotel'],
+] as [$needle,$replacement]) $run([...$thread,['manager',str_replace($needle,$replacement,$more)]],'no_options');
+foreach (['Мы передумали','Сменились даты','Лимит повышаем','Теперь на одного','И за человека?','До 250 тысяч',
+    'Готовы увеличить бюджет','Нам уже не нужно','Посмотрим на детей'] as $reply) {
+    $run([...$thread,['customer',$reply],['manager',$more]],'no_options');
+}
+$run([...$counter,['customer','Берём!']],'no_options');
+$run([['manager',$more]],'no_options');
+$run([['customer','3 взрослых 6-14 апреля'],['customer','Бюджет 180–220'],['manager',$more]],'no_options');
+foreach (['verified'=>false,'questionnaire_only'=>true] as $k=>$v) foreach (range(0,6) as $i) {
+    $broken=$counter;
+    $broken[$i][2]=[$k=>$v];
+    $run($broken,'no_options');
+}
 echo "OK $n offer comparisons\n";
