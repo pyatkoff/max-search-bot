@@ -275,6 +275,13 @@ final class Manager3OfferComparison
         if ($alternative!==null && $fit['fit']==='match') return ['fit'=>'partial']+$result('compared');
         if ($fit['fit']==='unknown') {
             if (!$legacy && self::partial($wanted,$options,$now)) return ['fit'=>'partial']+$result('compared');
+            // Signal only an actual, dated alternative in this exact delivery.
+            if ($alternative!==null && $offer===count($turns)-1 && array_keys($wanted)===['destination']) {
+                foreach ($options as $o) {
+                    if (($o['destination']??null)===$wanted['destination'] && $o['departure']===$fit['departure']
+                        && $o['amount']===$fit['amount']) $reason='parallel_limits';
+                }
+            }
             return $result('no_request');
         }
         if ($fit['fit']==='match' && isset($wanted['return_by'])) {
@@ -747,8 +754,10 @@ final class Manager3OfferComparison
             if ($row['role']==='ai' && self::prompt($row['text'],$legacy)) {
                 $form=self::form($turns,$i,$offer,$invalid,$legacy,$calendarOnly);
                 $reason='form';
-                $restricted=$form===null;
-                $request=$form ?? [];
+                // A verified new form can supersede an inaccessible question.
+                // A trailing answer about nights alone cannot reconstruct the trip.
+                $restricted=$form===null || (!$legacy && $restricted && !isset($form['from']) && isset($form['min_nights']));
+                $request=$restricted ? [] : $form;
                 $first=$at;
                 $last=$turns[$i]['at'];
                 $terms=$i;

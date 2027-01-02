@@ -57,6 +57,23 @@ final class Manager3OfferHistory
         return $out;
     }
 
+    /** Recheck a bounded batch through the same receipt and conversation guards.
+     * An unrelated no_request status never overrides a direct comparison. */
+    public static function parallelLimits(PDO $pdo,array $pending,int $now): array
+    {
+        $evidence=$ids=[];
+        try {
+            $history=self::read($pdo,$pending,$now,false,$evidence);
+        } catch (Throwable $unavailable) {
+            return [];
+        }
+        foreach ($history as $id=>$row) {
+            if (($evidence['reason'][$id] ?? null)==='parallel_limits' && $row['status']==='no_request'
+                && $row['offer_id']===$row['latest_id'] && $row['latest_id']===(int)$pending[$id]['latest_message_id']) $ids[]=$id;
+        }
+        return $ids;
+    }
+
     /** One existence check per page. For hits only, the canonical reader
      * verifies the original private observation against the exact send.
      * Never refresh a selection link or trust its current remote contents. */

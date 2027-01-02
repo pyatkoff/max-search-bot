@@ -135,6 +135,21 @@ final class Manager3IdeaValue
             if (!$allowed) continue;
             try {
                 $current = self::current($pdo, $allowed, $messages, $inputs, $now, $cover, array_intersect_key($packages,$allowed));
+                if ($cover) {
+                    $pending=[];
+                    foreach ($current as $id=>$item) {
+                        if (!$item['excluded'] && isset($item['reply_at'],$item['review'],$item['options'])
+                            && array_keys($item['context']['trip'] ?? [])===['destination']
+                            && (!empty($item['review']['wrong_destination']) || ($item['review']['fit']??null)==='unknown')
+                            && ($inputs[$id]??null)!==[] && !self::blocked($inputs[$id]??[])) $pending[$id]=$item;
+                    }
+                    if ($pending) {
+                        require_once __DIR__.'/Manager3OfferHistory.php';
+                        // Two verified alternatives do not justify a price or a
+                        // country veto from the final customer message alone.
+                        foreach (Manager3OfferHistory::parallelLimits($pdo,$pending,$now) as $id) unset($current[$id]['review']);
+                    }
+                }
                 $profiles = $native = $saved = $documentChecks = [];
                 foreach ($current as $id=>$item) {
                     $input = $inputs[$id] ?? [];

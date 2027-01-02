@@ -70,6 +70,39 @@ $project=static function(array $signal) use ($db,$now,$current):array {
     try { return Manager3IdeaValue::forecasts($db,[$r],[10=>$signal],$now)[10] ?? []; }
     finally { $db->exec('PRAGMA query_only=OFF'); }
 };
+// Direct packages must resolve the same verified alternatives as history.
+// A sole destination veto cannot supersede a pair of different ceilings.
+require_once __DIR__.'/../services/Manager3IdeaOutreach.php';
+require_once __DIR__.'/../services/Manager3IdeaInterest.php';
+(static function()use($db,$current,$message,$stamp,$now,$body):void {
+    foreach(['valid','change','voice','rejected','stale','wrong','resort','other','reversed','interrupted'] as $label) {
+        $db->exec('SAVEPOINT alt; DELETE FROM messages WHERE id=100');
+        $r=array_replace($current[10],['latest_message_id'=>99,'project_key'=>'anytour','lead_outcome'=>'open']);
+        $x=match($label){'wrong'=>'Турция до 140','resort'=>'Хургада до 140','reversed'=>'Вьетнам до 160',default=>'На Египет бюджет до 130'};
+        $y=match($label){'change'=>'Теперь во Вьетнам','other'=>'Вьетнам','reversed'=>'На Египет бюджет до 130',default=>'Вьетнам до 160'};
+        $more=match($label){'voice'=>['attachments'=>[['type'=>'voice']]],'rejected'=>['is_deleted'=>true],default=>[]};
+        $message->execute([97,10,'inbound','customer',$x,$stamp($now-($label==='stale'?2250:1810),$more),'user10','terms10']);
+        if ($label==='interrupted') $db->prepare("UPDATE messages SET sender_type='manager',direction='outbound' WHERE id=97")->execute();
+        $db->prepare('UPDATE messages SET text=? WHERE id=98')->execute([$y]);
+        $row=['input_id'=>98,'input_meta'=>$stamp($now-1800),'input_text'=>$y];
+        $a=Manager3IdeaInterest::evidence($row);
+        $options=Manager3IdeaOutreach::comparisonOptions($body,$now-1500);
+        foreach ($options as &$o) unset($o['origin']);unset($o);
+        $p=['options'=>$options,'rub'=>210000,'at'=>$now-1500,'id'=>99];
+        $g=[];
+        $f=Manager3IdeaValue::forecasts($db,[$r],[10=>['evidence'=>$a]],$now+86400,$settled,[10=>$p],$g,true)[10];
+        $direct=Manager3IdeaValue::forecasts($db,[$r],[10=>['evidence'=>$a]],$now+86400,$settled,[10=>$p])[10];
+        if (($f['fit']??null)!==($direct['fit']??null) || $f['value_rub']!==$direct['value_rub']
+            || !empty($direct['priced'])) throw new RuntimeException("direct and audited quote disagree: $label");
+        if (in_array($label,['valid','reversed'],true)) {
+            if (isset($f['fit']) || !empty($f['priced']) || ($f['offer_status']??null)!=='no_request')
+                throw new RuntimeException("a bound alternative cannot establish a price or a veto: $label");
+        } elseif (($f['fit']??null)!=='mismatch' || !empty($f['priced'])) {
+            throw new RuntimeException("unrelated inputs cannot erase a country conflict: $label");
+        }
+        $db->exec('ROLLBACK TO alt; RELEASE alt');
+    }
+})();
 $question=['input_id'=>100,'input_at'=>$now-1200,'evidence'=>['id'=>100,'at'=>$now-1200,'interest'=>'offer']];
 $matched=$project($question);
 $check(($matched['fit'] ?? null)==='match' && $matched['base_rub']===10000

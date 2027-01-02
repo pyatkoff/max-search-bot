@@ -616,6 +616,18 @@ $stale=$pricing;
 foreach ($stale as &$entry) $entry[2]['at']=$now-20*86400;
 unset($entry);
 $run([...$stale,$calendarQuote],'unverified');
+// A late fragment after an unavailable prompt cannot certify a full match.
+$interrupted=$pricing;
+foreach ($interrupted as &$entry) unset($entry[2]);
+unset($entry);
+$inclusive="📅 13.04 на 8 ночей\n🌴 Blue Resort 4*\n🔥 170 000 RUB\n📅 14.04 на 8 ночей\n🌴 North Bay 5*\n🔥 210 000 RUB\n"
+    ."Подробнее здесь: https://qui-quo.ru/TT00-TT01\n✈️ В стоимость включено: авиаперелёт, проживание, питание, трансфер, страховка.";
+$run([...$interrupted,['manager',$inclusive]],'unverified');
+$interrupted[9]=['ai','',['verified'=>false]];
+$run([...$interrupted,['manager',$inclusive]],'unverified');
+$run([...$interrupted,['manager',str_replace('.04','.02',$inclusive)]],'unverified');
+$run([...$interrupted,...$pricing,$calendarQuote],'compared','partial');
+
 // Require independent confirmation of the chosen city and party, not a
 // tariff inferred from a child's age. A single viable alternative vetoes it.
 (static function() use ($run,$qa,$body): void {
