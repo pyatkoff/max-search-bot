@@ -388,6 +388,18 @@ final class Manager3TripAnswers
                 // A missing clarification cannot make the rest a complete
                 // match. A surviving answer alone grants no timing either.
                 if ($periodPrompt || ($q && self::prompt($q['body'])==='ages')) return [];
+                // A remaining question or answer can mark a gap. Its missing
+                // counterpart cannot authorize a price based on nights alone.
+                if ($delivery && isset($out['min_nights']) && !isset($out['destination'])) {
+                    $missingPrompt=(!$q || !self::usable($q,null)) && $a && $a['sender_type']==='customer'
+                        && $a['direction']==='inbound';
+                    $missingAnswer=$q && $q['sender_type']==='ai' && $q['direction']==='outbound'
+                        && self::usable($q,null) && in_array(self::prompt($q['body']),['country','adults','children'],true);
+                    $earlier=$rows[$i+3] ?? null;
+                    $missingPair=!$q && !$a && $earlier && $earlier['sender_type']==='ai'
+                        && $earlier['direction']==='outbound' && self::usable($earlier,null) && self::prompt($earlier['body'])!==null;
+                    if ($missingPrompt || $missingAnswer || $missingPair) return ['incomplete_form'=>true]+$out;
+                }
                 if (!$q && $a && $a['sender_type']==='customer' && self::usable($a,$refs)
                     && (self::periodDeparture(trim($a['body']),$a['at'])!==null
                         || ($delivery && in_array(mb_strtolower(trim($a['body']),'UTF-8'),['даты поездки','любой вылет'],true))

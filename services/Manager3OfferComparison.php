@@ -795,6 +795,11 @@ final class Manager3OfferComparison
             }
             $fields=self::criteria($text,$at,$legacy);
             if (!$fields) continue;
+            // A short answer between a missing prompt and the next form
+            // question cannot lift the restriction on the interrupted form.
+            if (!$legacy && $restricted && isset($invalid[$i-1]) && $turns[$i-1]['role']==='ai'
+                && !isset($fields['from'],$fields['min_nights']) && $i+1<$offer
+                && $turns[$i+1]['role']==='ai' && self::prompt($turns[$i+1]['text'],false)) continue;
             if (!$request || $at-$last>86400 || $at-$first>2*86400
                 || (isset($fields['destination'],$request['destination']) && $fields['destination']!==$request['destination'])) {
                 $request=[];

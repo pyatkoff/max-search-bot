@@ -328,6 +328,10 @@ final class Manager3TripFit
                 if (($party['children']??0)>0 && !isset($option['children'])) $best['unknown_children']=true;
             }
         }
+        // A proven route or party conflict survives an incomplete form.
+        // Otherwise defer to the separately verified history without a quote.
+        if (!empty($request['incomplete_form']) && !isset($best['wrong_party'])
+            && !isset($best['wrong_origin']) && !isset($best['wrong_destination'])) return [];
         return $best;
     }
 }
