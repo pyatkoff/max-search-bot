@@ -178,7 +178,7 @@ class ConversationRecorder
                 if ($type==='message' && $messageId!=='' && !empty($metadata['_ghost_before_handoff'])
                     && trim((string)($incoming['text']??''))!=='' && !str_starts_with(ltrim($text),'/')) {
                     self::$solInput = ['conversation_id'=>$conversationId, 'chat_id'=>$chatId,
-                        'input_message_id'=>$inputId, 'channel'=>$platform];
+                        'input_message_id'=>$inputId, 'channel'=>$platform, 'text'=>trim($text)];
                 }
             }
             return true;
@@ -217,6 +217,83 @@ class ConversationRecorder
         // Keep this turn marked even if its owner changed or the snapshot failed.
         // The guard must discard that result instead of sending a legacy reply.
         return self::$solInput['input_message_id'];
+    }
+
+    /** A local parser may finish the write before Sol gets the turn.
+     * Consume this request's input once, including on timeout. Never re-read
+     * the last message (which could already belong to a newer request). */
+    public static function takeSolText($chatId, string $inputId): ?string
+    {
+        if (self::solInputId($chatId) !== $inputId) return null;
+        $text = self::$solInput['text'] ?? null;
+        unset(self::$solInput['text']);
+        return $text;
+    }
+
+    /** Bind authorship to the exact rendered text, including technical UI copy. */
+    public static function expectSolReply($chatId, string $inputId, string $text, string $kind): void
+    {
+        if (self::solInputId($chatId) !== $inputId) return;
+        self::$solInput['delivery'] = [
+            'version'=>1,'kind'=>$kind,'text_sha256'=>hash('sha256',$text),'input'=>$inputId,
+            'boundary'=>self::managerOfferBoundary((int)self::$solInput['conversation_id']),
+            'source'=>self::$solInput['snapshot']['source_id'] ?? null,
+        ];
+    }
+
+    /** Outside a post, use only the directly preceding verified exchanges.
+     * Stop on a gap, restart, source change, handoff, control or private data. */
+    public static function solHistory($chatId, string $inputId): array
+    {
+        try {
+            $boundary = self::solBoundary($chatId,$inputId);
+            if (!$boundary) return [];
+            $pdo = ConversationDb::connection();
+            $q = $pdo->prepare("SELECT m.metadata_json".$boundary[0]);
+            $q->execute($boundary[1]);
+            $json = $q->fetchColumn();
+            $now = ConversationRecordClock::read($json);
+            $meta = json_decode((string)$json,true);
+            if (!$now || !empty($meta['attachments']) || !empty($meta['linked_message'])) return [];
+            $id = (int)self::$solInput['conversation_id'];
+            $entry = self::managerOfferBoundary($id);
+            if ($entry === null) return [];
+            $q = $pdo->prepare('SELECT id,channel,direction,sender_type,text,metadata_json FROM messages
+                WHERE conversation_id=? AND id<? ORDER BY id DESC LIMIT 4');
+            $q->execute([$id,$inputId]);
+            $messages = [];
+            $previous = $now;
+            $expected = null;
+            foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $row) {
+                $at = ConversationRecordClock::read($row['metadata_json']);
+                $data = json_decode((string)$row['metadata_json'],true);
+                $text = trim((string)$row['text']);
+                if (!$at || $at > $previous || $now-$at > 1800 || $row['channel'] !== self::$solInput['channel']
+                    || !empty($data['attachments']) || !empty($data['linked_message']) || !empty($data['has_buttons'])
+                    || $text === '' || strlen($text)>1200 || preg_match('~^/|@|https?:|www\.|(?:\d\D{0,2}){9}~iu',$text)) break;
+                if ($expected === null) {
+                    $r = $data['sol_delivery'] ?? null;
+                    if ($row['direction'] !== 'outbound' || $row['sender_type'] !== 'ai'
+                        || ($r['version'] ?? null) !== 1 || ($r['boundary'] ?? null) !== $entry
+                        || ($r['source'] ?? null) !== self::$solInput['snapshot']['source_id']
+                        || !is_string($r['input'] ?? null) || ($r['text_sha256'] ?? null) !== hash('sha256',$row['text'])) break;
+                    $expected = $r['input'];
+                    $assistant = $text;
+                } else {
+                    if ($row['direction'] !== 'inbound' || $row['sender_type'] !== 'customer'
+                        || (string)$row['id'] !== $expected || ($data['type'] ?? '') !== 'message'
+                        || empty($data['_ghost_before_handoff'])) break;
+                    $messages[] = ['role'=>'assistant','text'=>$assistant];
+                    $messages[] = ['role'=>'customer','text'=>$text];
+                    $expected = null;
+                }
+                $previous = $at;
+            }
+            return $messages && self::solTurnCurrent($chatId,$inputId)
+                ? ['messages'=>array_reverse($messages),'complete_history'=>false] : [];
+        } catch (Throwable $ignored) {
+            return [];
+        }
     }
 
     /** Shared live boundary for both the answer and the conditional shadow INSERT. */
@@ -473,6 +550,13 @@ class ConversationRecorder
             // restart or handoff invalidates them even without a new message.
             $button = ($metadata['manager_offer_button'] ?? false) === true;
             unset($metadata['manager_offer_button'], $metadata['manager_offer_boundary'], $metadata['destination_list_boundary']);
+            unset($metadata['sol_delivery']);
+            if ($senderType === 'ai' && isset(self::$solInput['delivery'])
+                && self::$solInput['conversation_id'] === $conversationId && self::$solInput['channel'] === $platform) {
+                $delivery = self::$solInput['delivery'];
+                unset(self::$solInput['delivery']);
+                if ($delivery['text_sha256'] === hash('sha256',$text)) $metadata['sol_delivery'] = $delivery;
+            }
             $expected = self::$solInput['destination_question'] ?? null;
             if (isset($expected['boundary']) && $senderType === 'ai' && $expected['text'] === $text
                 && self::$solInput['conversation_id'] === $conversationId && self::$solInput['channel'] === $platform) {

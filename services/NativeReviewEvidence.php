@@ -70,6 +70,12 @@ final class NativeReviewEvidence
 
     public static function reply(string $channel, string $text, array $metadata): ?array
     {
+        $delivery = $metadata['sol_delivery'] ?? null;
+        if (in_array($channel, ['max','telegram'], true) && is_array($delivery)
+            && ($delivery['version'] ?? null) === 1 && ($delivery['text_sha256'] ?? null) === hash('sha256',$text)
+            && in_array($delivery['kind'] ?? null, ['sol_question','sol_advice','sol_stop','local_fallback'], true)) {
+            return ['kind'=>$delivery['kind'], 'basis'=>'recorded_send'];
+        }
         $r=$metadata['quality_reply']??null;
         $bound=is_array($r) && ($r['version']??null)===1 && ($metadata['has_buttons']??null)===true
             && ($r['text_sha256']??null)===hash('sha256',$text);

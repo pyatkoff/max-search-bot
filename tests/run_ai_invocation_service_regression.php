@@ -627,6 +627,18 @@ PHP;
         $result === $answer + ['sol_dialogue'=>true] && count(AiClient::$payloads) === 5);
     ConversationRecorder::$failWrite = false;
 
+    AiClient::$onRequest = static fn() => ['intent'=>'search', 'parameters'=>[
+        'adults'=>2,'children'=>[1],'child_ages'=>['x'],'date'=>['bad'],'budget_update'=>['budget.max'=>1],
+        'preferences_update'=>['preferences'=>['bad']], 'manager_request'=>true,
+    ]];
+    $limited = AiInvocationService::invoke('SHORT_AI',46100,'Двое взрослых',[]);
+    aiInvocationCheck('only typed travel facts reach the technical collectors', $limited['parameters'] === ['adults'=>2]);
+    $wording = AiInvocationService::invoke('SHORT_AI',46100,'Двое взрослых',['_ask_only'=>'children']);
+    aiInvocationCheck('Sol wording after a saved answer cannot write any parameters', $wording['parameters'] === []);
+    AiClient::$onRequest = static fn() => ['intent'=>'question','parameters'=>[], 'reply'=>'Какой отель выберем?'];
+    $repeat = AiInvocationService::invoke('SHORT_AI',46100,'Сколько будет стоить?',[]);
+    aiInvocationCheck('a confirmed catalog hotel cannot be replaced by a repeat selection prompt', $repeat['reply'] === '');
+
     // Fixture-only fault injection: namespace a copy of the actual service and
     // shadow random_bytes there. The production class and public API are unchanged.
     $entropyPreamble = <<<'PHP'
