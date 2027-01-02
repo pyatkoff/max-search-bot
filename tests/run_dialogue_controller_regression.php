@@ -2210,9 +2210,30 @@ PHP
                         str_contains($sent[$before]['text']??'', 'на карту'), count(AiInvocationService::$calls),
                         MaxSearchApi::getSavedData($chat), MaxSearchApi::getCurentStatus($chat)],
                     [1,true,true,false,1,$saved,MaxSearchApi::$statusCheck]);
-                $check($platform.' simple form preserves the canonical scalar prompt',
-                    $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),
-                    [[MissingFieldQuestionService::question('adults')],1]);
+                $check($platform.' Sol also leads a routine form turn',
+                    $solTurn('Семь ночей',['dialogue_style'=>'form']+$proposal),[[$ask],1]);
+                $askChildren='С вами поедут дети?';
+                $childrenTurn=['intent'=>'search','dialogue_style'=>'form','question_field'=>'children',
+                    'question'=>$askChildren,'parameters'=>['adults'=>5,'children'=>0,'nights'=>'20']];
+                $check($platform.' a scalar uses one Sol question after the verified write',
+                    $solTurn('3',$childrenTurn),[[$askChildren],1]);
+                $check($platform.' wording cannot change the confirmed party or nights',
+                    MaxSearchApi::getSavedData($chat),$seedNeeds+[67=>3]);
+                $check($platform.' a scalar timeout has one fallback and no retry',
+                    $solTurn('3',['_error'=>true]),[[MissingFieldQuestionService::question('children')],1]);
+                $check($platform.' a scalar cannot repeat a saved field',
+                    $solTurn('3',$proposal),[[MissingFieldQuestionService::question('children')],1]);
+                $check($platform.' a check price question reaches Sol before the local hint',
+                    (static function()use($chat,&$sent,&$solMid,$native,$advice):array {
+                        MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusCheck;
+                        $saved=MaxSearchApi::getSavedData($chat);
+                        $before=count($sent);
+                        AiInvocationService::$calls=[];
+                        AiInvocationService::$answer=['intent'=>'question','sol_dialogue'=>true,'parameters'=>['nights'=>'18'],'reply'=>$advice];
+                        $native(++$solMid,'Сколько стоит?');
+                        return [count($sent)-$before,str_contains($sent[$before]['text']??'', $advice),
+                            count(AiInvocationService::$calls),MaxSearchApi::getSavedData($chat)===$saved];
+                    })(),[1,true,1,true]);
                 $check($platform.' Sol uses actual missing field after applying the answer',
                     $solTurn('Взрослых будет трое',['parameters'=>['adults'=>3]]+$proposal),
                     [[MissingFieldQuestionService::question('children')],1]);
@@ -2255,6 +2276,9 @@ PHP
                         $pdo->prepare('UPDATE conversations SET status=?,manager_id=? WHERE id=?')
                             ->execute([$owner,$owner==='manager'?1:null,$id]);
                     };
+                    $check($platform.' no scalar reply after a concurrent '.$owner,
+                        $solTurn('3',$childrenTurn,$change),[[],1]);
+                    $pdo->exec("UPDATE conversations SET status='ai',manager_id=NULL WHERE id={$id}");
                     foreach ([$proposal,['intent'=>'question','reply'=>$faq],['_error'=>true]] as $race) {
                         $check($platform.' Sol is silent after a concurrent '.$owner,
                             $solTurn('А там есть бассейн?',$race,$change),[[],1]);
