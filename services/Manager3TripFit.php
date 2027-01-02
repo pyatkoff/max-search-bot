@@ -150,6 +150,25 @@ final class Manager3TripFit
         return ['min_nights'=>$low,'max_nights'=>$high];
     }
 
+    /** Narrow only an already recognised destination, never infer a trip
+     * from a hotel name or interpret two different resorts as one. */
+    public static function resort(string $text,?string $country=null): ?string
+    {
+        $text=strtr(mb_strtolower($text,'UTF-8'),['хургаду'=>'хургада','анталью'=>'анталья','паттайю'=>'паттайя',
+            'аланию'=>'алания','аланьи'=>'алания','аланья'=>'алания','марса алам'=>'марса-алам','паттайе'=>'паттайя']);
+        preg_match_all('~\b(?:шарм|хургада|марса-алам|белек|кемер|анталья|алания|сиде|пхукет|паттайя|дубай|шарджа|фуджейра|нячанг|фукуок)\b~u',$text,$hits);
+        $names=array_unique($hits[0]);
+        if ($country!==null) {
+            // Accept one exact place, optionally qualified by its known country.
+            // A name embedded in a hotel, a choice or a negation is not a request.
+            $country=preg_quote(mb_strtolower($country,'UTF-8'),'~');
+            $only=preg_replace('~^(?:в|на)\h+|[.!]$~u','',trim($text));
+            $only=preg_replace('~^'.$country.'(?:\h*,\h*|\h+)|(?:\h*,\h*|\h+)'.$country.'$~u','',$only);
+            if (!in_array($only,['шарм-эль-шейх','шарм эль шейх'],true) && !in_array($only,$names,true)) return null;
+        }
+        return count($names)===1 ? $names[0] : null;
+    }
+
     /** Exact destination fields only. Never infer the destination from an origin or a fragment. */
     public static function islandOrResort(string $name): array
     {
@@ -230,7 +249,7 @@ final class Manager3TripFit
         return true;
     }
 
-    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true,wrong_origin?:true,unknown_origin?:true,unknown_children?:true}|array{} */
+    /** @return array{fit:string,departure:int,amount:int,wrong_destination?:true,wrong_party?:true,wrong_origin?:true,unknown_origin?:true,unknown_children?:true,unconfirmed_resort?:true}|array{} */
     public static function compare(array $request,array $options,int $now): array
     {
         if ($now<946684800 || $now>4102444800 || !self::validParty($request)) return [];
@@ -248,6 +267,8 @@ final class Manager3TripFit
         if ($budget && (!is_int($request['budget']) || $request['budget']<10000 || $request['budget']>10000000)) return [];
         $count=(int)$dates+(int)$nights+(int)$budget;
         $wanted=is_string($request['destination'] ?? null) ? trim($request['destination']) : '';
+        $resort=$request['requested_resort'] ?? null;
+        $target=$resort===null ? $wanted : $wanted.'/'.$resort;
         $city=$request['city_key'] ?? null;
         if ($city!==null && (!is_string($city) || !preg_match('/\A[a-f0-9]{64}\z/D',$city))) return [];
         $party=array_filter(array_intersect_key($request,['adults'=>true,'children'=>true]),'is_int');
@@ -268,14 +289,17 @@ final class Manager3TripFit
                 +(int)($nights && $request['min_nights']<=$n && $n<=$request['max_nights'])
                 +(int)($budget && $price<=$request['budget']);
             $place=is_string($option['destination'] ?? null) ? trim($option['destination']) : '';
-            $missing=(int)($wanted!=='' && $place==='');
-            $wrong=$wanted!=='' && $place!=='' && $place!==$wanted;
+            if ($resort!==null && $place!=='' && $place===$wanted) {
+                $place=isset($option['quoted_resort']) ? $place.'/'.$option['quoted_resort'] : '';
+            }
+            $missing=(int)($target!=='' && $place==='');
+            $wrong=$target!=='' && $place!=='' && $place!==$target;
             $origin=$option['city_key'] ?? null;
             $unknownOrigin=$city!==null && (!is_string($origin) || !preg_match('/\A[a-f0-9]{64}\z/D',$origin));
             $wrongOrigin=$city!==null && !$unknownOrigin && $city!==$origin;
             if ($unknownOrigin) ++$missing;
             $wrongParty=false;
-            $confirmed=$wanted!=='' && $place===$wanted;
+            $confirmed=$target!=='' && $place===$target;
             foreach ($party as $key=>$size) {
                 $quoted=$option[$key] ?? null;
                 // Adult-only quotes may omit zero children. They cannot confirm a child was included.
@@ -297,6 +321,7 @@ final class Manager3TripFit
                 $rank=$key;
                 $best=['fit'=>$fit,'departure'=>$d,'amount'=>$price];
                 if ($wrong) $best['wrong_destination']=true;
+                if ($resort!==null && $place!==$target) $best['unconfirmed_resort']=true;
                 if ($wrongParty) $best['wrong_party']=true;
                 if ($wrongOrigin) $best['wrong_origin']=true;
                 if ($unknownOrigin) $best['unknown_origin']=true;

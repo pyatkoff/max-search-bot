@@ -275,6 +275,13 @@ final class Manager3OfferComparison
         if ($alternative!==null && $fit['fit']==='match') return ['fit'=>'partial']+$result('compared');
         if ($fit['fit']==='unknown') {
             if (!$legacy && self::partial($wanted,$options,$now)) return ['fit'=>'partial']+$result('compared');
+            // Signal only an actual, dated alternative in this exact delivery.
+            if ($alternative!==null && $offer===count($turns)-1 && array_keys($wanted)===['destination']) {
+                foreach ($options as $o) {
+                    if (($o['destination']??null)===$wanted['destination'] && $o['departure']===$fit['departure']
+                        && $o['amount']===$fit['amount']) $reason='parallel_limits';
+                }
+            }
             return $result('no_request');
         }
         if ($fit['fit']==='match' && isset($wanted['return_by'])) {
@@ -587,17 +594,6 @@ final class Manager3OfferComparison
         return true;
     }
 
-    /** Narrow only an already recognised destination, never infer a trip
-     * from a hotel name or interpret two different resorts as one. */
-    private static function resort(string $text): ?string
-    {
-        $text=strtr(mb_strtolower($text,'UTF-8'),['хургаду'=>'хургада','анталью'=>'анталья','паттайю'=>'паттайя',
-            'аланию'=>'алания','аланьи'=>'алания','аланья'=>'алания','марса алам'=>'марса-алам','паттайе'=>'паттайя']);
-        preg_match_all('~\b(?:шарм|хургада|марса-алам|белек|кемер|анталья|алания|сиде|пхукет|паттайя|дубай|шарджа|фуджейра|нячанг|фукуок)\b~u',$text,$hits);
-        $names=array_unique($hits[0]);
-        return count($names)===1 ? $names[0] : null;
-    }
-
     /** A country's match cannot alone satisfy a named resort. A route
      * without the corresponding resort remains unknown, not a conflict. */
     private static function regions(array &$wanted,array &$options,?string $body): void
@@ -607,7 +603,7 @@ final class Manager3OfferComparison
             if ($option['destination']!==$wanted['destination']) continue;
             $route=$body===null ? ($option['resort'] ?? '') :
                 match(count($routes[1])) { 1=>$routes[1][0],count($options)=>$routes[1][$i],default=>'' };
-            $region=self::resort($route);
+            $region=Manager3TripFit::resort($route,$option['destination']);
             if (in_array($wanted['resort'],['хайнань','сочи','коломбо'],true)
                 && preg_match('~\b'.preg_quote($wanted['resort'],'~').'\b~iu',$route)) $region=$wanted['resort'];
             $option['destination']=$region===null ? null : $option['destination'].'/'.$region;
@@ -702,7 +698,7 @@ final class Manager3OfferComparison
 
     private static function place(string $text,string $country): array
     {
-        $region=self::resort($text);
+        $region=Manager3TripFit::resort($text);
         return ['destination'=>$country]+($region ? ['resort'=>$region] : []);
     }
 
@@ -758,8 +754,10 @@ final class Manager3OfferComparison
             if ($row['role']==='ai' && self::prompt($row['text'],$legacy)) {
                 $form=self::form($turns,$i,$offer,$invalid,$legacy,$calendarOnly);
                 $reason='form';
-                $restricted=$form===null;
-                $request=$form ?? [];
+                // A verified new form can supersede an inaccessible question.
+                // A trailing answer about nights alone cannot reconstruct the trip.
+                $restricted=$form===null || (!$legacy && $restricted && !isset($form['from']) && isset($form['min_nights']));
+                $request=$restricted ? [] : $form;
                 $first=$at;
                 $last=$turns[$i]['at'];
                 $terms=$i;

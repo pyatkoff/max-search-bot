@@ -530,6 +530,10 @@ final class Manager3TripAnswers
                 }
             }
             if (!$field || isset($seen[$field])) break;
+            if ($delivery && $field==='country' && preg_match('~[.!]$~u',$text)
+                && ($country=Manager3TripFit::destination($text))!==null && Manager3TripFit::resort($text,$country)!==null) {
+                $text=substr($text,0,-1);
+            }
             if (!ModeledConversionQuestionnaireContext::accepts($field,$text,$a['at'])) break;
             if (($field==='country' || $field==='city')
                 && Manager3TurnSignals::classify($text,json_decode($a['meta'],true,32))!=='reply') break;
@@ -591,8 +595,10 @@ final class Manager3TripAnswers
                 }
             } elseif ($field==='country') {
                 $country=Manager3TripFit::destination($text);
-                if ($country!==null) $out['destination']=$country;
-                elseif ($handoff) $resort=Manager3TripFit::islandOrResort($text);
+                if ($country!==null) {
+                    $out['destination']=$country;
+                    if ($delivery && ($name=Manager3TripFit::resort($text,$country))!==null) $out['requested_resort']=$name;
+                } elseif ($handoff) $resort=Manager3TripFit::islandOrResort($text);
             }
         }
         if ($period!==null) return [];
