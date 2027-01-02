@@ -61,6 +61,30 @@ $run([$ask,['manager',$body."\n".$cheaper[1]],['customer','Нам подходи
 $run([$ask,['manager',$body."\n".$cheaper[1]],['customer','Нам подходит первый вариант']], 'compared','match',true);
 $run([$ask,['manager',$body."\n".$cheaper[1]],['customer','Нам подходит пятый вариант']], 'changed');
 $run([$ask,['customer','А в Турцию?'],$quote], 'compared','mismatch',true);
+// Two parallel ceilings do not select the country named last. With no
+// currency or group basis, a route alone cannot establish a price fit.
+(static function() use ($run,$quote,$now): void {
+    $a=['customer','В Египет бюджет: до 240.'];
+    $b=['customer','Турция до 220'];
+    $other=['customer','ОАЭ до 230'];
+    $run([$a,$b,$quote],'no_request');
+    $run([$b,$a,$quote],'no_request');
+    $run([$a,['customer','В Турцию до 220'],$quote],'no_request');
+    $run([$a,['customer','На Кипр до 310'],$quote],'no_request');
+    $run([$quote,$a,$b,$quote],'no_request');
+    $run([['customer','Египет до 240 000 рублей'],['customer','Турция до 220 000 рублей'],$quote],'no_request');
+    $run([$a,$b,$quote,['customer','Теперь в Турцию']],'compared','mismatch',true);
+    $run([$a,$b,$quote,['customer','Теперь в ОАЭ']],'changed');
+    $run([$a,$b,$quote,['customer','Спасибо!']],'no_request');
+    $run([$a,$b,$quote,['customer','Нас 2 взрослых']],'compared','partial');
+    $run([$b,$a,$quote,['customer','Нас 2 взрослых']],'compared','partial');
+    $run([['customer','Шарм-эль-Шейх до 220'],$b,$quote],'compared','mismatch',true);
+    $run([$other,$b,$quote],'compared','mismatch',true);
+    $run([$a,['customer','В Турцию'],$quote],'compared','mismatch',true);
+    $run([$a,['manager','Уточните направление'],$b,$quote],'compared','mismatch',true);
+    $run([[$a[0],$a[1],['verified'=>false]],$b,$quote],'compared','mismatch',true);
+    $run([[$a[0],$a[1],['at'=>$now-2*86400]],$b,$quote],'compared','mismatch',true);
+})();
 $run([$ask,['customer','Возможно, другие даты'],$quote], 'no_request');
 $run([['customer','На 7 ночей или на 10 ночей'],$quote], 'no_request');
 $run([['customer','В прошлом году отдыхали в Египте 7 ночей'],$quote], 'no_request');

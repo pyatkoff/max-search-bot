@@ -164,6 +164,17 @@ final class Manager3OfferComparison
         $reason='reply_context';
         $known=(bool)$wanted;
         $pick=null;
+        $alternative=null;
+        if (!$legacy && $page===null && !$calendar && array_keys($wanted)===['destination']
+            && $offer>=2 && !isset($invalid[$offer-2]) && !isset($invalid[$offer-1])) {
+            $a=$turns[$offer-2];
+            $b=$turns[$offer-1];
+            if ($b['at']-$a['at']<=300 && $sent-$a['at']<=86400
+                && self::countryCeiling($b)===$wanted['destination']) {
+                $other=self::countryCeiling($a);
+                if ($other!==$wanted['destination']) $alternative=$other;
+            }
+        }
         for ($i=$offer+1;$i<count($turns);++$i) {
             $t=$turns[$i];
             if (isset($invalid[$i])) return $result('unverified');
@@ -199,6 +210,7 @@ final class Manager3OfferComparison
             // A missing party can be confirmed after delivery. A new
             // itinerary or contradictory party requires another quote.
             $extra=($legacy ? [] : self::tourLimit($text)) ?: self::criteria($text,$t['at'],$legacy);
+            if (isset($extra['destination'])) $alternative=null;
             foreach (['adults','children'] as $name) {
                 if (isset($extra[$name]) && !isset($wanted[$name])) $wanted[$name]=$extra[$name];
             }
@@ -234,8 +246,15 @@ final class Manager3OfferComparison
             return ['fit'=>$fit==='incomplete'?'partial':$fit,
                 'fresh'=>$fresh && empty($wanted['unresolved']) && $fit!=='incomplete']+$result('compared');
         }
+        // Parallel ceilings cannot validate a fare. Check the other route
+        // only on a destination veto, keeping any subsequent party evidence.
         $fit=Manager3TripFit::compare($wanted,$options,$now);
+        if ($alternative!==null && !empty($fit['wrong_destination'])) {
+            $wanted['destination']=$alternative;
+            $fit=Manager3TripFit::compare($wanted,$options,$now);
+        }
         if (!$fit) return $result('expired');
+        if ($alternative!==null && $fit['fit']==='match') return ['fit'=>'partial']+$result('compared');
         if ($fit['fit']==='unknown') {
             if (!$legacy && self::partial($wanted,$options,$now)) return ['fit'=>'partial']+$result('compared');
             return $result('no_request');
@@ -540,6 +559,17 @@ final class Manager3OfferComparison
     private static function thanks(string $text): bool
     {
         return preg_match('~\A(?:спасибо(?: большое)?|большое спасибо|благодарю)[.!]*\z~iu',trim($text))===1;
+    }
+
+    private static function countryCeiling(array $row): ?string
+    {
+        if ($row['role']!=='customer' || !empty($row['questionnaire_only'])
+            || !preg_match('~\A(?:(?:на|в|во)\h+)?(\pL[\pL-]+)\h+(?:бюджет:?\h+)?до\h+'
+                .'[1-9]\d{2}(?:\h?000\h*(?:₽|руб(?:лей)?|RUB))?[.!]?\z~iu',trim($row['text']),$m)) return null;
+        $country=Manager3TripFit::destination($m[1]);
+        // Do not broaden an explicitly named resort to its entire country.
+        $name=preg_replace('~ию\z~u','ия',mb_strtolower($m[1],'UTF-8'));
+        return $country!==null && $name===mb_strtolower($country,'UTF-8') ? $country : null;
     }
 
     /** A separate explicit ceiling for the entire trip or named group.
