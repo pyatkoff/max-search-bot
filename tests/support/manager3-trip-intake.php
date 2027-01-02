@@ -27,6 +27,11 @@ declare(strict_types=1);
         'country clarification'=>[$form[0],$left,$q['city'],'Казань',$q['country'],$left,'В какую страну хотите поехать?',
             'Испания',$q['adults'],'1',$q['children'],'Нет',$q['nights'],'9'],
         'alternatives'=>[$form[0],$left,$q['city'],'Самара',$q['country'],'Индия, Египет',$q['adults'],'2',$q['children'],'Нет',$q['nights'],'6-8'],
+        'first destination'=>[$form[0],$left,$q['city'],'Казань',$q['country'],'Индия, Вьетнам',
+            'Какое из двух направлений проверить первым? Напишите название.','Вьетнам',
+            $q['adults'],'3',$q['children'],'Нет',$q['nights'],'8'],
+        'hotel intake'=>["Помогу подобрать тур в Sunrise Example.\n\nКогда планируете отдых? Можно указать примерные даты.",
+            $left,$q['city'],'Уфа',$q['adults'],'1',$q['children'],'Нет',$q['nights'],'9'],
         'named hotel'=>array_replace($rangeForm,[1=>"$left-$right",2=>$form[2],7=>'Sun Island Resort 4*']),
         'unmapped resort'=>array_replace($rangeForm,[1=>"$left-$right",2=>$form[2],3=>'Любой вылет',7=>'Кашкайш']),
         'trip without nights'=>array_merge(array_slice($form,0,3),["Вылет $left и вернуться $right"],array_slice($rangeForm,4,8)),
@@ -91,6 +96,29 @@ declare(strict_types=1);
         return Manager3TripAnswers::nativeDates(array_reverse($list),$at+count($list)-1,ManagerRequestService::onlineMessageText(true));
     };
     $interest=['request_only'=>true];
+    $choice=$forms['first destination'];
+    $hotel=$forms['hotel intake'];
+    $fixed=$day->modify('+3 days')->getTimestamp();
+    $window=['from'=>$fixed,'until'=>$fixed];
+    valueCheck($completed(array_replace($choice,[7=>'индия']))===$window && $completed($hotel)===$window,
+        'only the verified date survives either completed form');
+    foreach ([$choice,$hotel] as $sequence) {
+        valueCheck(!$completed(array_replace($sequence,[1=>"с $left по $right"])),
+            'an unconfirmed return cannot extend the departure window');
+    }
+    foreach ([[7=>'Испания'],[7=>'Вьетнам позже'],[7=>'Нет'],[5=>'Вьетнам, Вьетнам'],[5=>'Индия, Вьетнам, ОАЭ'],
+        [5=>'Вьетнам отказ, Индия'],[6=>'Какое направление?'],[3=>'Не знаю']] as $bad) {
+        valueCheck(!$completed(array_replace($choice,$bad)),'an invalid destination clarification must block the handoff');
+    }
+    foreach ([[0=>$q['date']],[0=>'Когда планируете отдых? Можно указать примерные даты.'],
+        [1=>'пока не знаю'],[3=>'не важно'],[5=>'отказ'],[9=>'позже']] as $bad) {
+        valueCheck(!$completed(array_replace($hotel,$bad)),'a generic prompt or incomplete hotel intake cannot supply a trip');
+    }
+    foreach ([$hotel,$choice] as $sequence) {
+        foreach (array_keys($sequence) as $i) valueCheck(!$completed($sequence,[$i=>['edited_at'=>1]]),
+            'do not skip an invalid answer or question in a completed intake');
+        valueCheck(!$parseRange($sequence),'the exact completion is required for intake-only evidence');
+    }
     $selected=$forms['selected city and day'];
     valueCheck($completed($selected)===$interest,'unambiguous city selection proves a request only');
     foreach ([[3=>'Египет отказ'],[3=>'Египет отложили'],[3=>'Египет забронировали'],
