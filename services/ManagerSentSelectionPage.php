@@ -142,7 +142,7 @@ final class ManagerSentSelectionPage
         return strlen($label) <= 140 && preg_match('~\A'.$word.'(?: '.$word.'){0,6}\z~iu', $label);
     }
 
-    private static function roomParty(string $text): array
+    public static function roomParty(string $text): array
     {
         $party = '([1-9][0-9]?) *(?:взрослы[йх]|взр\.?|adl?|adults?)'
             .'(?: *(?:\+|,| и )? *([0-9]{1,2}) *(?:реб[её]н(?:ок|ка)|реб\.?|детей|дет\.?|chd?|chl|children?))?';
@@ -215,7 +215,7 @@ final class ManagerSentSelectionPage
             && (int)$m[1] <= 60 ? (int)$m[1] : null;
     }
 
-    private static function display(string $text): ?int
+    public static function display(string $text): ?int
     {
         if (!preg_match('~\A([1-9][0-9]{0,2}(?: [0-9]{3}){1,2}|[1-9][0-9]{4,7})(?:[.,]00)? *(?:₽|руб(?:лей|ля|ль)?\.?|RUB)\z~iu', $text, $m)) return null;
         $amount = (int)str_replace(' ', '', $m[1]);
@@ -223,7 +223,7 @@ final class ManagerSentSelectionPage
     }
 
     /** Only an explicit group basis inside the same price field proves a total. */
-    private static function total(string $text, int $adults, int $children): ?int
+    public static function total(string $text, int $adults, int $children): ?int
     {
         $people = $adults + $children;
         $party = [2=>'двоих', 3=>'троих', 4=>'четверых', 5=>'пятерых'];

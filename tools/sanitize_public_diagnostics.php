@@ -151,6 +151,7 @@ function publicManager3Inventory(array $value): array
             'offers_expired','offers_unverified','offer_scan_failed','recent14_offers_detected','top_offers_detected',
             'offers_prior_only','recent14_prior_only','offers_date_changed'],
         ['index_rows','index_forecasted','index_live','index_skipped','index_missed'],
+        ['archive_sends','archive_bound','archive_requests','archive_partial','archive_options','archive_cards','archive_links','archive_pages'],
         $groups['crm'],$groups['dialogue'],$groups['observations'],$offerGaps,
     ] as $group) {
         if (!array_intersect_key($value,array_flip($group))) continue;
@@ -171,6 +172,11 @@ function publicManager3Inventory(array $value): array
             || ($summary['ok'] && ($summary['sales_order_errors'] || $summary['sales_above_floor']
                 || $summary['sales_top50']!==min(50,$total)))) return ['ok'=>false];
     }
+    if (isset($summary['archive_sends']) && ($summary['archive_bound']>$summary['archive_sends']
+        || $summary['archive_requests']+$summary['archive_partial']>$summary['archive_bound']
+        || $summary['archive_options']>$summary['archive_sends']
+        || $summary['archive_cards']+$summary['archive_links']>$summary['archive_sends']
+        || $summary['archive_pages']>$summary['archive_links'])) return ['ok'=>false];
     if (isset($summary['all_individual'])) {
         $reasons=0;
         foreach (['no_input','clock','blocked','receipt','profile','other'] as $name) {

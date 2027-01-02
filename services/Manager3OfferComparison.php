@@ -8,9 +8,99 @@ require_once __DIR__.'/DateParser.php';
 require_once __DIR__.'/Manager3TripAnswers.php';
 
 /** Private comparison of one delivered selection and its request. No text,
- * amounts, route or permission to contact the customer leave this projection. */
+ * amounts, route or permission to contact the customer leave evaluate(). */
 final class Manager3OfferComparison
 {
+    /** Private history only. The caller has pinned this prefix to the last
+     * customer message before transport. No outgoing terms, fit or urgency. */
+    public static function requestTerms(array $turns,int $sent): array
+    {
+        $unknown=['state'=>'unknown','terms'=>[]];
+        $end=count($turns);
+        if (!$end || $end>64 || !array_is_list($turns) || $sent<946684800 || $sent>4102444800) return $unknown;
+        $id=0;
+        $at=946684800;
+        $money=null;
+        $invalid=[];
+        foreach ($turns as $pos=>$row) {
+            $role=$row['role'] ?? null;
+            $text=$row['text'] ?? null;
+            if (($row['verified'] ?? null)!==true || !is_int($row['id'] ?? null) || $row['id']<=$id
+                || !is_int($row['at'] ?? null) || $row['at']<$at || $row['at']>$sent
+                || !in_array($role,['customer','ai','manager','system'],true) || !is_string($text)
+                || strlen($text)>($role==='manager' ? 32768 : 4096) || !preg_match('//u',$text)) return $unknown;
+            // Apply the same invalidation to revisions followed by another
+            // customer turn. A later complete questionnaire can start afresh.
+            if ($role==='customer' && $pos<$end-1
+                && preg_match('~\b(?:вместо|замен\pL*|изменил\pL*|поменял\pL*)\b~iu',$text)) {
+                $invalid[$pos]=true;
+                $money=null;
+            }
+            $id=$row['id'];
+            $at=$row['at'];
+            if ($role==='customer' && preg_match('~бюджет|[₽€$]|руб|\b(?:RUB|USD|EUR|тыс|до\h+\d{3}|(?:с|на) человека)~iu',$text)) $money=$row;
+        }
+        $last=$turns[$end-1];
+        if ($last['role']!=='customer' || $sent-$at>Manager3IdeaValue::ACTIVITY_WINDOW) return $unknown;
+        // request() and calendarRequest() read only the timestamp at this position.
+        $turns[]=['at'=>$sent];
+        $fresh=true;
+        $reason='';
+        $wanted=self::request($turns,$end,$invalid,$sent,$fresh,false,$reason,false);
+        if (!isset($wanted['from'],$wanted['city_key'])) {
+            $wanted=self::interruptedForm($turns,$end,$invalid,$sent) ?? $wanted;
+        }
+        if ($wanted===null) return $unknown;
+        $calendar=self::calendarRequest($turns,$end,$invalid);
+        if ($calendar) $wanted=$calendar+$wanted;
+        // Parallel country ceilings are alternatives, not an instruction to
+        // select the second country or share either amount between trips.
+        if ($end>=2 && array_keys($wanted)===['destination'] && $sent-$turns[$end-2]['at']<=86400
+            && $at-$turns[$end-2]['at']<=300 && self::countryCeiling($last)===$wanted['destination']
+            && ($other=self::countryCeiling($turns[$end-2]))!==null && $other!==$wanted['destination']) {
+            return ['state'=>'incomplete','terms'=>['alternatives'=>[$other,$wanted['destination']]]];
+        }
+        if (empty($last['questionnaire_only'])
+            && preg_match('~\A([\pL-]+)(?:,\h*|\h+(?:или|либо)\h+)([\pL-]+)[.!]?\z~iu',trim($last['text']),$pair)) {
+            $countries=[Manager3TripFit::destination($pair[1]),Manager3TripFit::destination($pair[2])];
+            if ($countries[0] || $countries[1]) {
+                if (!$countries[0] || !$countries[1] || $countries[0]===$countries[1]
+                    || mb_strtolower($pair[1].','.$pair[2],'UTF-8')!==mb_strtolower(implode(',',$countries),'UTF-8')) return $unknown;
+                return ['state'=>'incomplete','terms'=>['alternatives'=>$countries]];
+            }
+        }
+        // An unsupported revision must not silently preserve the earlier choice.
+        if (preg_match('~\b(?:или|либо|вместо|замен\pL*|изменил\pL*|поменял\pL*)\b~iu',$last['text'])) return $unknown;
+        // Only canonical catalogue values and bounded integers may be saved.
+        $terms=[];
+        foreach (['from','until','target','target_until','return_by'] as $k) {
+            if (is_int($wanted[$k] ?? null) && $wanted[$k]>=946684800 && $wanted[$k]<=4102444800) $terms[$k]=$wanted[$k];
+        }
+        if (isset($terms['from'],$terms['target'])) return $unknown;
+        if (isset($terms['return_by']) && (!isset($terms['from']) || $terms['return_by']<=$terms['from'])) return $unknown;
+        foreach (['min_nights'=>[1,28],'max_nights'=>[1,28],'adults'=>[1,10],'children'=>[0,10],'party_size'=>[1,10]] as $k=>[$min,$max]) {
+            if (is_int($wanted[$k] ?? null) && $wanted[$k]>=$min && $wanted[$k]<=$max) $terms[$k]=$wanted[$k];
+        }
+        if (isset($terms['min_nights'],$terms['max_nights']) && $terms['min_nights']>$terms['max_nights']) return $unknown;
+        if (preg_match('/\A[a-f0-9]{64}\z/D',$wanted['city_key'] ?? '')) $terms['city_key']=$wanted['city_key'];
+        if (isset($wanted['destination']) && Manager3TripFit::destination($wanted['destination'])===$wanted['destination']) {
+            $terms['destination']=$wanted['destination'];
+            if (isset($wanted['resort']) && preg_match('~\A[\pL-]{3,32}\z~u',$wanted['resort'])) $terms['resort']=$wanted['resort'];
+        }
+        // A later withdrawal or an ambiguous new amount cancels any earlier ceiling.
+        if ($money && is_int($wanted['budget'] ?? null) && $wanted['budget']>=10000 && $wanted['budget']<=10000000
+            && !preg_match('~[?？]|\b(?:человека|одного|каждого|за ночь|в сутки|с носа)\b~iu',$money['text'])) {
+            $limit=self::tourLimit($money['text']) ?: self::criteria($money['text'],$money['at'],false);
+            if (($limit['budget'] ?? null)===$wanted['budget']) {
+                $terms+=['budget'=>$wanted['budget'],'budget_basis'=>'total','budget_currency'=>'RUB'];
+            }
+        }
+        if (!$terms) return $unknown;
+        $parsed=empty($wanted['unresolved']) && (!$money || isset($terms['budget']))
+            && isset($terms['city_key'],$terms['max_nights']) && Manager3TripAnswers::confirmedDates($terms);
+        return ['state'=>$parsed ? 'parsed' : 'incomplete','terms'=>$terms];
+    }
+
     /** A possible selection counts even when we cannot safely recover a price.
      * A manager's promise to send one later does not. Never follow a link. */
     public static function candidate(string $text): bool
@@ -428,15 +518,21 @@ final class Manager3OfferComparison
             $range['until']+=(int)$m[2]*86400;
             return $range;
         }
-        // One price enquiry may interrupt the city step of a completed
-        // form. Revalidate every pair after removing just that enquiry.
-        if (!in_array($row['role'],['ai','system'],true) || !ManagerRequestService::isConfirmation($row['text'],true)) return null;
+        if (!$last || isset($invalid[$last-1]) || !in_array($row['role'],['ai','system'],true) || !ManagerRequestService::isConfirmation($row['text'],true)
+            || $row['at']-$turns[$last-1]['at']>300) return null;
+        return self::interruptedForm($turns,$last,$invalid,$turns[$offer]['at']);
+    }
+
+    /** One price enquiry may interrupt the city step. Revalidate every pair
+     * in the prefix ending just before $last. The live path separately
+     * requires a confirmed handoff, which the archive must never invent. */
+    private static function interruptedForm(array $turns,int $last,array $invalid,int $sent): ?array
+    {
         for ($i=max(0,$last-17);$i+5<$last;++$i) {
             if ($turns[$i]['role']!=='ai' || self::prompt($turns[$i]['text'],false)!=='date') continue;
             $form=array_slice($turns,$i,$last-$i);
-            if (array_intersect(range($i,$last),array_keys($invalid))
-                || $turns[$offer]['at']-$form[0]['at']>Manager3IdeaValue::ACTIVITY_WINDOW
-                || $row['at']-$turns[$last-1]['at']>300
+            if (array_intersect(range($i,$last-1),array_keys($invalid))
+                || $sent-$form[0]['at']>Manager3IdeaValue::ACTIVITY_WINDOW
                 || $form[2]['role']!=='ai' || self::prompt($form[2]['text'],false)!=='city'
                 || $form[3]['role']!=='customer' || $form[4]['role']!=='customer'
                 || !preg_match('~\A(?:[\pL-]+\h+){0,4}цена по раннему бронированию\?\z~iu',trim($form[3]['text']))
@@ -454,7 +550,7 @@ final class Manager3OfferComparison
     /** Some delivered templates have hotel dates but no verified total
      * or route. Require every offer row, never parse a flight as a stay.
      * This path cannot confirm a full match, price or ranking change. */
-    private static function calendar(string $body,int $sent): array
+    public static function calendar(string $body,int $sent): array
     {
         if (!$body || preg_match('~нет мест|мест нет|снят[аы]? с продажи|не ?актуальн|недоступ|распродан|аннулир|отмен|напомин|возвращаюсь|за человека|на человека|за ночь~iu',$body)) return [];
         $fire=substr_count($body,'🔥');
@@ -506,10 +602,24 @@ final class Manager3OfferComparison
     }
 
     /** A missing calendar field blocks pricing and the full comparison.
-     * Report partial coverage only if one variant independently agrees with
-     * all of the known origin, composition and duration. */
+     * Only one independently supported variant may justify partial coverage. */
     private static function undatedFit(array $request,array $options,int $now): bool
     {
+        // A dated option can still prove an exact future date and either
+        // the party or both origin and duration. Check that option in
+        // isolation. A snapshot never proves the requested destination.
+        if (empty($request['unresolved']) && isset($request['from'],$request['until'],$request['destination'],$request['adults'])
+            && $request['from']===$request['until'] && $request['from']>$now) {
+            foreach ($options as $o) {
+                if ($o['departure']!==$request['from'] || $o['nights']===null
+                    || (isset($request['budget']) && !isset($o['amount']))
+                    || (isset($request['city_key']) && !isset($o['city_key']))) continue;
+                $party=$o['adults']===$request['adults'] && $o['children']===($request['children']??0);
+                $stay=$o['adults']===null && isset($request['city_key'],$request['min_nights'])
+                    && ($request['children']??null)===0;
+                if (($party || $stay) && self::pageFit($request,[$o],$now)==='incomplete') return true;
+            }
+        }
         if (!isset($request['city_key'],$request['adults'],$request['min_nights'],$request['max_nights'])) return false;
         foreach ($options as $o) {
             if ($o['nights']===null || ($o['departure']!==null && ($o['departure']<=$now
@@ -629,7 +739,7 @@ final class Manager3OfferComparison
 
     /** A delivery footer is not a second travel date or another price. Drop
      * only an isolated stamp from the day of sending or the day before. */
-    private static function body(string $text,int $sent): string
+    public static function body(string $text,int $sent): string
     {
         $text=html_entity_decode($text,ENT_QUOTES|ENT_HTML5,'UTF-8');
         if (preg_match('~\R\h*(\d{2}\.\d{2})\h*·\h*(?:[01]\d|2[0-3]):[0-5]\d\s*\z~u',$text,$m)) {

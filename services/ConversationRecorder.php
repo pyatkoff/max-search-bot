@@ -624,6 +624,24 @@ class ConversationRecorder
                     ManagerSentSelectionDispatch::defer($pdo,$insertedMessageId,$conversationId,$platform,(string)$senderId,$externalMessageId,$text,$storedMetadata);
                 } catch (Throwable $ignored) { /* Observations cannot block or repeat delivery. */ }
             }
+            if ($senderType==='manager' && ($metadata['project_key']??null)==='anytour'
+                && in_array($platform,['max','telegram'],true) && $storedMetadata!==null) {
+                $inDelivery=$pdo->inTransaction();
+                try {
+                    require_once __DIR__.'/Manager3SentRequest.php';
+                    Manager3SentRequest::record($pdo,$insertedMessageId,$conversationId,$text,$storedMetadata);
+                } catch (Throwable $ignored) {
+                    self::logFailure('sent_request',new RuntimeException('sent_request_unavailable'));
+                    if ($inDelivery) {
+                        $mirror=$pdo->prepare('SELECT 1 FROM messages WHERE id=? AND conversation_id=?');
+                        $mirror->execute([$insertedMessageId,$conversationId]);
+                        if (!$mirror->fetchColumn()) return false;
+                    }
+                }
+                // A database rollback of the caller's entire transaction must
+                // never let its remaining receipt updates run in autocommit.
+                if ($inDelivery && !$pdo->inTransaction()) return false;
+            }
             if($initialAiText!==null){
                 // Capture this INSERT's ID before optional storage or touch can
                 // change lastInsertId or fail. Never retry successful transport.
