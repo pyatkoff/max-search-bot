@@ -2376,25 +2376,40 @@ PHP
                          MaxSearchApi::getSavedData($chat)===$saved,str_contains(end($sent)['text'],'Подборка готова')],
                         [1,1,MaxSearchApi::$statusContryChoose,true,false]);
                 }
-                MaxSearchApi::$needs[$chat]=array_diff_key($seedNeeds,[73=>true])+[67=>2,68=>0];
-                MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
+                // Finish a different conversation. This test deliberately hands
+                // off and the overlap cases below still need the original AI owner.
+                $dateUser=$user+40000;
+                $dateChat=$platform==='max'?-$dateUser:$dateUser;
+                $chats[]=$dateChat;
+                $enter($platform,$dateUser,$publications[$platform]['start_payload']);
+                $dateId=ConversationControlService::statusByChat($platform,$dateChat)['id'];
+                $dateHotel=SourceHotelIntentService::current((int)$dateId);
+                (new IncomingUpdateDispatcher())->dispatch(['platform'=>$platform,'type'=>'callback',
+                    'callback_data'=>'hotel_intent_same:'.$dateHotel['token'],'callback_id'=>'sol.date.'.$dateUser,
+                    'user'=>['chat_id'=>$dateChat,'external_user_id'=>$dateUser]]);
+                $dateTurn=static function(string $text)use($platform,$dateUser,$dateChat,&$solMid):void {
+                    (new IncomingUpdateDispatcher())->dispatch(
+                        IncomingMessage::text($platform,$dateUser,$dateChat,(string)(++$solMid),$text));
+                };
+                MaxSearchApi::$needs[$dateChat]=array_diff_key($seedNeeds,[73=>true])+[67=>2,68=>0];
+                MaxSearchApi::$statuses[$dateChat]=MaxSearchApi::$statusAi;
                 $monthQuestion='В каком месяце планируете вылет?';
                 AiInvocationService::$calls=[];
                 AiInvocationService::$answer=['intent'=>'search','sol_dialogue'=>true,'parameters'=>['date'=>'10.02.2031'],
                     'question_field'=>'date','question'=>$monthQuestion,'dialogue_style'=>'form'];
                 $before=count($sent);
-                $native(++$solMid,'с10');
+                $dateTurn('с10');
                 $check($platform.' an incomplete date needs only the month and never a guessed departure',
                     [array_column(array_slice($sent,$before),'text'),count(AiInvocationService::$calls),
-                     AiInvocationService::$calls[0][3]['_ask_month']??null,MaxSearchApi::getAiMissingFields($chat)],
+                     AiInvocationService::$calls[0][3]['_ask_month']??null,MaxSearchApi::getAiMissingFields($dateChat)],
                     [[$monthQuestion],1,true,['date']]);
-                $check($platform.' mirror month question',ConversationRecorder::outbound($platform,$chat,$monthQuestion),true);
+                $check($platform.' mirror month question',ConversationRecorder::outbound($platform,$dateChat,$monthQuestion),true);
                 $year=(int)date('Y')+1;
                 $before=count($sent);
-                $native(++$solMid,"В августе $year");
+                $dateTurn("В августе $year");
                 $check($platform.' a month directly after a day completes that date once',
-                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,count($sent)-$before,
-                        count(AiInvocationService::$calls),ConversationControlService::statusByChat($platform,$chat)['status']],
+                    [MaxSearchApi::getAiSearchContext($dateChat)['date']??null,count($sent)-$before,
+                        count(AiInvocationService::$calls),ConversationControlService::statusByChat($platform,$dateChat)['status']],
                     ["10.08.$year",1,1,'waiting_manager']);
                 // A question can also contain the last real need for the hotel
                 // request. Pure FAQs never authorize queue entry on their own.
