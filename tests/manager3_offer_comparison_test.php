@@ -265,6 +265,7 @@ $run([...$vacation,$selection,['customer','Первый вариант мне н
 $run([...$vacation,$selection,['customer','Первый вариант совсем не понравился.']],'changed');
 $run([['customer','В Хургаду на 7 ночей'],$quote],'compared','match',true);
 $run([['customer','В Шарм на 7 ночей'],$quote],'compared','mismatch',true);
+$run([['customer','Хургада на 7 ночей'],['manager',str_replace('Хургада','отель Хургада Beach',$body)]],'no_request');
 $run([['customer','В Шарм на 7 ночей'],['manager',str_replace(', Хургада','',$body)]],'no_request');
 $run([['customer','В Шарм на 7 ночей'],['manager',str_replace('Хургада','Шарм-эль-Шейх',$body)]],'compared','match',true);
 $run([['customer','В Шарм на 7 ночей'],['manager',$body."\n".str_replace('Хургада','Шарм-эль-Шейх',$body)]],'compared','match',true);

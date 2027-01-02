@@ -505,18 +505,21 @@ final class Manager3IdeaValue
         $trip=$context['trip'];
         $current=$item['fresh'] || (isset($item['reply_at']) && $context['age']<=self::ACTIVITY_WINDOW);
         $option=$item['review'] ?? [];
+        // An unconfirmed resort supplies neither a price nor a departure.
+        // Keep the fit and the customer's own calendar and budget.
+        if (!empty($option['unconfirmed_resort'])) unset($option['amount'],$option['departure']);
         $amount=$option['amount'] ?? null;
         $base=$forecast['base_rub'];
         $odds=1.0;
         $extra=[];
+        if (isset($option['fit']) && ($amount!==null || !empty($option['unconfirmed_resort']))) {
+            $extra['fit']=$option['fit'];
+            $odds*=self::fitFactor($option['fit']);
+        }
         if ($amount!==null) {
             $extra['priced']=true;
             // A quote above a stated total ceiling is not evidence that the customer will pay more.
-            if (isset($option['fit'])) {
-                $amount=min($amount,$trip['budget'] ?? $amount);
-                $extra['fit']=$option['fit'];
-                $odds*=self::fitFactor($option['fit']);
-            }
+            if (isset($option['fit'])) $amount=min($amount,$trip['budget'] ?? $amount);
         } elseif ($provisional && $current && isset($trip['budget'])) {
             $amount=$trip['budget'];
             $extra['budgeted']=true;

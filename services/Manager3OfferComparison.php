@@ -587,17 +587,6 @@ final class Manager3OfferComparison
         return true;
     }
 
-    /** Narrow only an already recognised destination, never infer a trip
-     * from a hotel name or interpret two different resorts as one. */
-    private static function resort(string $text): ?string
-    {
-        $text=strtr(mb_strtolower($text,'UTF-8'),['хургаду'=>'хургада','анталью'=>'анталья','паттайю'=>'паттайя',
-            'аланию'=>'алания','аланьи'=>'алания','аланья'=>'алания','марса алам'=>'марса-алам','паттайе'=>'паттайя']);
-        preg_match_all('~\b(?:шарм|хургада|марса-алам|белек|кемер|анталья|алания|сиде|пхукет|паттайя|дубай|шарджа|фуджейра|нячанг|фукуок)\b~u',$text,$hits);
-        $names=array_unique($hits[0]);
-        return count($names)===1 ? $names[0] : null;
-    }
-
     /** A country's match cannot alone satisfy a named resort. A route
      * without the corresponding resort remains unknown, not a conflict. */
     private static function regions(array &$wanted,array &$options,?string $body): void
@@ -607,7 +596,7 @@ final class Manager3OfferComparison
             if ($option['destination']!==$wanted['destination']) continue;
             $route=$body===null ? ($option['resort'] ?? '') :
                 match(count($routes[1])) { 1=>$routes[1][0],count($options)=>$routes[1][$i],default=>'' };
-            $region=self::resort($route);
+            $region=Manager3TripFit::resort($route,$option['destination']);
             if (in_array($wanted['resort'],['хайнань','сочи','коломбо'],true)
                 && preg_match('~\b'.preg_quote($wanted['resort'],'~').'\b~iu',$route)) $region=$wanted['resort'];
             $option['destination']=$region===null ? null : $option['destination'].'/'.$region;
@@ -702,7 +691,7 @@ final class Manager3OfferComparison
 
     private static function place(string $text,string $country): array
     {
-        $region=self::resort($text);
+        $region=Manager3TripFit::resort($text);
         return ['destination'=>$country]+($region ? ['resort'=>$region] : []);
     }
 

@@ -290,6 +290,21 @@ final class Manager3IdeaOutreach
         $parsed=ManagerSelectionPackagePrice::parse($body);
         if ($expected!==null && count($parsed)!==$expected) return [];
         $countries=!$included && $country===null ? self::routeCountries($body,$parsed) : [];
+        // Read only route headers. A shared resort can apply to the entire batch.
+        // Different resorts require independently matched blocks in parser order.
+        $resorts=[];
+        if (($country!==null || $countries) && $parsed) {
+            preg_match_all('~^\h*✈\x{fe0f}?[^\r\n→]+→\h*([^\r\n]+)~mu',$body,$routes);
+            $names=[];
+            foreach ($routes[1] as $i=>$route) {
+                $region=$countries[$i] ?? $country;
+                $names[]=$region===null ? null : Manager3TripFit::resort($route,$region);
+            }
+            if ($names && count($names)===substr_count($body,'→')) {
+                if (count(array_unique($names))===1) $resorts=array_fill(0,count($parsed),$names[0]);
+                elseif ($countries || self::routeCountries($body,$parsed)) $resorts=$names;
+            }
+        }
         foreach ($parsed as $i=>$option) {
             if (!$option['amount'] || (!$included && !$option['departure']) || !$option['nights'] || !$option['date_from']) continue;
             $date=$option['date_from'];
@@ -307,7 +322,9 @@ final class Manager3IdeaOutreach
             if ($departure->getTimestamp()<=$now || $departure>$day->modify('+1 year')) continue;
             $options[]=['departure'=>$departure->getTimestamp(),'nights'=>$option['nights'],'amount'=>$option['amount'],
                 'adults'=>$option['adults'],'children'=>$option['children'],
-                'destination'=>$countries[$i] ?? $country]+($included ? [] : ['origin'=>$option['departure'],
+                'destination'=>$countries[$i] ?? $country]
+                +(isset($resorts[$i]) ? ['quoted_resort'=>$resorts[$i]] : [])
+                +($included ? [] : ['origin'=>$option['departure'],
                     'city_key'=>Manager3OfferGap::cityKey($option['departure'])]);
         }
         return $options;

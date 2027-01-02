@@ -349,6 +349,51 @@ $journalAnswers=static function(array $series) use($pdo,$at): array {
     $pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($profile)]);
     return Manager3IdeaInterest::evidence(['input_id'=>100,'input_meta'=>$turnMeta,'input_text'=>$text]);
 };
+// Current prices can be accepted before the historical offer reader runs.
+// Match the requested resort on the same option as the total, never on a hotel name.
+(static function()use($pdo,$journalAnswers,$after,$offerAt,$reviewAt,$delivered):void {
+    $q=ModeledConversionQuestionnaireContext::QUESTIONS;
+    $evaluate=static function(string $where,string $date,string $body)use($pdo,$journalAnswers,$after,$offerAt,$reviewAt,$delivered,$q):array {
+        $pdo->exec('SAVEPOINT resort_test');
+        $a=$journalAnswers(array_combine(range(89,100),[$q['date'],$date,$q['city'],'Казань',$q['country'],$where,
+            $q['adults'],'3',$q['children'],'Нет',$q['nights'],'7']));
+        $options=Manager3IdeaOutreach::comparisonOptions($body,$offerAt);
+        foreach ($options as &$o) unset($o['origin']);
+        unset($o);
+        $offer=['options'=>$options,'rub'=>min(array_column($options,'amount'))]+$delivered;
+        $g=[];
+        $result=Manager3IdeaValue::forecasts($pdo,$after,[10=>['evidence'=>$a]],$reviewAt,$settled,[10=>$offer],$g,true)[10];
+        $pdo->exec('ROLLBACK TO resort_test; RELEASE resort_test');
+        return $result;
+    };
+    $other="✈️ из Казани → Египет, Шарм-эль-Шейх\n📅 03.04 на 🌙 7 ночей\n🌴 Palm Beach 4*\n🛌 Standard, 3 взрослых\n🍽 AI\n🔥 210 000 RUB";
+    $target=str_replace(['Шарм-эль-Шейх','210 000'],['Хургада','240 000'],$other);
+    $vague=str_replace([', Шарм-эль-Шейх','Palm Beach'],['','Хургада Beach'],$other);
+    foreach (['Кроме Хургады','Египет, Хургада или Шарм','Хургада Beach','Хургада или другой курорт'] as $ambiguous) {
+        valueCheck(Manager3TripFit::resort($ambiguous,'Египет')===null,'only a single explicit place can veto a different resort');
+    }
+    foreach (['Начало апреля','3 апреля'] as $date) {
+        foreach (['Египет, Хургада','Хургада, Египет','В Хургаду','Хургада!'] as $name) {
+            $qualified=$evaluate($name,$date,$other);
+            valueCheck(($qualified['fit']??'')==='mismatch' && empty($qualified['priced']),'a qualified resort still identifies one place');
+        }
+        $wrong=$evaluate('Хургада',$date,$other."\n".$other);
+        valueCheck(($wrong['fit']??'')==='mismatch' && empty($wrong['priced']),'a country alone cannot validate a different resort');
+        if ($date==='Начало апреля') valueCheck(!isset($wrong['days']),'a rejected resort supplies no departure countdown');
+        $unknown=$evaluate('Хургада',$date,$vague);
+        valueCheck(($unknown['fit']??'')!=='match' && empty($unknown['priced']),'a hotel name cannot establish a resort or its price');
+        $hotel=str_replace('Шарм-эль-Шейх','отель Хургада Beach',$other);
+        $uncertain=$evaluate('Хургада',$date,$hotel);
+        valueCheck(($uncertain['fit']??'')!=='match' && empty($uncertain['priced']),'a hotel in the route header is not a resort');
+        foreach ([$target,$other."\n".$target,$target."\n".$other,$hotel."\n".$target] as $body) {
+            $right=$evaluate('Хургада',$date,$body);
+            valueCheck(($right['fit']??'')==='match' && $right['base_rub']===16800 && !empty($right['priced']),
+                'a mixed selection uses the matching resort total regardless of order');
+        }
+        $broad=$evaluate('Египет',$date,$other."\n".$target);
+        valueCheck(($broad['fit']??'')==='match' && $broad['base_rub']===14700,'an open destination can use either resort');
+    }
+})();
 // The final customer turn must be adjacent to its own question.
 $series=[93=>'Сколько будет взрослых туристов?',94=>'4',95=>'Будут дети? Если да — сколько?',96=>'Нет',
     97=>'На сколько ночей планируете поездку?',98=>'6-7',
