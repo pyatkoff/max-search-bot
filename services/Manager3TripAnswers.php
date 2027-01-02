@@ -472,6 +472,18 @@ final class Manager3TripAnswers
             }
             $text=trim($a['body']);
             if ($handoff) {
+                // Read backwards. A choice is meaningful only next to the
+                // original pair, with both turns independently admitted.
+                if ($complete && $i===6 && array_keys($seen)===['nights','children','adults']
+                    && $q['body']==='Какое из двух направлений проверить первым? Напишите название.') {
+                    $firstCountry=$text;
+                    continue;
+                }
+                if (isset($firstCountry) && $i===8) {
+                    if ($field!=='country' || !self::validCountryChoice($text,$firstCountry)) return [];
+                    $seen['country']=true;
+                    continue;
+                }
                 // Normalize only the answer to its own prompt. A prior "yes"
                 // is usable once, immediately before the exact child count.
                 if ($field==='date') {
@@ -529,6 +541,16 @@ final class Manager3TripAnswers
                 $out['max_nights']=(int)end($n[0]);
             } elseif ($field==='date') {
                 $dates=Manager3TripFit::request($text,$a['at']);
+                // Both paths establish a day of demand only. Never use the
+                // hotel's name as a destination or a return as a departure.
+                if ($handoff && $complete && isset($city,$dates['from'],$dates['until'])
+                    && $dates['from']===$dates['until']) {
+                    $chosen=isset($firstCountry) && $i===12
+                        && array_keys($seen)===['nights','children','adults','country','city','date'];
+                    $hotel=$i===8 && array_keys($seen)===['nights','children','adults','city','date']
+                        && preg_match('~\A(?:Здравствуйте! 👋\n)?Помогу подобрать тур в \S~u',$q['body']);
+                    if ($chosen || $hotel) return ['from'=>$dates['from'],'until'=>$dates['until']];
+                }
                 if ($period!==null) {
                     if (!isset($dates['from'],$dates['until']) || $dates['from']>=$dates['until']) return [];
                     foreach (['from'=>1,'until'=>2] as $key=>$part) {
@@ -601,6 +623,17 @@ final class Manager3TripAnswers
         $month=array_search(mb_strtolower($m[1],'UTF-8'),$months,true);
         return $month!==false && (!isset($days[2]) || (int)$days[1]<(int)$days[2])
             && checkdate($month+1,(int)($days[2]??$days[1]),2000);
+    }
+
+    private static function validCountryChoice(string $pair,string $answer): bool
+    {
+        $names=preg_split('~\h*(?:,|\bили\b)\h*~iu',mb_strtolower($pair,'UTF-8'),3);
+        if (count($names)!==2 || $names[0]===$names[1] || !in_array(mb_strtolower($answer,'UTF-8'),$names,true)) return false;
+        foreach ($names as $name) {
+            $country=Manager3TripFit::destination($name);
+            if (!$country || mb_strtolower($country,'UTF-8')!==$name) return false;
+        }
+        return true;
     }
 
     private static function intakeDestination(string $text): bool
