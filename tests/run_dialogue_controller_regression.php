@@ -497,7 +497,7 @@ PHP
                          (int)$pdo->query("SELECT COUNT(*) FROM conversation_events WHERE conversation_id={$id} AND event_type='manager_request'")->fetchColumn()],
                         [$cityNeeds,[],[],[],0]);
                 }
-                foreach ([$cityPrompt, 'Из какого города вам удобно вылететь?',
+                foreach ([$cityPrompt, 'Из какого города вам удобно вылететь?', 'Откуда вы вылетаете?',
                     'Из какого города планируете вылет? Можно выбрать один из этих вариантов или написать другой город.'] as $i=>$prompt) {
                     ConversationRecorder::outbound($platform,$chat,$prompt);
                     $before=count($sent);
@@ -2256,6 +2256,10 @@ PHP
                     'В публикации указано: «Есть бассейн».');
                 $check($platform.' do not quote a negated fragment as fact',
                     SolDialogueText::reply('В публикации указано: «Есть бассейн».',false,'Есть бассейн?', 'Не сказано, что есть бассейн.'),$unknown);
+                $check($platform.' a price inquiry cannot silently supply an invented party',
+                    $solTurn('Сколько стоит?',['intent'=>'question','parameters'=>['adults'=>5,'nights'=>'20'],'reply'=>$advice]),
+                    [[$advice],1]);
+                $check($platform.' advice cannot overwrite a saved need',MaxSearchApi::getSavedData($chat),$seedNeeds);
                 $check($platform.' price verification gives an actionable option',
                     $solTurn('Сколько стоит?',['intent'=>'question','reply'=>'Стоимость 120000 руб.']),
                     [['Актуальную цену на ваши даты нужно уточнить у туроператора.'.$verify],1]);
@@ -2337,6 +2341,20 @@ PHP
                 $check($platform.' an ordinary chat has its own preceding verified pair',
                     $recordInput()['messages']??[],[['role'=>'customer','text'=>'Хочу в Египет'],['role'=>'assistant','text'=>$askCity]]);
                 $check($platform.' no skipping across another input',$recordInput(),[]);
+                $budgetQuestion='Какой общий бюджет на всех вы рассматриваете?';
+                $ready=array_diff_key($seedNeeds,[72=>true])+[67=>2,68=>0];
+                MaxSearchApi::$needs[$plainChat]=$ready;
+                MaxSearchApi::$statuses[$plainChat]=MaxSearchApi::$statusAi;
+                AiInvocationService::$calls=[];
+                AiInvocationService::$answer=['sol_dialogue'=>true,'intent'=>'search','parameters'=>['nights'=>'21'],
+                    'question_field'=>'budget','question'=>$budgetQuestion,'dialogue_style'=>'form'];
+                $before=count($sent);
+                (new IncomingUpdateDispatcher())->dispatch(
+                    IncomingMessage::text($platform,$plainUser,$plainChat,(string)(++$solMid),'7'));
+                $check($platform.' optional Sol budget stays in one actionable summary after a short final answer',
+                    [count($sent)-$before,count(AiInvocationService::$calls),str_contains(end($sent)['text'],$budgetQuestion),
+                     str_contains(end($sent)['text'],'можно не указывать'),count(end($sent)['buttons']),
+                     MaxSearchApi::getAiSearchContext($plainChat)['nights']??null],[1,1,true,true,3,'7']);
                 $before=count($sent);
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAdults;
                 AiInvocationService::$calls=[];
@@ -2345,6 +2363,19 @@ PHP
                 $check($platform.' a question during a wizard gets advice without advancing it',
                     [array_column(array_slice($sent,$before),'text'), count(AiInvocationService::$calls),MaxSearchApi::getCurentStatus($chat)],
                     [[$advice],1,MaxSearchApi::$statusAdults]);
+                foreach ([['_error'=>'TIMEOUT'],['intent'=>'search','parameters'=>['adults'=>6]],
+                    ['intent'=>'question','reply'=>'Подборка готова.']] as $failure) {
+                    $before=count($sent);
+                    $saved=MaxSearchApi::getSavedData($chat);
+                    MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusContryChoose;
+                    AiInvocationService::$calls=[];
+                    AiInvocationService::$answer=$failure+['sol_dialogue'=>true,'parameters'=>[]];
+                    $native(++$solMid,'Как подобрать тур с детьми?');
+                    $check($platform.' failed advice cannot fall through to a second inference or leave the wizard',
+                        [count($sent)-$before, count(AiInvocationService::$calls),MaxSearchApi::getCurentStatus($chat),
+                         MaxSearchApi::getSavedData($chat)===$saved,str_contains(end($sent)['text'],'Подборка готова')],
+                        [1,1,MaxSearchApi::$statusContryChoose,true,false]);
+                }
                 MaxSearchApi::$needs[$chat]=array_diff_key($seedNeeds,[73=>true])+[67=>2,68=>0];
                 MaxSearchApi::$statuses[$chat]=MaxSearchApi::$statusAi;
                 $monthQuestion='В каком месяце планируете вылет?';
@@ -2357,6 +2388,14 @@ PHP
                     [array_column(array_slice($sent,$before),'text'),count(AiInvocationService::$calls),
                      AiInvocationService::$calls[0][3]['_ask_month']??null,MaxSearchApi::getAiMissingFields($chat)],
                     [[$monthQuestion],1,true,['date']]);
+                $check($platform.' mirror month question',ConversationRecorder::outbound($platform,$chat,$monthQuestion),true);
+                $year=(int)date('Y')+1;
+                $before=count($sent);
+                $native(++$solMid,"В августе $year");
+                $check($platform.' a month directly after a day completes that date once',
+                    [MaxSearchApi::getAiSearchContext($chat)['date']??null,count($sent)-$before,
+                        count(AiInvocationService::$calls),ConversationControlService::statusByChat($platform,$chat)['status']],
+                    ["10.08.$year",1,1,'waiting_manager']);
                 // A question can also contain the last real need for the hotel
                 // request. Pure FAQs never authorize queue entry on their own.
                 $mixUser=$user+30000;

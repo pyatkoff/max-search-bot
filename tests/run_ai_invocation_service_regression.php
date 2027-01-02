@@ -91,6 +91,13 @@ aiInvocationCheck('a resort map is not a request for a card transfer',
     SolDialogueText::reply($mapAdvice, false, 'Как сравнить расположение?') === $mapAdvice);
 aiInvocationCheck('a bare request for a card transfer still fails closed',
     SolDialogueText::reply('Переведите на карту.', false, $buyQuestion) === $buySteps);
+foreach (['Поиск выполнен. Подборка готова.', 'Цена окончательная.', 'Менеджер уже в чате.',
+    'Туры найдены.', 'Я проверила наличие.', 'Есть прямой рейс.', 'Ссылка сформирована.'] as $i=>$unsafe) {
+    aiInvocationCheck('an unverified operational claim cannot reach the customer '.$i,
+        SolDialogueText::reply($unsafe,false,'Сколько стоит?', '',false)==='');
+}
+aiInvocationCheck('an unverified room feature cannot be confirmed by assent',
+    SolDialogueText::reply('Да, есть.',false,'В номере есть кондиционер?', '',false)==='');
 $ordinaryFallback = SolDialogueText::reply('', false, 'Можно подробнее?');
 foreach (['Как купить тур в рассрочку?', 'Как купить тур? А если отменю?', 'Не пишите. Как купить тур?',
     'Как купить тур у вас?', 'Как купить турстраховку?', 'Как купить билет?'] as $i=>$other) {

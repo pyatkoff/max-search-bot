@@ -60,7 +60,8 @@ final class SolDialogueText
         $text = ConversationRecorder::takeSolText($chatId,$input);
         if ($text === null) return $options;
         $current = MaxSearchApi::getAiSearchContext($chatId);
-        if ((MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $field) return $options;
+        $expected = $field === 'budget' ? '' : $field;
+        if ((MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $expected) return $options;
         $current['_ask_only'] = $field;
         if ($field === 'date' && !empty($options['day_only'])) $current['_ask_month'] = true;
         try {
@@ -69,7 +70,7 @@ final class SolDialogueText
             $answer = [];
         }
         if (!ConversationRecorder::solTurnCurrent($chatId,$input)
-            || (MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $field) return null;
+            || (MaxSearchApi::getAiMissingFields($chatId)[0] ?? '') !== $expected) return null;
         if (($answer['sol_dialogue'] ?? false) === true && empty($answer['_error'])
             && in_array($answer['intent'] ?? '', ['search','correction'], true)
             && ($answer['question_field'] ?? null) === $field && is_string($answer['question'] ?? null)) {
@@ -91,13 +92,14 @@ final class SolDialogueText
         // Pure questions: no quoted values, extra needs, promises, prices or
         // unsupported recap. The field label alone is not evidence of the text.
         $topic = match ($field) {
-            'city' => 'город(?:а|ов)?|откуда|вылетаете',
+            'city' => 'город(?:а|ов)?|откуда',
             'country' => 'куда|стран(?:а|у|е|ы)|направлени[ея]',
             'adults' => 'взрослых|взрослые',
             'children' => 'дет(?:и|ей|ьми)|реб[её]нок|реб[её]нка',
             'child_ages' => 'лет|возраст[ае]?',
             'nights' => 'ноч(?:ь|и|ей)',
             'date' => 'когда|дат[ауые]|числ[оа]|период',
+            'budget' => 'бюджет',
             default => null,
         };
         $text = trim($options['sol_question']);
@@ -113,6 +115,11 @@ final class SolDialogueText
             .'удобн(?:о|ее)|хотите|предпочитаете|сможете|планируете|подойд[её]т|подойдут|рассматриваете|выберем|'
             .'поехать|отдохнуть|поездк[ауеи]|отдыха?|полететь|лететь|вылет(?:а|еть)?|поед(?:ет|ут|ете)|ед(?:ут|ете)|'
             .'полет(?:ит|ят|ите)|буд(?:ет|ут|ете)|нужно|ориентировочно|примерно|примерн(?:ую|ая|ые)|туристов|тур[ае]?';
+        if ($field === 'budget') {
+            if (!preg_match('/\b(?:общий|на всех|всю поездку)\b/iu',$text)) return null;
+            $common .= '|общий|всех|всю|ориентироваться|ориентируетесь|группу|семью';
+        }
+        if ($field === 'city') $common .= '|вылетаете';
         if ($field === 'child_ages') $common .= '|детям|детей|реб[её]нку|реб[её]нка|момент|каждому';
         if ($field === 'nights') $common .= '|отеле|провести';
         if ($field === 'date') $common .= '|ориентировочн(?:ую|ая|ые)|начать|вылетаете|какому|каком|относится|это|число';
@@ -142,6 +149,17 @@ final class SolDialogueText
                 .'Затем сверьте договор и условия отмены. Дождитесь ответа туроператора и проверьте документы на поездку.';
         }
         if (!self::plain($text)) return $fallback;
+        // A conversational turn has no receipt from search, inventory,
+        // checkout or a manager. Only their owners may report an outcome.
+        if (preg_match('/\b(?:наш(?:ла|ли|ёл)|подобрал[аи]?|проверил[аи]?|оформил[аи]?|запустил[аи]?|сохранил[аи]?|изменил[аи]?|'
+            .'проверю|подберу|пришлю|отправлю|подтверждаю|гарантирую)\b|'
+            .'(?:поиск|подборк|вариант|тур[ыа]?|ссылк|расч[её]т)\w*\h+(?:уже\h+)?(?:готов|сформирован|выполнен|запущен|найден|заверш[её]н|есть)|'
+            .'(?:готов[аы]?|найден[аы]?)\h+(?:тур|подборк|вариант|ссылк)|'
+            .'(?:стоимость|цена)\h+(?:уже\h+)?(?:окончательн|фиксирован|актуальн|составляет|включает)|'
+            .'менеджер\h+(?:уже\h+)?(?:в\h+чат|на\h+связи|принял|видит|получил|работает)|'
+            .'(?:рейс|вылет|чартер)\w*\h+(?:точно\h+)?(?:есть|нет|выполня|запланирован)|'
+            .'(?:нет|есть)\h+(?:прям\w+\h+)?(?:рейс|чартер|вылет|тур[ыа]?\b)|'
+            .'(?:нажмите|перейдите|откройте)\h+(?:на\h+)?(?:кнопк|ссылк|«)/iu',$text)) return $fallback;
 
         if (preg_match('/\AВ публикации указано[:,]? (?:«([^»]+)»|([^«»]+?))\.?\z/iuD', $text, $quote)) {
             $fact = trim($quote[1] !== '' ? $quote[1] : $quote[2], " .");
@@ -151,6 +169,9 @@ final class SolDialogueText
         }
         if ($postText !== '' && preg_match('/\AВ публикации нет информации (?:о|об) (бассейн|питан|пляж|трансфер|аквапарк|анимаци|детск|номер|сервис|услуг)[а-яё -]{0,40}\.\z/iuD', $text, $unknown)
             && !preg_match('/'.preg_quote($unknown[1],'/').'/iu',$postText)) return $text.$verify;
+        // A feature not listed in a vocabulary still needs evidence.
+        if (preg_match('/\b(?:есть ли|имеется ли|включ[её]н|входит ли|в номере|в отеле|кондиционер)\b/iu',$userText)
+            && !preg_match('/\A(?:Нужно|Стоит|Лучше|Можно)\h+(?:уточнить|проверить|сверить)\b[^.!?]+\.\z/iu',$text)) return $fallback;
         // A bare "yes" is also a claim when the tourist named the feature.
         if (preg_match('/публикаци|в посте|бассейн|аквапарк|пляж|трансфер|питани|вс[её] включено|завтрак|анимаци|детский клуб|wi-?fi|вай-?фай|в отеле есть/iu',
             $text."\n".$userText)) return $fallback;

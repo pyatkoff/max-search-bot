@@ -276,7 +276,7 @@ class DialogueView
         );
     }
 
-    public static function check($chatId): bool
+    public static function check($chatId, ?string $budgetQuestion = null): bool
     {
         $missing = MaxSearchApi::getAiMissingFields($chatId,true);
         if ($missing !== []) {
@@ -316,7 +316,10 @@ class DialogueView
             ButtonFactory::row(ButtonFactory::callback('✏️ Изменить параметры',CallbackGeneration::wrap('edit_params',$generation)))
         );
         if ($outsideWindow) array_shift($buttons);
-        $text = "✅ <b>Готово! Проверьте параметры</b>\n\n" . implode("\n", $summary) . "\n\nЧто удобнее дальше?";
+        $next = $budgetQuestion === null ? 'Что удобнее дальше?'
+            : $budgetQuestion.' Бюджет можно не указывать и сразу перейти к просмотру.';
+        if ($outsideWindow && $budgetQuestion !== null) $next = 'Можно уточнить варианты у менеджера или изменить параметры.';
+        $text = "✅ <b>Готово! Проверьте параметры</b>\n\n" . implode("\n", $summary) . "\n\n" . $next;
         $metadata = TripSummaryProjection::metadata($summary);
         if (isset(MaxSearchApi::$statusContryChoose,$savedData[MaxSearchApi::$statusContryChoose])
             && preg_match('/\A✈️ .+ → \S/u',$summary[0]??'')===1) {
@@ -346,7 +349,7 @@ class DialogueView
     public static function checkTextGuidance($chatId, string $advice = '', ?string $input = null, string $kind = ''): bool
     {
         $message = $advice !== ''
-            ? $advice . "\n\nПараметры пока не изменены."
+            ? $advice . ($kind === 'sol_advice' ? '' : "\n\nПараметры пока не изменены.")
             : "Параметры пока не изменены.\n\nДля просмотра туров и цен по собранным условиям нажмите «Показать туры» в сообщении с итогами. Если интересует конкретный отель или нужна помощь с выбором — «Подобрать с менеджером». Чтобы изменить условия, используйте «Изменить параметры».";
         if ($input !== null) ConversationRecorder::expectSolReply($chatId,$input,$message,$kind);
         return (bool)IntegrationRegistry::messenger()->sendWithButtons(

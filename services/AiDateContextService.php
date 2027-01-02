@@ -42,6 +42,23 @@ class AiDateContextService
         return NativeDateService::isTodayOrFuture($date) ? $date : '';
     }
 
+    /** Complete a day only across the immediately recorded month question. */
+    public static function monthReply($chatId, string $input, string $text): string
+    {
+        if (PendingMonthStore::get($chatId) !== []
+            || !preg_match('/\A(?:в\h+)?((?:(?:январ|феврал|апрел|июн|июл|сентябр|октябр|ноябр|декабр)[ьяе]|'
+                .'март[ае]?|ма[йея]|август[ае]?)(?:\h+20\d{2})?)[.!]?\z/iu',$text,$month)) return '';
+        $history = ConversationRecorder::solHistory($chatId,$input)['messages'] ?? [];
+        $prompt = array_pop($history);
+        $answer = array_pop($history);
+        if (($prompt['role'] ?? '') !== 'assistant' || ($answer['role'] ?? '') !== 'customer'
+            || !preg_match('/\A(?:с\h*)?(\d{1,2})[.!?]*\z/iu',$answer['text'],$day)) return '';
+        require_once __DIR__.'/SolDialogueText.php';
+        if (SolDialogueText::question('date',['sol_field'=>'date','sol_question'=>$prompt['text'],'day_only'=>true]) === null) return '';
+        $date = DateParser::resolveDate($day[1].' '.$month[1])['date'] ?? '';
+        return NativeDateService::isTodayOrFuture($date) ? $date : '';
+    }
+
     public static function resolveLocal($chatId, string $text): array
     {
         $resolved = AiDateHandler::rememberMonthFromText($chatId, $text);

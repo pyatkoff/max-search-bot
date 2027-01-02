@@ -15,7 +15,7 @@ class MissingFieldQuestionService
     {
         if ($text === self::DEPARTURE_SUGGESTION || $text === self::question('city')) return true;
         require_once __DIR__.'/SolDialogueText.php';
-        return preg_match('~\b(?:из какого города|из каких городов|откуда)\b.*\b(?:вылет(?:а|еть)?|лететь|полететь|полетите)\b~iu', $text)
+        return preg_match('~\b(?:из какого города|из каких городов|откуда)\b.*\b(?:вылет(?:а|еть|аете)?|лететь|полететь|полетите)\b~iu', $text)
             && SolDialogueText::question('city',['sol_field'=>'city','sol_question'=>$text]) !== null;
     }
 

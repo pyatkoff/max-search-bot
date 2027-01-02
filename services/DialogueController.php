@@ -66,6 +66,8 @@ class DialogueController
         if (in_array($platform, ['max','telegram'], true) && $message['message_id'] !== ''
             && method_exists(ConversationRecorder::class, 'solDuplicate')
             && ConversationRecorder::solDuplicate($chatId, $message['message_id'])) return true;
+        // Freeze the recorded source before short local paths can wait on I/O.
+        if (is_callable([ConversationRecorder::class,'solInputId'])) ConversationRecorder::solInputId($chatId);
         $objection = self::objectionReply($plainText);
         if ($objection !== null) {
             $handled = self::solAdvice($chatId, $plainText, false);
@@ -251,11 +253,17 @@ class DialogueController
                 $tripRequest = !empty($destination['trip_resort_confirmed']);
             }
 
-            // Freeze the source before the independent extraction can wait on its provider.
-            if (is_callable([ConversationRecorder::class, 'solInputId'])) ConversationRecorder::solInputId($chatId);
             $shadowV2 = AiShadowObserver::observe($chatId, $text);
             if (V2EarlyActionHandler::handle($chatId, $message, $shadowV2)) return true;
-            if (DepartureRouteAdviceHandler::handle($chatId, $text)) return true;
+            // A route catalogue cannot verify flights or today's prices. Sol
+            // handles discovery and uncertainty, the resolver stays a fallback.
+            $sol = is_callable([AiInvocationService::class,'solDialogueEligible'])
+                && AiInvocationService::solDialogueEligible($chatId);
+            if ($sol && ($missing[0] ?? '') === 'country'
+                && preg_match('/\A(?:пока\s+)?не\s+знаю[.!…]*\z/ui',$plainText)) {
+                return self::solAdvice($chatId,$plainText,false,true) ?? true;
+            }
+            if (!$sol && DepartureRouteAdviceHandler::handle($chatId, $text)) return true;
             if ($tripRequest || isset($departure['remaining_text']) || !AiShortAnswerHandler::handle($message, $chatId)) {
                 AiMessageHandler::handle($message, $chatId, $departure, $missing, $tripRequest);
             }
@@ -272,7 +280,7 @@ class DialogueController
             MaxSearchApi::$statusAdults, MaxSearchApi::$statusChild, MaxSearchApi::$statusAge, MaxSearchApi::$statusStars,
             MaxSearchApi::$statusMeal, MaxSearchApi::$statusNights, MaxSearchApi::$statusDate], true)
             && preg_match('/[?？]|\b(?:подскажите|объясните|почему|зачем|отстаньте|хватит|стоп|не надо|не хочу продолжать)\b/iu',$plainText)) {
-            $handled = self::solAdvice($chatId,$plainText,false);
+            $handled = self::solAdvice($chatId,$plainText,false,true);
             if ($handled !== null) return $handled;
         }
         StateMessageHandler::handle($message, $chatId, $status);
@@ -407,7 +415,7 @@ class DialogueController
     }
 
     /** A question about a result is not permission to change the search or repeat a handoff. */
-    private static function solAdvice($chatId, string $text, bool $check): ?bool
+    private static function solAdvice($chatId, string $text, bool $check, bool $adviceOnly = false): ?bool
     {
         if (!is_callable([AiInvocationService::class, 'solDialogueEligible'])
             || !AiInvocationService::solDialogueEligible($chatId)) return null;
@@ -418,16 +426,26 @@ class DialogueController
         $context['_advice_only'] = true;
         if ($check) $context['_summary_open'] = true;
         if (ConversationRecorder::takeSolText($chatId,$input) === null) return true;
-        $answer = AiInvocationService::invoke('SHORT_AI', $chatId, $text, $context);
+        try {
+            $answer = AiInvocationService::invoke('SHORT_AI', $chatId, $text, $context);
+        } catch (Throwable $ignored) {
+            $answer = [];
+        }
         if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
         if (($answer['sol_dialogue'] ?? false) !== true || !empty($answer['_error'])
-            || !in_array($answer['intent'] ?? null, ['question','stop'], true)) return null;
+            || !in_array($answer['intent'] ?? null, ['question','stop'], true)) {
+            if (!$adviceOnly) return null;
+            $answer = ['intent'=>'question','reply'=>''];
+        }
         require_once __DIR__.'/SolDialogueText.php';
         $stop = $answer['intent'] === 'stop';
         $reply = SolDialogueText::reply(is_string($answer['reply'] ?? null) ? $answer['reply'] : '',
             $stop, $text, (string)(SourceHandlingService::sourcePostContext($chatId)['text'] ?? ''),
             $check && SolDialogueText::asksHowToBuy($text));
         if (!ConversationRecorder::solTurnCurrent($chatId, $input)) return true;
+        if ($reply === '' && $adviceOnly) {
+            $reply = 'Сейчас не получилось ответить. Параметры не изменены.';
+        }
         if ($reply === '') return null;
         $kind = $reply === trim(is_string($answer['reply'] ?? null) ? $answer['reply'] : '')
             ? ($stop ? 'sol_stop' : 'sol_advice') : 'local_fallback';
