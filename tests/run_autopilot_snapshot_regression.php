@@ -134,6 +134,16 @@ $failedFeed=['ok'=>false];
 $anomaly=array_replace($feed,['ok'=>false,'covered_pending'=>101,'owner_missing'=>1,'missing'=>1]);
 require_once $root.'/services/Manager3FeedHealth.php';
 require_once $root.'/tools/sanitize_public_diagnostics.php';
+$archive=['archive_sends'=>12,'archive_bound'=>9,'archive_requests'=>4,'archive_partial'=>2,
+    'archive_options'=>6,'archive_cards'=>2,'archive_links'=>6,'archive_pages'=>3];
+$projected=publicManager3Inventory($feed+$archive+['archive_source_ids'=>[321]]);
+$expectedArchive=$feed+$archive;
+ksort($projected);
+ksort($expectedArchive);
+aCheck('only aggregate sent pairs survive publication', $projected===$expectedArchive
+    && publicManager3Inventory($feed+['archive_sends'=>12])===['ok'=>false]
+    && publicManager3Inventory($feed+['archive_pages'=>7]+$archive)===['ok'=>false]
+    && publicManager3Inventory($feed+['archive_requests'=>8]+$archive)===['ok'=>false]);
 $groups=publicManager3OutcomeGroups();
 $outcomes=array_intersect_key($feed,array_flip(array_merge(...array_values($groups))));
 $coverage=array_diff_key($feed,$outcomes);

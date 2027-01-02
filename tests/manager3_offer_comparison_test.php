@@ -578,6 +578,32 @@ $run([...$thai,$linked(['offers'=>[['nights'=>6]+$thin]]+$atPage)],'no_options')
 $run([...$thai,$linked(['offers'=>[['departure'=>'Москва']+$thin]]+$atPage)],'no_options');
 $run([...$thai,$linked(['offers'=>[['hotel'=>'Other Palm','adults'=>3]+$thin,['nights'=>6]+$thin]]+$atPage)],'no_options');
 $run([...$thai,$linked($atPage),['customer','А если на другие даты?']],'changed');
+// A second card missing its date must not erase a verified partial
+// comparison on the first. Keep unknown fields and totals unconfirmed.
+$noParty=['adults'=>null,'children'=>null]+$pageOption;
+$otherUndated=['hotel'=>'Other Palm','date_from'=>null]+$noParty;
+$withUndated=static fn(array $o)=>$linked(['offers'=>[$o,$otherUndated]]+$atPage);
+$run([...$thai,$linked(['offers'=>[$noParty]]+$atPage)],'compared','partial');
+$run([...$thai,$withUndated($noParty)],'compared','partial');
+$run([...$thai,$withUndated($noParty),$secondChoice],'no_options');
+$run([...$thai,$withUndated($noParty),['customer','А если на другие даты?']],'changed');
+foreach ([['departure'=>'Самара'],['date_from'=>'2027-01-13'],['date_from'=>'2026-12-22'],['nights'=>6]] as $change) {
+    $run([...$thai,$withUndated($change+$noParty)],'no_options');
+}
+$run([...$thai,$withUndated(['adults'=>3]+$pageOption)],'no_options');
+$run([...$thai,$withUndated(['children'=>1]+$pageOption)],'no_options');
+$datedParty=[['customer','В Египет с 12 января'],['customer','2 взрослых']];
+$withParty=static fn(array $o)=>$linked(['observed_at_unix'=>$now-979,'offers'=>[$o,$otherUndated]]+$page);
+$run([...$datedParty,$withParty($pageOption)],'compared','partial');
+$run([...$datedParty,$withParty($noParty)],'no_options');
+$run([...$datedParty,$withParty(['adults'=>3]+$pageOption)],'no_options');
+$run([...$datedParty,$withParty(['children'=>1]+$pageOption)],'no_options');
+$run([...$datedParty,$withParty(['date_from'=>'2027-01-13']+$pageOption)],'no_options');
+$run([...$datedParty,$withParty($pageOption),['customer','Теперь в Турцию']],'changed');
+$pricedPair=static fn(array $o)=>$linked(['observed_at_unix'=>$now-969,'offers'=>[$otherUndated,$o]]+$page);
+$run([...$datedParty,$limit,$pricedPair($pageOption)],'no_options');
+$run([...$datedParty,$limit,$pricedPair(['amount'=>230000,'display_rub'=>230000]+$pageOption)],'no_options');
+$run([...$datedParty,$limit,$pricedPair(['amount'=>210000,'display_rub'=>210000]+$pageOption)],'compared','partial');
 // A verified one-message request may give a departure tolerance and
 // hotel nights on separate lines. Check dates only, never infer a tariff.
 $calendarQuote=['manager',"🌴 Test Bay 4*\n📅 13.02 на 8 ночей\n🔥 170 000 RUB"];

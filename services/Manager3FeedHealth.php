@@ -307,6 +307,10 @@ final class Manager3FeedHealth
         $window+=['all_individual'=>count($individual),'all_general'=>count($general),
             'all_behavioural'=>count($behavioural),'all_history_only'=>count($historyOnly)];
         $window+=self::generalReasons('all',$general,$gapReasons);
+        try {
+            require_once __DIR__.'/Manager3SentRequest.php';
+            $window+=Manager3SentRequest::counts($pdo,$now);
+        } catch (Throwable $unavailable) { /* Older installations have no delivery archive. */ }
         $window['offers_total']=count($offers);
         $byReason=array_count_values($offers);
         foreach (['compared','no_options','no_request','changed','expired','unverified'] as $reason) {
