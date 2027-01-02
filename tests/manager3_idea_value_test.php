@@ -353,10 +353,22 @@ $journalAnswers=static function(array $series) use($pdo,$at): array {
 // Match the requested resort on the same option as the total, never on a hotel name.
 (static function()use($pdo,$journalAnswers,$after,$offerAt,$reviewAt,$delivered):void {
     $q=ModeledConversionQuestionnaireContext::QUESTIONS;
-    $evaluate=static function(string $where,string $date,string $body)use($pdo,$journalAnswers,$after,$offerAt,$reviewAt,$delivered,$q):array {
+    $evaluate=static function(string $where,string $date,string $body,int|array $missing=0)use($pdo,$journalAnswers,$after,$offerAt,$reviewAt,$delivered,$q):array {
         $pdo->exec('SAVEPOINT resort_test');
         $a=$journalAnswers(array_combine(range(89,100),[$q['date'],$date,$q['city'],'Казань',$q['country'],$where,
             $q['adults'],'3',$q['children'],'Нет',$q['nights'],'7']));
+        if (is_array($missing)) {
+            $pdo->prepare("UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id IN (?,?)")
+                ->execute($missing);
+        } elseif ($missing && $missing%2) {
+            $pdo->prepare("UPDATE modeled_conversion_stream_versions SET version_no=2 WHERE source_id=?")->execute([$missing]);
+        } elseif ($missing) {
+            // The row is still present in the journal. This profile cannot use its answer.
+            $doc=json_decode($pdo->query("SELECT profile_json FROM modeled_conversion_profile_versions WHERE id=10")->fetchColumn(),true);
+            $refs=&$doc['profile']['observation_input']['evidence'];
+            $refs=array_values(array_filter($refs,static fn($ref)=>$ref['id']!=='message:journal:'.($missing-70)));
+            $pdo->prepare("UPDATE modeled_conversion_profile_versions SET profile_json=? WHERE id=10")->execute([json_encode($doc)]);
+        }
         $options=Manager3IdeaOutreach::comparisonOptions($body,$offerAt);
         foreach ($options as &$o) unset($o['origin']);
         unset($o);
@@ -377,6 +389,16 @@ $journalAnswers=static function(array $series) use($pdo,$at): array {
             $qualified=$evaluate($name,$date,$other);
             valueCheck(($qualified['fit']??'')==='mismatch' && empty($qualified['priced']),'a qualified resort still identifies one place');
         }
+        foreach ([93,94,95,96,97,98,[93,94],[95,96],[97,98]] as $lost) {
+            foreach ([$other,$target] as $quote) {
+                $cut=$evaluate('Хургада',$date,$quote,$lost);
+                valueCheck(empty($cut['priced']) && !isset($cut['days'])
+                    && ($cut['fit']??'')!=='match','later nights alone cannot recover a missing route or party answer');
+            }
+        }
+        $wrongParty=$evaluate('Хургада',$date,str_replace('3 взрослых','2 взрослых',$target),94);
+        valueCheck(($wrongParty['fit']??null)==='mismatch' && empty($wrongParty['priced']),
+            'a missing destination cannot erase a verified party conflict');
         $wrong=$evaluate('Хургада',$date,$other."\n".$other);
         valueCheck(($wrong['fit']??'')==='mismatch' && empty($wrong['priced']),'a country alone cannot validate a different resort');
         if ($date==='Начало апреля') valueCheck(!isset($wrong['days']),'a rejected resort supplies no departure countdown');

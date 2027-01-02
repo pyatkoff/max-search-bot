@@ -170,6 +170,15 @@ $run([$ask,$quote,['customer','Подумаем']],'compared','match');
 $prompt=static fn(string $from,string $to)=>"Что означают эти даты?\n«Даты поездки» — нужно вылететь $from и вернуться $to.\n"
     ."«Любой вылет» — можно вылететь в любой день с $from по $to.\nНапишите подходящий вариант или «Позвать менеджера».";
 $qa=ModeledConversionQuestionnaireContext::QUESTIONS;
+// A recognized place after a lost prompt is still part of the broken
+// questionnaire when more questions immediately follow.
+$fragment=[['ai','',['verified'=>false]],['customer','Хургада'],
+    ['ai',$qa['adults']],['customer','2'],['ai',$qa['children']],['customer','Нет'],
+    ['ai',$qa['nights']],['customer','7'],['ai',ManagerRequestService::onlineMessageText(true)]];
+$run([...$fragment,$quote],'unverified');
+$run([...$fragment,['manager',str_replace('Хургада','Шарм-эль-Шейх',$body)]],'unverified');
+$run([$fragment[0],$ask,$quote],'compared','match',true);
+
 $period=[
     ['ai','Когда планируете отдых? Можно указать примерные даты.'],['customer','12-21.01.2027'],
     ['ai',$prompt('12.01','21.01')],['customer','Даты поездки'],
